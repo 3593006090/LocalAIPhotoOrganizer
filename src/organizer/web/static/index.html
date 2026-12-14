@@ -21,9 +21,9 @@
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">
  <div class="task-bar">
-  <b>任务日志</b><span id="job">本地运行</span>
+  <b>任务日志</b><span id="job">本地运行</span><time id="elapsed" hidden></time>
   <button hidden id="pause">暂停</button>
-  <button id="follow" aria-pressed="true">自动滚动</button>
+  <button id="follow" aria-pressed="true" aria-controls="logLines">自动滚动</button><span id="unread" hidden></span>
   <button id="collapseLog" aria-expanded="true" aria-controls="logLines">收起</button>
  </div>
  <div id="logLines" role="log" aria-label="最近 300 条任务日志" tabindex="0" aria-live="off"></div>

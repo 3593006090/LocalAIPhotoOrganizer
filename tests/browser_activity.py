@@ -65,6 +65,12 @@ def check():
                     page.click("#reports")
                     expect(page.locator("#body")).to_contain_text("扫描任务")
                     page.click("#close")
+                    expect(page.locator("#elapsed")).to_contain_text("已用")
+                    bottom="() => {const e=document.getElementById('logLines'); return e.scrollHeight-e.clientHeight-e.scrollTop<2}"
+                    page.wait_for_function(bottom,timeout=3000)
+                    jobs.progress("正在核对图片特征")
+                    expect(page.locator("#logLines .log-row").last).to_contain_text("正在核对图片特征")
+                    page.wait_for_function(bottom,timeout=3000)
                     page.click("#collapseLog")
                     expect(page.locator("#logLines")).to_be_hidden()
                     page.click("#collapseLog")
@@ -72,8 +78,16 @@ def check():
                     expect(page.locator("#follow")).to_have_text("回到最新")
                     jobs.progress("第一轮已检查 21 张")
                     expect(page.locator("#logLines")).to_contain_text("第一轮已检查 21 张")
+                    expect(page.locator("#unread")).to_have_text("新 1 条")
                     assert page.locator("#logLines").evaluate("e=>e.scrollTop===0")
                     page.click("#follow")
+                    page.wait_for_function(bottom,timeout=3000)
+                    expect(page.locator("#unread")).to_be_hidden()
+                    for i in range(305):
+                        jobs.progress(f"第一轮已检查 21 张 · 测试记录 {i}")
+                    expect(page.locator("#logLines .log-row")).to_have_count(300)
+                    page.wait_for_function(bottom,timeout=3000)
+                    expect(page.locator("#follow")).to_have_attribute("aria-pressed","true")
                     page.click("#resetFilters")
                     expect(page.locator(".card")).to_have_count(24)
                     expect(page.locator('.card img[alt="图片预览"]')).to_have_count(24,timeout=20000)
@@ -98,7 +112,18 @@ def check():
                     print("10 rapid selections, final detail ms",round(elapsed))
                     page.unroute(server.origin+"/detail",record_detail)
                     if os.getenv("ACTIVITY_SCREENSHOT"):
+                        for message in (
+                            "正在读取图片并核验缓存 · 本批第 9–16 张，共 32 张 · 首张 item8.png",
+                            "正在用本地模型分类并生成标签 · 本批 8 张 · 首张 item8.png",
+                            "第一轮已检查 16/32 张 · 2.7 张/秒 · 本轮预计还需 6 秒 · GPU · NVIDIA GeForce RTX 3070",
+                            "正在读取图片并核验缓存 · 本批第 17–24 张，共 32 张 · 首张 item16.png",
+                            "正在用本地模型分类并生成标签 · 本批 8 张 · 首张 item16.png",
+                        ):
+                            jobs.progress(message)
+                        expect(page.locator("#job")).to_have_text(message)
+                        page.wait_for_function(bottom,timeout=3000)
                         page.screenshot(path=str(ROOT/"docs"/"任务日志示例.png"))
+                        jobs.progress("第一轮已检查 21 张")
                     with page.context.expect_page() as new:
                         page.click("#workspace")
                     task=new.value
@@ -111,6 +136,7 @@ def check():
                     db.rollback()
                 jobs.activity.publish("AI 已暂停",False)
                 expect(page.locator("#job")).to_have_text("AI 已暂停",timeout=12000)
+                expect(page.locator("#elapsed")).to_be_hidden()
                 expect(page.locator("#ai")).to_be_enabled()
                 expect(task.locator("#logLines")).to_contain_text("AI 已暂停")
                 assert not errors,errors

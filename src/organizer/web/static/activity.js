@@ -2,25 +2,61 @@
 // Each tab owns its own log cursor. The server owns the task and its bounded history.
 const logLines=$('logLines');
 let cursor=0,following=true,completed=null,pollTicket=0,waitingForPause=false,polling=false;
+let unread=0,animation=0,expectedTop=0;
+function showUnread(count){
+ unread=count;
+ $('unread').hidden=!count;
+ $('unread').textContent=count?'新 '+count+' 条':'';
+}
+function scrollLatest(smooth=false){
+ cancelAnimationFrame(animation);
+ animation=0;
+ if(!following||logLines.hidden)return;
+ const from=logLines.scrollTop,to=logLines.scrollHeight-logLines.clientHeight;
+ if(!smooth||to<=from||matchMedia('(prefers-reduced-motion: reduce)').matches){
+  logLines.scrollTop=to;
+  expectedTop=logLines.scrollTop;
+  return;
+ }
+ const start=performance.now();
+ expectedTop=from;
+ function advance(now){
+  if(Math.abs(logLines.scrollTop-expectedTop)>1){followLog(false);return}
+  const t=Math.max(0,Math.min(1,(now-start)/220));
+  logLines.scrollTop=from+(to-from)*(1-(1-t)**3);
+  expectedTop=logLines.scrollTop;
+  animation=t<1?requestAnimationFrame(advance):0;
+ }
+ animation=requestAnimationFrame(advance);
+}
 function followLog(enabled){
  following=enabled;
  $('follow').setAttribute('aria-pressed',String(enabled));
  $('follow').textContent=enabled?'自动滚动':'回到最新';
- if(enabled)logLines.scrollTop=logLines.scrollHeight;
+ if(enabled)showUnread(0);
+ scrollLatest(enabled);
 }
-$('follow').onclick=()=>followLog(!following);
-logLines.onscroll=()=>{
- if(following&&logLines.scrollHeight-logLines.scrollTop-logLines.clientHeight>12)followLog(false);
+$('follow').onclick=()=>{
+ if(!following&&logLines.hidden)$('collapseLog').click();
+ followLog(!following);
 };
+logLines.onscroll=()=>{
+ if(logLines.hidden||!following)return;
+ if(animation&&Math.abs(logLines.scrollTop-expectedTop)<=1)return;
+ if(logLines.scrollHeight-logLines.scrollTop-logLines.clientHeight>12)followLog(false);
+};
+new ResizeObserver(()=>{if(following)scrollLatest()}).observe(logLines);
 $('collapseLog').onclick=()=>{
  logLines.hidden=!logLines.hidden;
  $('collapseLog').textContent=logLines.hidden?'展开':'收起';
  $('collapseLog').setAttribute('aria-expanded',String(!logLines.hidden));
- if(following&&!logLines.hidden)followLog(true);
+ if(following&&!logLines.hidden)showUnread(0);
+ scrollLatest();
 };
 function appendEntries(entries){
  if(!entries.length)return;
  const fragment=document.createDocumentFragment();
+ const prior=cursor;
  for(const entry of entries){
   if(entry.id<=cursor)continue;
   const line=el('div',null,'log-row');
@@ -30,7 +66,8 @@ function appendEntries(entries){
  }
  logLines.append(fragment);
  while(logLines.childElementCount>300)logLines.firstChild.remove();
- if(following&&!logLines.hidden)logLines.scrollTop=logLines.scrollHeight;
+ if(!following||logLines.hidden)showUnread(unread+cursor-prior);
+ else scrollLatest(prior>0);
 }
 function lockWrites(){
  const selectors=['#ai','#organize','#backups','#settings','#manage','#characters','#duplicates',
@@ -82,15 +119,21 @@ async function poll(){
  polling=true;
  try{status=await api('status',{after:cursor})}
  finally{if(ticket===pollTicket)polling=false}
- if(ticket!==pollTicket||starting)return;
+ if(ticket!==pollTicket)return;
  appendEntries(status.entries);
+ if(starting)return;
  const finished=!status.busy&&(busy||(completed!==null&&completed!==status.finished));
  const changed=busy!==status.busy;
  busy=status.busy;
  completed=status.finished;
  if(!busy)waitingForPause=false;
  const message=waitingForPause?'正在等待当前步骤停止…':status.message;
- if($('job').textContent!==message)$('job').textContent=message;
+ if($('job').textContent!==message)$('job').textContent=$('job').title=message;
+ $('elapsed').hidden=!busy;
+ if(busy){
+  const seconds=status.elapsed||0;
+  $('elapsed').textContent='已用 '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
+ }
  $('pause').hidden=!busy;
  $('pause').disabled=waitingForPause;
  $('pause').textContent=status.kind==='重复检查'?'停止检查':'暂停';
@@ -121,7 +164,10 @@ window.addEventListener('DOMContentLoaded',()=>{
  poll().then(()=>{
   if(!busy&&['ai','settings','reports','organize','duplicates','characters','backups'].includes(shortcut))$(shortcut).click();
  }).catch(e=>toast(e.message));
+ let nextIdle=0;
  setInterval(()=>{
-  if(!polling&&!starting)poll().catch(()=>{$('job').textContent='连接暂时中断，正在重试…'});
- },1200);
+  if(polling||(!busy&&!starting&&performance.now()<nextIdle))return;
+  nextIdle=performance.now()+1200;
+  poll().catch(()=>{$('job').textContent='连接暂时中断，正在重试…'});
+ },400);
 });

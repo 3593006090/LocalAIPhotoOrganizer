@@ -41,7 +41,10 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 .working #job:before{color:#e79928}
 #pause{color:#86450b;border-color:#dfbc93;background:#fff8eb}
 #follow[aria-pressed=true]{color:#10664f;background:#edf7f3;border-color:#c9e3d9}
-#logLines{height:clamp(60px,12vh,136px);overflow:auto;overscroll-behavior:contain;background:#f7faf9;border-top:1px solid #e4ece8;padding:5px 18px;font-size:13px}
+#logLines{height:clamp(84px,15vh,160px);overflow:auto;overscroll-behavior:contain;background:#f7faf9;border-top:1px solid #e4ece8;padding:5px 18px;font-size:13px;scrollbar-gutter:stable}
+#elapsed,#unread{font-size:12px;white-space:nowrap;color:#526d67;font-variant-numeric:tabular-nums}
+#unread{background:#e1f2eb;color:#075143;padding:1px 7px;border-radius:10px}
+.log-row:last-child{color:#075143;font-weight:600;background:#e7f4ee;box-shadow:-3px 0 #22836d;padding-inline:5px}
 .log-row{display:grid;grid-template-columns:68px 86px minmax(0,1fr);padding:3px 0;gap:8px;line-height:1.55;overflow-wrap:anywhere}
 .log-row time{font-variant-numeric:tabular-nums;color:#617373}
 .log-row b{color:#126b57;font-weight:500}
@@ -60,6 +63,9 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
  #logLines{padding:5px 8px}
 }
 @media(max-height:550px),(max-width:480px){
+ #logLines{height:72px}
+ .task-bar{flex-wrap:wrap}
+ #job{order:1;flex-basis:100%}
  dialog:has(.directory-form){padding:12px;max-height:96vh}
  dialog:has(.directory-form) .line{margin-bottom:5px}
  .directory-form details{margin:4px 0;padding:4px 0}

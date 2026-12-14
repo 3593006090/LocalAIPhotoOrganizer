@@ -235,9 +235,11 @@ def run(db, config, resume=None, limit=None, progress=print):
             # rolls both back, so resume must enumerate again, not skip the queue.
             if current["state"]=="enumerating" or (current["state"]=="paused" and
                     not db.execute("SELECT 1 FROM work_items WHERE task=? LIMIT 1",(task,)).fetchone()):
+                progress(f"正在列出 {len(roots)} 个图片目录中的文件，跳过排除范围")
                 enumerate_files(db,task,roots,excluded,progress)
                 db.execute("UPDATE tasks SET state='running' WHERE id=?",(task,))
             else:
+                progress("正在核对上次已处理的文件，准备继续索引")
                 recheck(db,task,config["deep"])
         blocked = [Path(r[0]) for r in db.execute(
             "SELECT path FROM errors WHERE task=? AND stage='enumeration'", (task,))]
@@ -251,10 +253,16 @@ def run(db, config, resume=None, limit=None, progress=print):
         start = time.monotonic()
         last_progress = start
         items = db.execute("SELECT * FROM work_items WHERE task=? AND state='pending'",(task,)).fetchall()
+        progress(f"文件列表已就绪 · 共 {total} 项，待检查 {len(items)} 项")
+        last_file=None
         for i,item in enumerate(items):
             if limit is not None and i>=limit:
                 storage.state(db,task,"paused")
                 return storage.report(db,task)
+            if last_file is None or time.monotonic()-last_file>=0.6:
+                last_file=time.monotonic()
+                mode="深度检查" if config["deep"] else "检查文件信息"
+                progress(f"正在{mode} {total-len(items)+i+1}/{total} · {Path(item['path']).name}")
             with db:
                 try:
                     result = process(db,task,item,pool,config["deep"],scope)
@@ -278,8 +286,9 @@ def run(db, config, resume=None, limit=None, progress=print):
                 speed = (i+1)/max(now-start,0.001)
                 left = len(items)-i-1
                 errors = db.execute("SELECT count(*) FROM errors WHERE task=?", (task,)).fetchone()[0]
-                progress(f"索引 {total-left}/{total} {speed:.1f}项/s ETA {left/speed:.0f}s "
-                         f"CPU {psutil.cpu_percent()}% RAM {psutil.virtual_memory().percent}% GPU 未调用 错误 {errors}")
+                progress(f"已检查 {total-left}/{total} 项 · {speed:.1f} 项/秒 · 预计剩余 {left/speed:.0f} 秒 (ETA) · "
+                         f"异常 {errors} 条 · CPU {psutil.cpu_percent()}% · 内存 {psutil.virtual_memory().percent}%")
+        progress("正在核对缺失文件和目录变化，汇总索引结果")
         with db:
             roots_ok(db,task,roots)
             reconcile(db,task,scope)

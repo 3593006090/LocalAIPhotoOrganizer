@@ -45,6 +45,7 @@ class Jobs:
     def request_pause(self):
         if self.status["busy"]:
             self.pause.set()
+            self.activity.note(self.status["kind"],"已收到停止请求，正在等待当前步骤结束")
 
     def launch(self,kind,message,target,*args):
         from ..search.vectors import release_search
@@ -70,6 +71,8 @@ class Jobs:
                 review.views(db)
                 result=duplicates.detect(db,self.progress)
                 self.duplicate_result=result
+                self.activity.publish(f"检查了 {result['total']} 张 · 完全重复 {result['exact']} 组 · "
+                                      f"视觉近似 {result['near']} 组 · 异常 {len(result['errors'])} 张")
                 message=f"重复检查完成 · {len(result['groups'])} 组"
         except KeyboardInterrupt:
             message="重复检查已停止，可重新检查"
@@ -94,6 +97,7 @@ class Jobs:
             AND NOT EXISTS(SELECT 1 FROM work_items WHERE task=?)""",(active["id"],active["id"])).fetchone()
         if active and not abandoned and json.loads(active["plan"])!=config:
             raise ValueError("请先继续或结束上次未完成的扫描")
+        self.activity.note("索引","正在备份当前索引和审核记录")
         backup(db,self.folder)
         with db:
             if abandoned:
@@ -106,12 +110,13 @@ class Jobs:
         preview=ai_plan(db,data.get("task"),data.get("retry"))
         if data.get("plan")!=preview:
             raise ValueError("分析范围变化，请重新预览")
+        self.activity.note("AI 打标签","正在备份当前索引和审核记录")
         backup(db,self.folder)
         with db:
             db.execute("UPDATE review_settings SET revision=revision+1")
         self.duplicate_result=None
         return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
-                           self.run_ai,preview["task"],preview["retry"])
+                           self.run_ai,preview["task"],preview["retry"],preview["count"])
 
     def run_index(self,config,resume):
         try:
@@ -130,14 +135,17 @@ class Jobs:
             message=f"索引中止 {exc}"
         self.activity.publish(message,False)
 
-    def run_ai(self,task,retry):
+    def run_ai(self,task,retry,total):
         try:
             from ..ai import engine,models
             from ..ai.report import write
             with self.gate, storage.database(self.folder) as db:
-                self.progress("AI 打标签 · 加载本地模型")
+                self.progress(f"正在校验本地模型并准备推理设备 · 共 {total} 张")
                 report=engine.execute(db,task,models.Models(5300),batch_size=8,
-                                      progress=self.progress,retry=retry)
+                                      progress=self.progress,retry=retry,total=total)
+                counts=report["处理情况"]
+                self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
+                                      f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")
                 write(db,report["任务"],self.folder)
                 message="AI 打标签完成" if not report["异常"] else "AI 打标签有异常，请查看任务报告"
         except KeyboardInterrupt:

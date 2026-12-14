@@ -111,6 +111,7 @@ def check():
             page.select_option("#value","01")
             page.locator("#apply").click()
             expect(page.locator(".card small").first).to_contain_text("已确认")
+            expect(page.locator("#logLines")).to_contain_text("修改分类已保存 · 2 张图片")
             page.locator("#manage").click()
             page.locator("dialog input").fill("收藏")
             page.get_by_text("新建标签",exact=True).click()

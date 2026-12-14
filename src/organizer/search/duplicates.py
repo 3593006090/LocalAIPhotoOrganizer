@@ -2,6 +2,7 @@
 from collections import defaultdict
 from functools import lru_cache
 import logging
+from time import monotonic
 
 import numpy as np
 from PIL import Image
@@ -38,7 +39,7 @@ def near_groups(db,unique,progress):
     groups=[]
     for i,(anchor,_,patch) in enumerate(unique):
         if i%100==0:
-            progress(f"比对视觉特征 {i}/{len(unique)}")
+            progress(f"正在比对相似图片 {i+1}/{len(unique)} · {anchor['name']}")
         if claimed[i]:
             continue
         members=[dict(anchor,score=1.0,method="参照图")]
@@ -74,9 +75,11 @@ def detect(db,progress=lambda _:None):
     batches=defaultdict(list)
     failures=[]
     unique=[]
+    last=None
     for i,row in enumerate(db.execute("SELECT *"+where+" ORDER BY version")):
-        if i%10==0:
-            progress(f"核对文件与图片特征 {i}/{total}")
+        if i%10==0 or last is None or monotonic()-last>=0.6:
+            last=monotonic()
+            progress(f"正在核对文件内容和图片特征 {i+1}/{total} · {row['name']}")
         record={key:row[key] for key in ("version","name","original_path","path","width","height","size","sha256")}
         digest=row["sha256"]
         try:
@@ -90,5 +93,6 @@ def detect(db,progress=lambda _:None):
             logging.warning("重复检查跳过 %s %s",row["version"],exc)
             failures.append(dict(path=row["path"],reason=str(exc)))
     exact=[{"kind":"完全重复","items":items} for items in batches.values() if len(items)>1]
+    progress(f"已检查 {total} 张，找到 {len(exact)} 组完全重复图片 · 接下来比对相似图片")
     near=near_groups(db,unique,progress)
     return dict(groups=exact+near,exact=len(exact),near=len(near),total=total,errors=failures)

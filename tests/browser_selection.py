@@ -66,6 +66,8 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#body")).to_contain_text("已取消，仅已保存部分")
         page.get_by_text(f"预览打标签 #{task}",exact=True).click()
         expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
+        for message in ("正在校验本地模型","正在读取图片","第一轮已检查 3/3","正在生成本地审核报告"):
+            expect(page.locator("#logLines")).to_contain_text(message)
     with storage.reader(folder) as db:
         assert db.execute("SELECT count(*) FROM ai_items WHERE state='pending'").fetchone()[0]==3
 

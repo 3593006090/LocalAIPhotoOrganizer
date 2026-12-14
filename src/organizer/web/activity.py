@@ -2,6 +2,7 @@
 from collections import deque
 from datetime import datetime
 from threading import Lock
+from time import monotonic
 
 
 class Activity:
@@ -11,21 +12,36 @@ class Activity:
         self.sequence=0
         self.finished=0
         self.kind="系统"
+        self.started=None
         self.publish("本地运行",False)
+
+    def _append(self,kind,message):
+        self.sequence+=1
+        self.entries.append(dict(id=self.sequence,time=datetime.now().strftime("%H:%M:%S"),
+                                 kind=kind,message=message))
+
+    def note(self,kind,message):
+        """One-off actions must not trigger job completion or refresh the gallery."""
+        with self.lock:
+            self._append(kind,message)
+            if not self.status["busy"]:
+                self.status=dict(self.status,kind=kind,message=message)
 
     def publish(self,message,busy=True,kind=None):
         with self.lock:
             if kind:
                 self.kind=kind
-            self.sequence+=1
+            if busy and self.started is None:
+                self.started=monotonic()
+            self._append(self.kind,message)
             if not busy:
                 self.finished=self.sequence
+                self.started=None
             self.status=dict(busy=busy,message=message,kind=self.kind,finished=self.finished)
-            self.entries.append(dict(id=self.sequence,time=datetime.now().strftime("%H:%M:%S"),
-                                     kind=self.kind,message=message))
 
     def snapshot(self,after):
         if type(after)!=int or after<0:
             raise ValueError("日志序号无效")
         with self.lock:
-            return dict(self.status,entries=[e for e in self.entries if e["id"]>after])
+            elapsed=int(monotonic()-self.started) if self.started is not None else None
+            return dict(self.status,elapsed=elapsed,entries=[e for e in self.entries if e["id"]>after])

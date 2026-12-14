@@ -19,6 +19,9 @@ from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/reports","/report","/config"}
+ACTION_LABELS={"backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片",
+               "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
+               "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
@@ -144,6 +147,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except Exception as exc:
             logging.warning("审核请求失败 %s",exc)
+            if self.path in ("/edit","/organize/confirm","/report/write","/ai/start","/start","/oc/change","/list"):
+                self.server.jobs.activity.note("提示","操作未完成，请查看页面提示")
             self.send(400,{"error":str(exc)})
 
     def read_only(self,state,data):
@@ -165,13 +170,18 @@ class Handler(BaseHTTPRequestHandler):
             run=data.get("id")
             if type(run)!=int or not db.execute("SELECT 1 FROM ai_runs WHERE id=? AND state IN ('done','partial')",(run,)).fetchone():
                 raise ValueError("请先完成分析")
-            return {"path":str(write(db,run,state.folder))}
+            state.activity.note("报告",f"正在重新生成分析报告 #{run}")
+            path=write(db,run,state.folder)
+            state.activity.note("报告",f"分析报告 #{run} 已保存")
+            return {"path":str(path)}
         if self.path=="/ai/start":
             return state.start_ai(db,data)
         if self.path=="/oc/list":
             return characters.panel(db,data.get("mode","strict"))
         if self.path=="/oc/change":
-            return characters.update(db,state.folder,data)
+            result=characters.update(db,state.folder,data)
+            state.activity.note("角色分组","已保存角色分组修改")
+            return result
         if self.path in ("/edit","/organize/confirm","/start"):
             state.duplicate_result=None
         if self.path=="/duplicates/start":
@@ -197,13 +207,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.server.authorizations.preview(db,state.folder,data)
         if self.path=="/organize/confirm":
             plan=self.server.authorizations.consume(db,state.folder,data["token"])
-            return executor.execute(db,state.folder,plan)
+            label=ACTION_LABELS[plan["action"]]
+            state.activity.note("文件整理",f"正在{label}")
+            result=executor.execute(db,state.folder,plan)
+            summary=result["message"] if "items" in plan else "操作结束，请查看结果"
+            state.activity.note("文件整理",f"{label} · {summary}")
+            return result
         if self.path=="/list":
-            return queries.library(db,data)
+            if data.get("semantic"):
+                state.activity.note("中文找图","正在用本地模型匹配图片")
+            result=queries.library(db,data)
+            if data.get("semantic"):
+                state.activity.note("中文找图",f"匹配完成 · 共 {result['total']} 张候选图片")
+            return result
         if self.path=="/detail":
             return queries.detail(db,int(data["version"]))
         if self.path=="/edit":
-            return review.apply(db,state.folder,data)
+            result=review.apply(db,state.folder,data)
+            count=len(set(data.get("ids",[])))
+            scope=f" · {count} 张图片" if count else ""
+            state.activity.note("人工审核",f"{review.ACTIONS[data['action']]}已保存{scope}")
+            return result
         if self.path=="/reports":
             return queries.reports(db)
         if self.path=="/report":

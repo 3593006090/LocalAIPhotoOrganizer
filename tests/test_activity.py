@@ -16,6 +16,26 @@ from test_oc import seed,ROOT
 
 
 class ActivityTests(unittest.TestCase):
+    def test_notes_and_elapsed_do_not_finish_or_restart_tasks(self):
+        activity=Activity()
+        first=activity.snapshot(0)["finished"]
+        with patch("organizer.web.activity.monotonic",side_effect=[10,15,18]):
+            activity.publish("开始读取",kind="索引")
+            self.assertEqual(activity.snapshot(first)["elapsed"],5)
+            activity.publish("正在解码")
+            activity.note("索引","等待当前步骤结束")
+            state=activity.snapshot(first)
+            self.assertEqual(state["elapsed"],8)
+            self.assertEqual(state["finished"],first)
+            self.assertTrue(state["busy"])
+        activity.publish("完成",False)
+        end=activity.snapshot(0)["finished"]
+        activity.note("人工审核","已保存")
+        state=activity.snapshot(end)
+        self.assertEqual(state["finished"],end)
+        self.assertIsNone(state["elapsed"])
+        self.assertEqual(state["entries"][0]["kind"],"人工审核")
+
     def test_gallery_cache_tracks_other_commits(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             folder=seed(Path(tmp))
