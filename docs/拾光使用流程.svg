@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="916" viewBox="0 0 820 916" role="img" aria-labelledby="title desc">
+  <title id="title">拾光 · 从索引到文件整理</title>
+  <desc id="desc">建立索引后可选 AI 打标签。筛选并人工确认分类，重新勾选已确认图片。复制保留原图，移动需再次确认才移除来源。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#537181"/></marker>
+    <style>
+      text {font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;text-anchor:middle;fill:#173848;font-size:19px;font-weight:600}
+      .note {font-size:16px;fill:#3e5966;font-weight:400}
+      .edge {fill:none;stroke:#537181;stroke-width:2;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="820" height="916" rx="20" fill="#f5f9fc"/>
+  <path class="edge" d="M410 94V132"/>
+  <path class="edge" d="M580 58H665V132"/>
+  <path class="edge" d="M665 204V280H580"/>
+  <path class="edge" d="M410 204V244"/>
+  <path class="edge" d="M410 316V356"/>
+  <path class="edge" d="M240 392H148V280H240"/>
+  <path class="edge" d="M410 428V482"/>
+  <path class="edge" d="M410 554V594"/>
+  <path class="edge" d="M410 666V688H210V710"/>
+  <path class="edge" d="M410 688H610V710"/>
+  <path class="edge" d="M610 782V822"/>
+  <path class="edge" d="M210 782V822"/>
+  <rect x="240" y="22" width="340" height="72" rx="12" fill="#e1f6f0" stroke="#439682" stroke-width="1.5"/>
+  <text x="410" y="51">建立或更新索引</text>
+  <text class="note" x="410" y="76">选择图片目录和整理目标目录</text>
+  <rect x="240" y="132" width="340" height="72" rx="12" fill="#ffffff" stroke="#a2bac9" stroke-width="1.5"/>
+  <text x="410" y="161">直接浏览图库</text>
+  <text class="note" x="410" y="186">可手动分类、加标签</text>
+  <rect x="535" y="132" width="260" height="72" rx="12" fill="#e7efff" stroke="#729ad6" stroke-width="1.5"/>
+  <text x="665" y="161">AI 打标签</text>
+  <text class="note" x="665" y="186">选择索引并确认分析范围</text>
+  <text class="note" x="721" y="103">需要建议</text>
+  <rect x="240" y="244" width="340" height="72" rx="12" fill="#ffffff" stroke="#a2bac9" stroke-width="1.5"/>
+  <text x="410" y="273">筛选「待确认」</text>
+  <text class="note" x="410" y="298">按主分类、标签、日期或文件名缩小范围</text>
+  <rect x="240" y="356" width="340" height="72" rx="12" fill="#ffffff" stroke="#a2bac9" stroke-width="1.5"/>
+  <text x="410" y="385">人工确认主分类</text>
+  <text class="note" x="410" y="410">核对建议，改正或补上分类</text>
+  <text class="note" x="86" y="342">继续审核</text>
+  <text class="note" x="500" y="461">准备整理文件</text>
+  <rect x="240" y="482" width="340" height="72" rx="12" fill="#e1f6f0" stroke="#439682" stroke-width="1.5"/>
+  <text x="410" y="511">切到「已确认」</text>
+  <text class="note" x="410" y="536">重新勾选本页要整理的图片</text>
+  <rect x="240" y="594" width="340" height="72" rx="12" fill="#ffffff" stroke="#a2bac9" stroke-width="1.5"/>
+  <text x="410" y="623">打开「文件整理」</text>
+  <text class="note" x="410" y="648">选择复制或移动，逐项核对来源和目标</text>
+  <rect x="38" y="710" width="344" height="72" rx="12" fill="#e1f6f0" stroke="#439682" stroke-width="1.5"/>
+  <text x="210" y="739">预览复制 → 确认执行</text>
+  <text class="note" x="210" y="764">建议第一次使用选复制</text>
+  <rect x="438" y="710" width="344" height="72" rx="12" fill="#e7efff" stroke="#729ad6" stroke-width="1.5"/>
+  <text x="610" y="739">预览移动 → 确认执行</text>
+  <text class="note" x="610" y="764">先复制并校验，暂时保留源文件</text>
+  <rect x="38" y="822" width="344" height="72" rx="12" fill="#e1f6f0" stroke="#439682" stroke-width="1.5"/>
+  <text x="210" y="851">检查目标副本</text>
+  <text class="note" x="210" y="876">原图保留在原位置</text>
+  <rect x="438" y="822" width="344" height="72" rx="12" fill="#fff0de" stroke="#d58739" stroke-width="1.5"/>
+  <text x="610" y="851">核实副本后再点「完成移动」</text>
+  <text class="note" x="610" y="876">再次确认后会移除源文件</text>
+</svg>
