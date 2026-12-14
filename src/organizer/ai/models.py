@@ -14,15 +14,15 @@ PIPELINE=ENCODER+"+"+VLM+"/rules-3"
 
 
 class Models:
-    def __init__(self, budget):
+    def __init__(self, budget, *, cpu_threads=4):
         from .download import install
         install(offline=True,quiet=True)
         os.environ.update(HF_HUB_OFFLINE="1",HF_HUB_DISABLE_TELEMETRY="1")
         import torch
         self.torch = torch
-        torch.set_num_threads(4)
+        torch.set_num_threads(cpu_threads)
         self.budget = budget
-        self.model = self.processor = self.loaded = None
+        self.model = self.processor = self.loaded = self._labels = None
         self.devices = set()
         self.peak = 0
         self.format_retries=0
@@ -30,14 +30,14 @@ class Models:
         self.last_device=None
 
     def release(self):
-        self.model = self.processor = self.loaded = None
+        self.model = self.processor = self.loaded = self._labels = None
         gc.collect()
         if self.torch.cuda.is_initialized():
             self.torch.cuda.empty_cache()
 
     def load(self, vl, device):
         from transformers import AutoModel, AutoModelForImageTextToText, AutoProcessor
-        if self.loaded == (vl,device):
+        if self.loaded == (vl,device) and self.model is not None:
             return
         self.release()
         root=ROOT/("Qwen" if vl else "google")
@@ -72,19 +72,37 @@ class Models:
                 self.format_retries+=1
                 logging.info("复判格式异常，使用简短提示重试一次")
 
+    def _label_batch(self, frames, device):
+        # The fixed SigLIP prompts are identical for every batch. After encoding
+        # them, only the vision tower and the small scoring tensors are needed.
+        if self._labels is None:
+            tokens=self.processor(text=PROMPTS,padding="max_length",return_tensors="pt").to(device)
+            text=self.model.get_text_features(**tokens).pooler_output
+            text=text/text.norm(p=2,dim=-1,keepdim=True)
+            self._labels=(self.model.vision_model,text,self.model.logit_scale.exp(),self.model.logit_bias)
+            self.model=None
+            if device=="cuda":
+                self.torch.cuda.empty_cache()
+        vision,text,scale,bias=self._labels
+        pixels=self.processor(images=frames,return_tensors="pt").to(device)
+        images=vision(**pixels).pooler_output
+        images=images/images.norm(p=2,dim=-1,keepdim=True)
+        scores=(self.torch.matmul(text,images.t())*scale+bias).t()
+        if not self.torch.isfinite(images).all() or not self.torch.isfinite(scores).all():
+            raise ValueError("无效向量或分数")
+        return list(zip(scores.float().cpu().tolist(),images.float().cpu().numpy(),strict=True))
+
     def infer(self, frames, vl, device):
-        self.load(bool(vl),device)
+        if vl:
+            self.load(True,device)
+        elif self._labels is None or self.loaded!=(False,device):
+            self.load(False,device)
         with self.torch.inference_mode():
             if vl=="group":
                 return [parse(text) for text in self.generate(frames,device,QUESTION)]
             if vl:
                 return self.classify(frames,device,vl=="boundary")
-            data=self.processor(images=frames,text=PROMPTS,padding="max_length",return_tensors="pt").to(device)
-            out=self.model(**data)
-            if not self.torch.isfinite(out.image_embeds).all() or not self.torch.isfinite(out.logits_per_image).all():
-                raise ValueError("无效向量或分数")
-            return list(zip(out.logits_per_image.float().cpu().tolist(),
-                            out.image_embeds.float().cpu().numpy(),strict=True))
+            return self._label_batch(frames,device)
 
     def predict_group(self, samples):
         return self.predict(samples,vl="group")

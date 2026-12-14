@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ..ai import frames, repository, rules
 from ..ai.models import PIPELINE,PREVIOUS_PIPELINE
+from ..organize import IN_TRASH
 
 CATEGORIES={"01":"照片","02":"截图","03":"插画","04":"学习资料","05":"其他"}
 ACTIONS={"class":"修改分类","confirm":"确认分类","pending":"标为待确认","ignore":"本次忽略",
@@ -81,8 +82,7 @@ def views(db):
       JOIN furry_versions f ON f.version=m.version WHERE g.confirmed=1 AND g.tag IS NOT NULL;
     CREATE TEMP VIEW IF NOT EXISTS gallery_files AS
       SELECT f.*,h.category manual_category,
-        CASE WHEN EXISTS(SELECT 1 FROM operations o WHERE o.version=f.version AND o.image=f.image
-          AND o.kind='trash' AND o.state IN ('registered','done') AND o.dst=f.path AND o.digest=f.sha256) THEN 'trash'
+        CASE WHEN %s THEN 'trash'
         WHEN x.image IS NOT NULL THEN 'excluded' WHEN h.ignored_task=f.last_task THEN 'ignored'
         WHEN h.confirmed=1 THEN 'confirmed' ELSE 'pending' END status
       FROM files f
@@ -94,7 +94,7 @@ def views(db):
       FROM gallery_files f JOIN images i ON f.image=i.id JOIN versions v ON v.id=f.version
       LEFT JOIN exif e ON e.version=v.id
       LEFT JOIN current_ai p ON p.version=f.version;
-    """ % tuple(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,PIPELINE)))
+    """ % (*(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,PIPELINE)),IN_TRASH))
 
 
 def tags(db,version):
@@ -112,10 +112,12 @@ def tags(db,version):
 BY_VERSION=" FROM library WHERE version=?1 AND image=(SELECT image FROM versions WHERE id=?1)"
 
 
-def item(db,version):
+def item(db,version,*,allow_trash=False):
     row=db.execute("SELECT *"+BY_VERSION,(version,)).fetchone()
     if not row:
         raise ValueError("图片版本已变化，请刷新")
+    if row["status"]=="trash" and not allow_trash:
+        raise ValueError("图片已移至待删除，请刷新图库或在文件整理记录中撤销")
     return dict(row)
 
 

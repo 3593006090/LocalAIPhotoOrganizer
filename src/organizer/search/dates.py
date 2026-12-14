@@ -19,11 +19,11 @@ def date_info(capture,created,modified):
 
 
 def conditions(db,data,clauses,args):
-    db.create_function("photo_day",3,lambda *args:date_info(*args)[0],deterministic=True)
     start,end=data.get("fromDate"),data.get("toDate")
     if start and end and start>end:
         raise ValueError("开始日期不能晚于结束日期")
     if start or end:
+        db.create_function("photo_day",3,lambda *args:date_info(*args)[0],deterministic=True)
         clauses.append("photo_day(capture_time,ctime_ns,mtime_ns) BETWEEN ? AND ?")
         args.extend([date.fromisoformat(start).isoformat() if start else "0001-01-01",
                      date.fromisoformat(end).isoformat() if end else "9999-12-31"])

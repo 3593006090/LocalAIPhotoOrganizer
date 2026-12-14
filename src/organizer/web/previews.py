@@ -8,11 +8,16 @@ from . import queries
 
 
 class Previews:
+    # Two full 100-image pages, with the same worst-case byte budget as 96 x 256 KiB.
+    max_bytes=24*1024*1024
+    max_items=200
+
     def __init__(self,folder):
         self.folder=folder
         self.slots=threading.BoundedSemaphore(2)
         self.lock=threading.Lock()
         self.cache=OrderedDict()
+        self.cached_bytes=0
 
     def get(self,version,expected=None):
         with self.slots:
@@ -29,7 +34,9 @@ class Previews:
             jpeg=queries.render_preview(row,payload)
             if len(jpeg)<=256*1024:
                 with self.lock:
-                    self.cache[key]=jpeg
-                    if len(self.cache)>96:
-                        self.cache.popitem(last=False)
+                    if key not in self.cache:
+                        self.cache[key]=jpeg
+                        self.cached_bytes+=len(jpeg)
+                    while len(self.cache)>self.max_items or self.cached_bytes>self.max_bytes:
+                        self.cached_bytes-=len(self.cache.popitem(last=False)[1])
             return jpeg

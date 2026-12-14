@@ -1,8 +1,10 @@
 import io
 import json
+from array import array
 from collections import Counter
 from . import review
 from ..ai import frames
+from ..organize import IN_TRASH
 from ..search import dates,vectors
 
 
@@ -18,7 +20,20 @@ def summary(db):
     return dict(counts),dict(statuses)
 
 
-def library(db,data,stats=None):
+def matching_versions(db,source,clause,args,cache):
+    # Reuse just the last filtered ordering, never image contents or review data.
+    key=(source,clause,tuple(args))
+    if key not in cache:
+        cache.clear()
+        rows=db.execute("SELECT version FROM "+source+clause+" ORDER BY version DESC",args)
+        cache[key]=array("q",(v for v, in rows))
+    return cache[key]
+
+
+def library(db,data,stats=None,matches=None,features=None):
+    size=data.get("pageSize",20)
+    if type(size)!=int or size not in (10,20,40,100):
+        raise ValueError("每页可选 10、20、40 或 100 张")
     counts,statuses=stats if stats is not None else summary(db)
     conditions=[]
     args=[]
@@ -37,14 +52,37 @@ def library(db,data,stats=None):
         conditions.append("instr(lower(name),lower(?))>0")
         args.append(data["q"])
     if data.get("tag"):
-        conditions.append("version IN (SELECT version FROM effective_tags WHERE tag=?)")
-        args.append(int(data["tag"]))
+        tag=int(data["tag"])
+        group=db.execute("SELECT 1 FROM oc_groups WHERE tag=? AND confirmed=1",(tag,)).fetchone()
+        # Ordinary tags do not require resolving Furry membership for the whole library.
+        table="effective_tags" if group else "base_tags"
+        conditions.append("version IN (SELECT version FROM "+table+" WHERE tag=?)")
+        args.append(tag)
     dates.conditions(db,data,conditions,args)
     clause=" WHERE "+" AND ".join(conditions)
-    where=" FROM library"+clause
-    source="library" if data.get("category") or data.get("fromDate") or data.get("toDate") else "gallery_files"
+    source="gallery_files"
+    if data.get("category"):
+        source="library"
+    elif data.get("fromDate") or data.get("toDate"):
+        # Dates need EXIF but not AI predictions, original names or image metadata.
+        source="(SELECT f.*,e.capture_time FROM gallery_files f LEFT JOIN exif e USING(version))"
     visible=statuses.get("pending",0)+statuses.get("confirmed",0)
-    if not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
+    query=data.get("semantic","").strip()
+    reference=int(data.get("similar") or 0)
+    filtered=None
+    ranked=None
+    if query or reference:
+        where=" FROM "+source+clause
+        key=(where,tuple(args),query,reference)
+        if matches is not None and key in matches:
+            ranked=matches[key]
+        else:
+            ranked=[] if status=="hidden" else vectors.rank(db,where,args,query,reference,features)
+            if matches is not None:
+                matches.clear()
+                matches[key]=ranked
+        total=len(ranked)
+    elif not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
         if data.get("category"):
             total=counts.get(data["category"],0)
         elif status=="hidden":
@@ -53,32 +91,31 @@ def library(db,data,stats=None):
             total=statuses.get(status,0)
         else:
             total=visible
+    elif matches is not None:
+        filtered=matching_versions(db,source,clause,args,matches)
+        total=len(filtered)
     else:
         total=db.execute("SELECT count(*) FROM "+source+clause,args).fetchone()[0]
-    query=data.get("semantic","").strip()
-    reference=int(data.get("similar") or 0)
-    ranked=None
-    if query or reference:
-        ranked=vectors.rank(db,where,args,query,reference) if total else []
-        total=len(ranked)
-    size=data.get("pageSize",20)
-    if type(size)!=int or size not in (10,20,40,100):
-        raise ValueError("每页可选 10、20、40 或 100 张")
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))
     offset=page*size
     columns="SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns"
     if not total:
         items=[]
+    elif filtered is not None:
+        items=[dict(db.execute(columns+review.BY_VERSION,(v,)).fetchone())
+               for v in filtered[offset:offset+size]]
     elif ranked is None:
-        # Walk the version primary key in display order, joining only current files.
-        # Narrow searches are cheaper starting from matching files.
-        if data.get("q") or data.get("tag") or total<offset+2*size:
-            ids="SELECT version FROM "+source+clause+" ORDER BY version DESC"
-        else:
-            ids=("SELECT f.version FROM versions v CROSS JOIN "+source+
-                 " f ON f.image=v.image AND f.version=v.id"+clause+" ORDER BY v.id DESC")
-        versions=db.execute(ids+" LIMIT ? OFFSET ?",(*args,size,offset))
+        # Seek from the nearer end. A partial last page must not borrow previous rows.
+        take=min(size,total-offset)
+        tail=total-offset-take
+        reverse=tail<offset
+        ids=("SELECT f.version FROM versions v CROSS JOIN "+source+
+             " f ON f.image=v.image AND f.version=v.id"+clause+" ORDER BY v.id "+
+             ("ASC" if reverse else "DESC"))
+        versions=db.execute(ids+" LIMIT ? OFFSET ?",(*args,take,min(offset,tail)))
         items=[dict(db.execute(columns+review.BY_VERSION,(v,)).fetchone()) for v, in versions]
+        if reverse:
+            items.reverse()
     else:
         items=[]
         for version,score in ranked[offset:offset+size]:
@@ -106,7 +143,7 @@ def detail(db,version):
 
 
 def preview_source(db,version):
-    row=db.execute("""SELECT f.*,v.format,v.preview,x.image AS excluded
+    row=db.execute(f"""SELECT f.*,v.format,v.preview,x.image AS excluded,{IN_TRASH} AS trashed
         FROM versions v JOIN files f ON f.image=v.image AND f.version=v.id
         LEFT JOIN excluded_images x ON x.image=f.image
         WHERE v.id=? AND f.state='online'""",(version,)).fetchone()
@@ -114,6 +151,8 @@ def preview_source(db,version):
         raise ValueError("图片版本已变化，请刷新")
     if row["excluded"] is not None:
         raise ValueError("已排除，恢复后可预览")
+    if row["trashed"]:
+        raise ValueError("图片已移至待删除，请刷新图库")
     return dict(row)
 
 

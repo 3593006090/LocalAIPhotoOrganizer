@@ -16,9 +16,9 @@ from organizer.validation.sampling import sample, digest, copy_samples
 from organizer.web import review
 
 
-def measure(db, batch):
+def measure(db, batch, low_usage=False):
     start = perf_counter()
-    model = models.Models(5300)
+    model = models.Models(4608, cpu_threads=2) if low_usage else models.Models(5300)
     print("init seconds", round(perf_counter()-start, 2), flush=True)
     gpu = []
     proc = subprocess.Popen(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used",
@@ -48,7 +48,8 @@ def measure(db, batch):
         with Monitor(model), patch.object(frames,"read",timed(frames.read)), \
                 patch.object(repository,"save",timed(repository.save)), \
                 patch.object(model,"load",timed(model.load)):
-            report = engine.execute(db,1,model,batch_size=batch,progress=events.append)
+            report = engine.execute(db,1,model,batch_size=batch,progress=events.append,
+                                    total=repository.image_count(db,1),low_usage=low_usage)
     finally:
         elapsed = perf_counter()-start
         proc.terminate()
@@ -72,7 +73,9 @@ def measure(db, batch):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("source",type=Path)
-    parser.add_argument("--batch",type=int,default=4)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--batch",type=int,default=4,choices=range(1,17))
+    mode.add_argument("--low-usage",action="store_true",help="Use the web low-usage preset")
     args = parser.parse_args()
     logging.disable(logging.WARNING)
     root = scan.local(args.source)
@@ -86,7 +89,7 @@ def main():
             review.views(db)
             result = scan.run(db,scan.plan([src],[],base/"target",base/"db"),progress=lambda _:None)
             print("scan",result["counts"],flush=True)
-            measure(db,args.batch)
+            measure(db,2 if args.low_usage else args.batch,args.low_usage)
         print("source match",sum(digest(p)==sha for p,sha in fingerprints.items()),len(chosen))
 
 

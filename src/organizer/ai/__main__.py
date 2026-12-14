@@ -28,7 +28,7 @@ def main():
     preview.row_factory=sqlite3.Row
     try:
         scope=repo.select_task(preview,args.task)
-        count=sum(1 for _ in repo.images(preview,args.task))
+        count=repo.image_count(preview,args.task)
         print(json.dumps(scope,ensure_ascii=False))
         print(f"任务 {args.task} 可分析 {count} 张。首次升级会在 {folder} 备份数据库，"
               f"写入分类建议、向量及中文 HTML 报告，不改原图。显存预算 {args.gpu_mib} MiB。")
@@ -38,7 +38,7 @@ def main():
     if not args.confirm or not count:
         return
     with storage.database(folder) as db:
-        if scope!=repo.select_task(db,args.task) or count!=sum(1 for _ in repo.images(db,args.task)):
+        if scope!=repo.select_task(db,args.task) or count!=repo.image_count(db,args.task):
             raise ValueError("扫描范围发生变化，请重新预览")
         backup=repo.upgrade(db,folder)
         if backup:

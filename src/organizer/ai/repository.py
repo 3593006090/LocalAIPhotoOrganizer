@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from .models import ENCODER, PIPELINE
 from .rules import combine
+from ..organize import IN_TRASH
 
 
 def upgrade(db, folder):
@@ -47,9 +48,7 @@ def visible(db):
     version=db.execute("PRAGMA user_version").fetchone()[0]
     if version<4:
         return _VISIBLE if version>=3 else ""
-    return _VISIBLE+""" AND NOT EXISTS(SELECT 1 FROM operations o
-        WHERE o.version=f.version AND o.image=f.image AND o.kind='trash'
-        AND o.state IN ('registered','done') AND o.dst=f.path AND o.digest=f.sha256)"""
+    return _VISIBLE+" AND NOT "+IN_TRASH
 
 
 def indexed_tasks(db):
@@ -65,15 +64,33 @@ def indexed_tasks(db):
                  roots=json.loads(r["plan"])["roots"],state=r["state"]) for r in counts]
 
 
-def images(db, task, retry=None):
+def _selection(db,task,retry):
     allowed = visible(db)
     params=[task]
     if retry is not None:
         allowed+=""" AND f.version IN (SELECT i.version FROM ai_items i JOIN ai_runs r ON r.id=i.run
                    WHERE i.run=? AND r.task=? AND i.state='failed')"""
         params.extend([retry,task])
-    return db.execute("SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time" +
-                      _SOURCES + "WHERE f.last_task=? AND f.state='online'" + allowed + " ORDER BY f.image",params)
+    return " WHERE f.last_task=? AND f.state='online'"+allowed,params
+
+
+def image_count(db,task,retry=None):
+    where,params=_selection(db,task,retry)
+    return db.execute("SELECT count(*)"+_SOURCES+where,params).fetchone()[0]
+
+
+def images(db,task,retry=None,*,cached=False,second_run=None):
+    where,params=_selection(db,task,retry)
+    fields="SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time"
+    source=_SOURCES
+    if cached:
+        fields+=",p.evidence AS cached_evidence,p.second IS NOT NULL AS reviewed"
+        source+=" LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?"
+        params.insert(0,PIPELINE)
+    if second_run is not None:
+        where+=" AND f.version IN (SELECT version FROM ai_items WHERE run=? AND state='second')"
+        params.append(second_run)
+    return db.execute(fields+source+where+" ORDER BY f.image",params)
 
 
 def mark(db, run, version, state, reason=None):
@@ -98,11 +115,6 @@ def save(db, run, version, evidence, vector=None, second=None):
             ON CONFLICT(version,pipeline,tag) DO UPDATE SET decision=excluded.decision,score=excluded.score""",
             (version,PIPELINE,decision,raw,name))
     mark(db,run,version,"second" if evidence["reasons"] and not second else "pending")
-
-
-def previous(db, version):
-    return db.execute("SELECT * FROM ai_predictions WHERE version=? AND pipeline=?",
-                      (version,PIPELINE)).fetchone()
 
 
 def run_pipeline(db,run):

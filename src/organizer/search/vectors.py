@@ -8,8 +8,8 @@ import numpy as np
 from ..ai.models import ENCODER, Models
 
 
-def unit(values):
-    vector=np.asarray(values,dtype=np.float32)
+def unit(values,*,dtype=np.float32):
+    vector=np.asarray(values,dtype=dtype)
     norm=np.linalg.norm(vector)
     if vector.ndim!=1 or not np.isfinite(norm) or not norm:
         raise ValueError("图片向量不可用，请重新分析")
@@ -93,31 +93,69 @@ def encode(model,query,device):
     with model.torch.inference_mode():
         output=model.model.get_text_features(**tokens)
         values=getattr(output,"pooler_output",output)
-        return unit(values[0].float().cpu().numpy())
+        return unit(values[0].float().cpu().numpy(),dtype=np.float64)
 
 
-def rank(db,where,args,query,source):
-    # Reuse the same restricted set as the gallery, before ordering or pagination.
-    candidates="SELECT version,vector,dimensions FROM features WHERE encoder=? AND version IN ("+(
-        "SELECT version"+where+" AND status IN ('confirmed','pending'))")
-    params=(ENCODER,*args)
+MAX_FEATURE_BYTES=160*1024*1024
+
+
+def feature_blocks(db,where,args,cache):
+    """Keep one filtered set of exact float32 features, only if the whole set fits."""
+    key=(ENCODER,where,tuple(args))
+    if cache is not None:
+        if key in cache:
+            yield from cache[key]
+            return
+        cache.clear()
+    sql="SELECT version,vector,dimensions FROM features WHERE encoder=? AND version IN (SELECT version"+where+")"
+    saved=[]
+    size=0
+    for batch in batched(db.execute(sql,(ENCODER,*args)),512):
+        groups={}
+        for version,blob,dim in batch:
+            if isinstance(blob,bytes) and blob and type(dim)==int and len(blob)==dim*4:
+                groups.setdefault(dim,[]).append((version,blob))
+        for dim,group in groups.items():
+            ids,blobs=zip(*group)
+            matrix=np.frombuffer(b"".join(blobs),dtype="<f4").reshape(-1,dim)
+            with np.errstate(invalid="ignore",over="ignore"):
+                # Accumulate in double precision so a near duplicate cannot
+                # collapse to a tie with an exact match before sorting.
+                norms=np.sqrt(np.einsum("ij,ij->i",matrix,matrix,dtype=np.float64))
+            block=(np.asarray(ids,dtype=np.int64),matrix,norms)
+            if cache is not None:
+                size+=sum(a.nbytes for a in block)
+                if size<=MAX_FEATURE_BYTES:
+                    saved.append(block)
+                else:
+                    saved.clear()
+                    cache=None
+            yield block
+    if cache is not None:
+        cache[key]=saved
+
+
+def rank(db,where,args,query,source,cache=None):
+    target=None
     if source:
-        record=db.execute("""SELECT f.vector FROM features f JOIN library l USING(version)
-            WHERE f.encoder=? AND l.version=? AND l.status IN ('confirmed','pending')""",
+        record=db.execute("""SELECT f.vector,f.dimensions FROM features f JOIN gallery_files l USING(version)
+            WHERE f.encoder=?1 AND l.version=?2 AND l.image=(SELECT image FROM versions WHERE id=?2)
+            AND l.status IN ('confirmed','pending')""",
             (ENCODER,source)).fetchone()
-        if not record:
+        if (not record or not isinstance(record[0],bytes) or not record[0]
+                or type(record[1])!=int or len(record[0])!=4*record[1]):
             raise ValueError("参考图还没有可用向量，请先运行“AI 打标签”")
-        target=unit(np.frombuffer(record[0],dtype="<f4"))
-    else:
-        if not db.execute(candidates+" LIMIT 1",params).fetchone():
-            return []
-        target=text_vector(query)
-    rows=db.execute(candidates+" AND dimensions=? AND version!=?",(*params,len(target),source))
+        target=unit(np.frombuffer(record[0],dtype="<f4"),dtype=np.float64)
     results=[]
-    for batch in batched(rows,512):
-        matrix=np.stack([np.frombuffer(r["vector"],dtype="<f4") for r in batch])
-        norms=np.linalg.norm(matrix,axis=1)
-        scores=(matrix@target)/np.maximum(norms,1e-12)
-        results.extend((r["version"],float(np.clip(s,-1,1))) for r,s,n in zip(batch,scores,norms)
-                       if n>0 and np.isfinite(s))
+    for ids,matrix,norms in feature_blocks(db,where,args,cache):
+        if target is None:
+            target=text_vector(query)
+        if matrix.shape[1]!=len(target):
+            continue
+        # Keep reductions inside NumPy, without a threaded BLAS launch per small batch.
+        with np.errstate(invalid="ignore",over="ignore",divide="ignore"):
+            scores=np.einsum("ij,j->i",matrix,target,dtype=np.float64)/norms
+        keep=(ids!=source)&np.isfinite(scores)&np.isfinite(norms)&(norms>0)
+        clipped=np.clip(scores[keep],-1,1)
+        results.extend(zip(ids[keep].tolist(),clipped.tolist()))
     return sorted(results,key=lambda pair:(-pair[1],pair[0]))

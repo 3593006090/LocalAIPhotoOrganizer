@@ -99,6 +99,24 @@ function latestRead(route){
  };
 }
 const readPage=latestRead('list'),readDetail=latestRead('detail');
+function releasePhotos(visible){
+ for(const [key,val] of photos)if(!visible.has(key)||visible.get(key)!==val.digest){
+  val.then(u=>u&&URL.revokeObjectURL(u));photos.delete(key);
+ }
+}
+function failedPage(){
+ // Do not leave the previous page selectable under a different filter.
+ detailSerial++;focus=null;
+ selected.clear();
+ if(state)state={...state,items:[],total:0};
+ releasePhotos(new Map());
+ $('grid').replaceChildren();$('detail').replaceChildren();
+ $('total').textContent='';$('page').textContent='—';
+ $('prev').disabled=$('next').disabled=true;
+ $('select').textContent='全选本页';$('number').textContent='已选 0 张';
+ $('empty').hidden=false;
+ $('empty').replaceChildren(el('h2','图片列表加载失败'),button('重新加载',refresh,'primary'),button('清除筛选',clearFilters));
+}
 async function refresh(){
  const ticket=++serial;
  loadingPage=true;
@@ -111,6 +129,10 @@ async function refresh(){
  let r;
  try{
   r=filter.semantic||filter.similar?await api('list',filter):await readPage({...filter},()=>ticket===serial);
+ }catch(error){
+  if(ticket!==serial)return;
+  failedPage();
+  throw error;
  }finally{
   if(ticket===serial){loadingPage=false;lockWrites()}
  }
@@ -130,9 +152,7 @@ async function refresh(){
  const grid=$('grid');grid.replaceChildren();
  if(!r.items.some(x=>x.version===focus))focus=r.items[0]?.version;
  const visible=new Map(r.items.filter(x=>x.status!=='excluded').map(x=>[x.version,x.sha256]));
- for(const [key,val] of photos)if(!visible.has(key)||visible.get(key)!==val.digest){
-  val.then(u=>u&&URL.revokeObjectURL(u));photos.delete(key);
- }
+ releasePhotos(visible);
  const cards=document.createDocumentFragment();
  for(const row of r.items){
   const id=row.version,card=el('article',null,'card'),box=el('input');
@@ -147,7 +167,10 @@ async function refresh(){
  grid.append(cards);
  const empty=$('empty');empty.hidden=!!r.items.length;
  const start=!n&&!s.ignored&&!s.excluded;
- empty.replaceChildren(el('h2',start?'从一个图片目录开始':'没有符合条件的图片'),
+ if(start&&s.trash){
+  empty.replaceChildren(el('h2','图库中的图片已移至待删除'),el('p','可在文件整理记录中撤销移动。'),
+   button('查看整理记录',()=>organizePanel(),'primary'));
+ }else empty.replaceChildren(el('h2',start?'从一个图片目录开始':'没有符合条件的图片'),
  el('p',start?'先建立索引即可浏览图片。需要分类时，再点上方的“AI 打标签”。':'试试其他筛选条件。'),
  button(start?'设置图片目录':'清除筛选',start?settings:clearFilters,'primary'));
  bulk();lockWrites();await show(focus);
@@ -173,7 +196,13 @@ async function show(id){
  const item=state.items.find(x=>x.version===id);
  const preview=item&&!['excluded','ignored'].includes(item.status)?photo(id,true):null;
  if(preview)d.append(el('h3',item.name),preview);
- const row=await readDetail({version:id},()=>ticket===detailSerial);if(ticket!==detailSerial)return;
+ let row;
+ try{row=await readDetail({version:id},()=>ticket===detailSerial)}
+ catch(error){
+  if(ticket===detailSerial)d.replaceChildren(el('p',error.message));
+  return;
+ }
+ if(ticket!==detailSerial)return;
  if(!item||item.sha256!==row.sha256){
   d.replaceChildren(el('p','图片已变更，请点击“刷新图库”重新选择。'));return;
  }
@@ -323,6 +352,7 @@ function settings(){
  $('modal').scrollTop=0;
 }
 $('settings').onclick=settings;
+let lowUsage=false;
 $('ai').onclick=async()=>{
  const tasks=await api('ai/tasks'),d=modal('AI 打标签');
  if(!tasks.length){
@@ -330,6 +360,13 @@ $('ai').onclick=async()=>{
   return;
  }
  d.append(el('p','选择已保存的索引。已取消任务只包含取消前成功保存的图片。已有结果会复用，人工修改会保留。'));
+ const profile=el('select');
+ profile.id='tagProfile';
+ options(profile,{standard:'标准 · 首轮 8 张，复判最多 4 张',light:'低占用 · 首轮 2 张，逐张复判'});
+ profile.value=lowUsage?'light':'standard';
+ profile.onchange=()=>{lowUsage=profile.value==='light'};
+ const label=el('label','运行模式');label.htmlFor=profile.id;
+ d.append(label,profile,el('small','同时使用其他软件时可选低占用。减少并行处理，任务可能更久。'));
  for(const row of tasks){
   const when=new Date(row.started.replace(' ','T')+'Z').toLocaleString();
   const suffix={partial:' · 部分异常',cancelled:' · 已取消，仅已保存部分'}[row.state]||'';
@@ -339,9 +376,10 @@ $('ai').onclick=async()=>{
  }
 };
 async function analyzeTask(task,retry=null){
- const plan=await api('ai/preview',{task,retry});
- if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+plan.roots.join('\n')+'\n复用已有结果并保存本地报告。不重新扫描目录，不修改原图。'))return;
- await startTask('ai/start',{task,retry,plan});
+ const request={task,retry,lowUsage};
+ const plan=await api('ai/preview',request);
+ if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+(plan.lowUsage?'低占用模式':'标准模式')+'\n'+plan.roots.join('\n')+'\n复用已有结果并保存本地报告。不重新扫描目录，不修改原图。'))return;
+ await startTask('ai/start',{...request,plan});
 }
 async function reports(){
  const r=await api('reports'),d=modal('任务报告');

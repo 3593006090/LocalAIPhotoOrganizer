@@ -1,5 +1,6 @@
 """Reader isolation, bounded history and controls while a background writer is active."""
 import http.client
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from PIL import Image
 
 from organizer import storage
 from organizer.web.activity import Activity
@@ -53,6 +55,49 @@ class ActivityTests(unittest.TestCase):
                     self.assertEqual(read({"category":"01"})["total"],1)
                     self.assertEqual(summary.call_count,2)
                     self.assertFalse(server.gallery.db.in_transaction)
+
+    def test_filtered_pages_reuse_only_current_matches(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            folder=seed(Path(tmp))
+            with Server(folder) as server,storage.database(folder) as writer:
+                review.views(writer)
+                read=server.gallery.read
+                self.assertEqual(read({"tag":1})["total"],5)
+                previous=next(iter(server.gallery.matches.values()))
+                self.assertEqual(read({"tag":"1","pageSize":100})["total"],5)
+                self.assertIs(previous,next(iter(server.gallery.matches.values())))
+                self.assertEqual(read({"q":"item0"})["total"],1)
+                self.assertEqual(read({"q":"none"})["total"],0)
+                self.assertEqual(read({"tag":1})["total"],5)
+                review.apply(writer,folder,dict(action="remove",ids=[1],tag=1,revision=0))
+                self.assertEqual(read({"tag":1})["total"],4)
+                self.assertEqual(len(server.gallery.matches),1)
+
+    def test_rotated_jpeg_preview(self):
+        source=Image.new("RGB",(1800,900),"red")
+        source.paste("blue",(900,0,1800,900))
+        exif=Image.Exif()
+        exif[274]=6
+        buf=BytesIO()
+        source.save(buf,"JPEG",exif=exif)
+        data=queries.render_preview({"format":"JPEG"},buf.getvalue())
+        with Image.open(BytesIO(data)) as result:
+            self.assertEqual(result.size,(224,448))
+            self.assertGreater(result.getpixel((10,10))[0],200)
+            self.assertGreater(result.getpixel((10,400))[2],200)
+            self.assertFalse(result.getexif())
+
+    def test_thumbnail_byte_limit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            folder=seed(Path(tmp))
+            with Server(folder) as server:
+                previews=server.previews
+                previews.max_bytes=100
+                with patch.object(queries,"render_preview",return_value=b"x"*60) as render:
+                    for version in (1,2,2,1):
+                        previews.get(version)
+                    self.assertEqual(render.call_count,3)
+                    self.assertEqual(previews.cached_bytes,60)
 
     def test_preview_rechecks_hash_and_exclusion(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:

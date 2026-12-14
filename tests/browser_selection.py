@@ -46,6 +46,23 @@ def check_page(page,server):
     assert len(dialogs)==1 and page.locator(".card p").first.inner_text() in dialogs[0]
 
 
+def check_failed_page(page,server):
+    page.click("#select")
+    page.route(server.origin+"/list",lambda route:route.fulfill(
+        status=400,json={"error":"模拟加载失败"}),times=1)
+    page.select_option("#pageSize","10")
+    expect(page.locator("#notice")).to_contain_text("模拟加载失败")
+    expect(page.locator("#bulk")).to_be_hidden()
+    expect(page.locator(".card")).to_have_count(0,timeout=2000)
+    expect(page.locator("#select")).to_be_disabled()
+    expect(page.locator("#detail img")).to_have_count(0)
+    page.click("#reloadGallery")
+    expect(page.locator(".card")).to_have_count(10)
+    expect(page.locator("#select")).to_be_enabled()
+    page.select_option("#pageSize","20")
+    expect(page.locator(".card")).to_have_count(20)
+
+
 def check_trash(page,src,target):
     for size,count in [(10,10),(40,31),(100,31),(20,20)]:
         page.click("#select")
@@ -95,15 +112,20 @@ def check_cancelled_task(page,folder,config):
         task=scan.run(db,config,limit=3,progress=lambda _:None)["task"]
         storage.cancel(db,task)
     page.once("dialog",lambda dialog:dialog.accept())
-    with patch("organizer.ai.models.Models",return_value=fake()):
+    with patch("organizer.ai.models.Models",return_value=fake()) as create:
         page.click("#ai")
+        expect(page.locator("#tagProfile")).to_have_value("standard")
+        page.select_option("#tagProfile","light")
         expect(page.locator("#body")).to_contain_text("已取消，仅已保存部分")
         page.get_by_text(f"预览打标签 #{task}",exact=True).click()
         expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
-        for message in ("正在校验本地模型","正在读取图片","第一轮已检查 3/3","正在生成本地审核报告"):
+        create.assert_called_once_with(4608,cpu_threads=2)
+        for message in ("低占用模式","正在读取图片","第一轮已检查 3/3","正在生成本地审核报告"):
             expect(page.locator("#logLines")).to_contain_text(message)
     with storage.reader(folder) as db:
         assert db.execute("SELECT count(*) FROM ai_items WHERE state='pending'").fetchone()[0]==3
+        config=json.loads(db.execute("SELECT config FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()[0])
+        assert config["low_usage"] and config["batch"]==2
 
 
 def check():
@@ -145,6 +167,7 @@ def check():
                     page.click("#reloadGallery")
                 assert old==first.get_attribute("data-id")
                 assert pixel(page)[2]>240
+                check_failed_page(page,server)
                 check_trash(page,src,target)
                 check_page(page,server)
                 page.unroute(server.origin+"/list")

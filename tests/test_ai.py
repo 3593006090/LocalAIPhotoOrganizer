@@ -1,8 +1,9 @@
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock,MagicMock
+from unittest.mock import Mock,MagicMock,patch
 
 import numpy as np
 from PIL import Image
@@ -186,6 +187,28 @@ class Integration(unittest.TestCase):
 
     def execute(self,model):
         return engine.execute(self.db,1,model,progress=lambda _:None)
+
+    def test_low_usage_profile_and_cached_file_verification(self):
+        from organizer.web import jobs,review
+        review.upgrade(self.db,self.folder)
+        plan=jobs.ai_plan(self.db,1,None,True)
+        self.assertEqual(plan["count"],2)
+        with self.assertRaises(ValueError):
+            jobs.Jobs(self.folder).start_ai(self.db,dict(task=1,plan=plan))
+        with self.assertRaises(ValueError):
+            jobs.ai_plan(self.db,1,None,"false")
+        model=fake()
+        model.predict.side_effect=[[(scores(furry=0),np.ones(3))]*2,["01","N"],["01","N"]]
+        report=engine.execute(self.db,1,model,batch_size=2,low_usage=True,progress=lambda _:None)
+        self.assertEqual(report["处理情况"],{"pending":2})
+        model.predict_group.assert_not_called()
+        config=json.loads(self.db.execute("SELECT config FROM ai_runs").fetchone()[0])
+        self.assertTrue(config["low_usage"])
+        with patch.object(Path,"read_bytes",side_effect=AssertionError("缓存校验不应整张载入")):
+            self.assertEqual(self.execute(fake())["处理情况"],{"cached":2})
+        with self.db:
+            self.db.execute("UPDATE files SET sha256='bad' WHERE version=1")
+        self.assertEqual(self.execute(fake())["处理情况"],{"cached":1,"failed":1})
 
     def test_index_batches_and_cached_versions(self):
         from organizer.web import jobs,review

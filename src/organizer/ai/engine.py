@@ -65,11 +65,11 @@ def batch_status(stage,count,total,started):
     return f"{stage}已检查 {count}/{total} 张 · {speed:.1f} 张/秒{eta}"
 
 
-def first_pass(db, task, retry, run, model, size, progress, total):
-    items=((row,repo.previous(db,row["version"])) for row in repo.images(db,task,retry))
+def first_pass(db, task, retry, run, model, size, progress, total, workers):
+    items=((row,row["cached_evidence"]) for row in repo.images(db,task,retry,cached=True))
     count=0
     started=monotonic()
-    with closing(prefetch.batches(items,size)) as groups:
+    with closing(prefetch.batches(items,size,workers)) as groups:
         for rows in groups:
             if total is not None:
                 progress(f"正在读取图片并核验缓存 · 本批第 {count+1}–{count+len(rows)} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
@@ -79,7 +79,7 @@ def first_pass(db, task, retry, run, model, size, progress, total):
                     images=future.result()
                     if prev:
                         frames.check(row)
-                        waiting=json.loads(prev["evidence"])["reasons"] and not prev["second"]
+                        waiting=not row["reviewed"] and json.loads(prev)["reasons"]
                         with db:
                             repo.mark(db,run,row["version"],"second" if waiting else "cached")
                     else:
@@ -117,7 +117,7 @@ def review_batch(db,run,model,batch):
     return grouped is not None
 
 
-def second_pass(db,task,retry,run,model,size,progress,show_steps):
+def second_pass(db,task,retry,run,model,size,progress,show_steps,workers):
     total=None
     if show_steps:
         total=db.execute("SELECT count(*) FROM ai_items WHERE run=? AND state='second'",(run,)).fetchone()[0]
@@ -126,19 +126,17 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps):
             return
         progress(f"第一轮结束 · 有 {total} 张图片需要进一步判断，准备复判")
     started=monotonic()
-    items=((row,None) for row in repo.images(db,task,retry)
-           if db.execute("SELECT 1 FROM ai_items WHERE run=? AND version=? AND state='second'",
-                         (run,row["version"])).fetchone())
+    items=((row,None) for row in repo.images(db,task,retry,cached=True,second_run=run))
     count=0
-    review_size=4 if size>=8 else min(size,2)
-    with closing(prefetch.batches(items,review_size)) as groups:
+    review_size=1 if workers==1 else (4 if size>=8 else min(size,2))
+    with closing(prefetch.batches(items,review_size,workers)) as groups:
         for rows in groups:
             if show_steps:
                 progress(f"正在复判第 {count+1}–{count+len(rows)} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
             batch=[]
             for row,_,future in rows:
                 try:
-                    evidence=json.loads(repo.previous(db,row["version"])["evidence"])
+                    evidence=json.loads(row["cached_evidence"])
                     boundary="人物与兽人需区分" in evidence["reasons"]
                     batch.append((row,future.result(),evidence,boundary))
                 except Exception as exc:
@@ -150,16 +148,17 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps):
             progress(batch_status("复判",count,total,started)+" · "+detail)
 
 
-def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None):
+def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False):
     repo.select_task(db,task)
-    config=json.dumps(dict(pipeline=PIPELINE,batch=batch_size,budget=model.budget,retry=retry))
+    config=json.dumps(dict(pipeline=PIPELINE,batch=batch_size,budget=model.budget,retry=retry,low_usage=low_usage))
     with db:
         db.execute("UPDATE ai_runs SET state='interrupted' WHERE state='running'")
         run=db.execute("INSERT INTO ai_runs(task,config,state) VALUES(?,?,'running')",
                        (task,config)).lastrowid
     try:
-        first_pass(db,task,retry,run,model,batch_size,progress,total)
-        second_pass(db,task,retry,run,model,batch_size,progress,total is not None)
+        workers=1 if low_usage else 2
+        first_pass(db,task,retry,run,model,batch_size,progress,total,workers)
+        second_pass(db,task,retry,run,model,batch_size,progress,total is not None,workers)
         report=repo.results(db,run)
         state="partial" if report["异常"] else "done"
     except BaseException:

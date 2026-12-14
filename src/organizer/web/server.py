@@ -38,6 +38,25 @@ class GalleryReader:
         self.resources=ExitStack()
         self.db=None
         self.version=None
+        self.matches={}
+        self.features={}
+        self.expiry=None
+
+    def _clear(self):
+        self.matches.clear()
+        self.features.clear()
+        if self.expiry:
+            self.expiry.cancel()
+            self.expiry=None
+
+    def discard(self):
+        with self.lock:
+            self._clear()
+
+    def _expire(self):
+        with self.lock:
+            if self.expiry is threading.current_thread():
+                self._clear()
 
     def read(self,data):
         with self.lock:
@@ -51,11 +70,20 @@ class GalleryReader:
                 version=db.execute("PRAGMA data_version").fetchone()[0]
                 if self.version!=version:
                     self.stats=queries.summary(db)
+                    self._clear()
                     self.version=version
-                return queries.library(db,data,self.stats)
+                result=queries.library(db,data,self.stats,self.matches,self.features)
+                if self.features:
+                    if self.expiry:
+                        self.expiry.cancel()
+                    self.expiry=threading.Timer(60,self._expire)
+                    self.expiry.daemon=True
+                    self.expiry.start()
+                return result
 
     def close(self):
         with self.lock:
+            self._clear()
             self.resources.close()
 
 
@@ -63,6 +91,8 @@ class Server(ThreadingHTTPServer):
     def __init__(self,folder):
         self.jobs=jobs.Jobs(folder)
         self.gallery=GalleryReader(folder)
+        # A cold text encoder must not block ordinary gallery navigation.
+        self.search=GalleryReader(folder)
         self.previews=Previews(folder)
         self.authorizations=plans.Authorizations()
         self.token=secrets.token_urlsafe(32)
@@ -76,6 +106,7 @@ class Server(ThreadingHTTPServer):
         from ..search.vectors import release_search
         super().server_close()
         self.gallery.close()
+        self.search.close()
         release_search()
 
 
@@ -124,8 +155,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{"ok":True})
             # Text-to-image search loads a GPU model, so it still uses the exclusive gate.
             if self.path in READ_ROUTES and not (self.path=="/list" and data.get("semantic")):
-                if self.path=="/list" and not data.get("similar"):
-                    return self.send(200,self.server.gallery.read(data))
+                if self.path=="/list":
+                    reader=self.server.search if data.get("similar") else self.server.gallery
+                    return self.send(200,reader.read(data))
                 if self.path=="/thumb":
                     result=self.server.previews.get(int(data["version"]),data.get("sha256"))
                     return self.send(200,result,"image/jpeg")
@@ -139,9 +171,16 @@ class Handler(BaseHTTPRequestHandler):
             with jobs_state.gate:
                 if jobs_state.status["busy"]:
                     raise ValueError("任务运行中")
-                with storage.database(jobs_state.folder) as db:
-                    review.views(db)
-                    result=self.route(db,data,jobs_state)
+                if self.path=="/list":
+                    jobs_state.activity.note("中文找图","正在本地模型中匹配图片")
+                    result=self.server.search.read(data)
+                    jobs_state.activity.note("中文找图",f"匹配完成 · 共 {result['total']} 张候选图片")
+                else:
+                    if self.path in ("/ai/start","/start","/duplicates/start"):
+                        self.server.search.discard()
+                    with storage.database(jobs_state.folder) as db:
+                        review.views(db)
+                        result=self.route(db,data,jobs_state)
             self.send(200,result,"image/jpeg" if isinstance(result,bytes) else "application/json")
         except (ConnectionError,TimeoutError):
             return
@@ -164,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/ai/tasks":
             return repository.indexed_tasks(db)
         if self.path=="/ai/preview":
-            return jobs.ai_plan(db,data.get("task"),data.get("retry"))
+            return jobs.ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False))
         if self.path=="/report/write":
             from ..ai.report import write
             run=data.get("id")
@@ -212,13 +251,6 @@ class Handler(BaseHTTPRequestHandler):
             result=executor.execute(db,state.folder,plan)
             summary=result["message"] if "items" in plan else "操作结束，请查看结果"
             state.activity.note("文件整理",f"{label} · {summary}")
-            return result
-        if self.path=="/list":
-            if data.get("semantic"):
-                state.activity.note("中文找图","正在用本地模型匹配图片")
-            result=queries.library(db,data)
-            if data.get("semantic"):
-                state.activity.note("中文找图",f"匹配完成 · 共 {result['total']} 张候选图片")
             return result
         if self.path=="/detail":
             return queries.detail(db,int(data["version"]))

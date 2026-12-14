@@ -7,13 +7,13 @@ from . import frames
 
 def prepare(row, cached):
     if cached:
-        frames.snapshot(row)  # Discard full file bytes before returning the future.
+        frames.verify(row)
         return None
     return frames.read(row)
 
 
-def batches(items, size):
-    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tag-reader")
+def batches(items, size, workers=2):
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tag-reader")
     try:
         pending = []
         for group in batched(items, size):

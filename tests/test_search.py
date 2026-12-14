@@ -12,6 +12,7 @@ from PIL import Image,ImageEnhance
 
 from organizer import scan,storage
 from organizer.web import queries,review
+from organizer.web.server import GalleryReader
 from organizer.search import duplicates,exports,vectors,dates
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -118,6 +119,54 @@ class SearchTests(unittest.TestCase):
         self.assertEqual([r["score"] for r in rows],[1,0])
         with self.assertRaises(ValueError):
             queries.library(self.db,{"similar":self.ids["scaled.jpg"]})
+
+    def test_near_tie_prefers_exact_match_over_lower_id(self):
+        self.vector("dog.jpg",[1,0])
+        near,exact=sorted(["copy.jpg","scaled.jpg"],key=self.ids.get)
+        self.vector(near,[1,0.0001])
+        self.vector(exact,[1,0])
+        rows=queries.library(self.db,{"similar":self.ids["dog.jpg"]})["items"]
+        self.assertEqual([r["name"] for r in rows],[exact,near])
+
+    def test_search_cache_filter_change_and_commit(self):
+        for name,v in [("dog.jpg",[1,0]),("copy.jpg",[1,0]),("astronaut.png",[0,1])]:
+            self.vector(name,v)
+        reader=GalleryReader(self.folder)
+        self.addCleanup(reader.close)
+        read=reader.read
+        with patch.object(vectors,"text_vector",return_value=np.array([1,0],dtype=np.float32)) as encode:
+            rows=read({"semantic":"狗"})["items"]
+            self.assertEqual(len(rows),3)
+            self.assertEqual([r["version"] for r in rows[:2]],sorted([self.ids["dog.jpg"],self.ids["copy.jpg"]]))
+            self.assertEqual(read({"semantic":"狗","pageSize":100})["items"],rows)
+            encode.assert_called_once()
+            index=next(iter(reader.features.values()))
+            near=read({"similar":self.ids["dog.jpg"]})["items"]
+            self.assertIs(index,next(iter(reader.features.values())))
+            self.assertEqual([r["name"] for r in near],["copy.jpg","astronaut.png"])
+            self.assertEqual(read({"semantic":"狗","q":"dog"})["total"],1)
+            self.assertEqual(read({"semantic":"狗","q":"missing"})["total"],0)
+            self.assertEqual(read({"semantic":"狗"})["total"],3)
+            self.edit("exclude",[self.ids["copy.jpg"]])
+            self.assertEqual(read({"semantic":"狗"})["total"],2)
+            self.assertEqual(read({"semantic":"狗","status":"hidden"})["total"],0)
+            with self.assertRaises(ValueError):
+                read({"similar":self.ids["copy.jpg"]})
+            reader.discard()
+            self.assertFalse(reader.features or reader.matches or reader.expiry)
+
+    def test_invalid_vectors_and_memory_fallback(self):
+        for name,values in [("dog.jpg",[1,0]),("copy.jpg",[0,0]),("scaled.jpg",[np.nan,1]),
+                            ("astronaut.png",[-1,0]),("color.png",[1,0,1])]:
+            self.vector(name,values)
+        self.vector("crop.png",[])
+        features={}
+        with patch.object(vectors,"MAX_FEATURE_BYTES",1):
+            result=queries.library(self.db,dict(similar=self.ids["dog.jpg"]),features=features)
+        self.assertEqual([(x["name"],x["score"]) for x in result["items"]],[("astronaut.png",-1)])
+        self.assertFalse(features)
+        with self.assertRaises(ValueError):
+            queries.library(self.db,dict(similar=self.ids["crop.png"]))
 
     def test_semantic_tag_date(self):
         self.vector("dog.jpg",[1,0])

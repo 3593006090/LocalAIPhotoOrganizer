@@ -99,6 +99,22 @@ class Safety(unittest.TestCase):
             self.preview("undo",id=op[0])
         self.assertEqual(moved.read_bytes(),b"changed")
 
+    def test_trash_blocks_stale_gallery_tab_until_undo(self):
+        from organizer.web import queries
+        from organizer.web.previews import Previews
+        cache=Previews(self.folder)
+        previous=cache.get(1)
+        self.act("trash",ids=[1])
+        for read in (lambda:cache.get(1),lambda:queries.detail(self.db,1),lambda:self.choose("pending")):
+            with self.subTest(read=read):
+                with self.assertRaisesRegex(ValueError,"待删除"):
+                    read()
+        scan.run(self.db,self.config,progress=lambda _:None)
+        op=self.db.execute("SELECT id FROM operations WHERE kind='trash'").fetchone()
+        self.act("undo",id=op[0])
+        self.assertEqual(cache.get(1),previous)
+        self.assertEqual(queries.detail(self.db,1)["status"],"confirmed")
+
     def test_page_sizes_and_bulk_limit(self):
         from organizer.web import queries
         for i in range(100):

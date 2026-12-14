@@ -50,6 +50,14 @@ def snapshot(row):
     return payload
 
 
+def verify(row):
+    """Verify a cached result without retaining the original file in RAM."""
+    with check(row).open("rb") as stream:
+        if hashlib.file_digest(stream,"sha256").hexdigest()!=row["sha256"]:
+            raise ValueError("文件内容变化，请重新扫描")
+    check(row)
+
+
 def read(row):
     return decode(row,snapshot(row))
 
@@ -68,6 +76,11 @@ def decode(row,payload,*,first_only=False):
                 im.thumbnail((448,448))
                 return [im]
     with Image.open(stream) as im:
+        if first_only and im.format=="JPEG":
+            # Let Pillow request a scaled JPEG decode before loading or rotating pixels.
+            # Keep full-resolution preprocessing unchanged for model inputs.
+            im.thumbnail((448,448))
+            return [ImageOps.exif_transpose(im).convert("RGB")]
         indices=[0] if first_only or im.format!="GIF" else [0,im.n_frames//2,im.n_frames-1]
         result=[]
         for i in indices:

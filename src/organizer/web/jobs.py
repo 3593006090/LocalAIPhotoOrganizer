@@ -8,15 +8,17 @@ from .activity import Activity
 from ..ai import repository
 
 
-def ai_plan(db,task,retry=None):
+def ai_plan(db,task,retry=None,low_usage=False):
+    if type(low_usage)!=bool:
+        raise ValueError("请选择有效的打标签模式")
     if type(task)!=int or (retry is not None and type(retry)!=int):
         raise ValueError("请选择扫描任务")
     scope=repository.select_task(db,task)
-    count=sum(1 for _ in repository.images(db,task,retry))
+    count=repository.image_count(db,task,retry)
     if not count:
         raise ValueError("该任务已无可分析图片，请选择较新的扫描任务")
     revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
-    return dict(task=task,count=count,roots=scope["roots"],revision=revision,retry=retry)
+    return dict(task=task,count=count,roots=scope["roots"],revision=revision,retry=retry,lowUsage=low_usage)
 
 
 def plan(folder,data):
@@ -107,7 +109,7 @@ class Jobs:
         return self.launch("索引","正在建立索引",self.run_index,config,active["id"] if active else None)
 
     def start_ai(self,db,data):
-        preview=ai_plan(db,data.get("task"),data.get("retry"))
+        preview=ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False))
         if data.get("plan")!=preview:
             raise ValueError("分析范围变化，请重新预览")
         self.activity.note("AI 打标签","正在备份当前索引和审核记录")
@@ -116,7 +118,7 @@ class Jobs:
             db.execute("UPDATE review_settings SET revision=revision+1")
         self.duplicate_result=None
         return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
-                           self.run_ai,preview["task"],preview["retry"],preview["count"])
+                           self.run_ai,preview["task"],preview["retry"],preview["count"],preview["lowUsage"])
 
     def run_index(self,config,resume):
         try:
@@ -135,14 +137,16 @@ class Jobs:
             message=f"索引中止 {exc}"
         self.activity.publish(message,False)
 
-    def run_ai(self,task,retry,total):
+    def run_ai(self,task,retry,total,low_usage=False):
         try:
             from ..ai import engine,models
             from ..ai.report import write
             with self.gate, storage.database(self.folder) as db:
-                self.progress(f"正在校验本地模型并准备推理设备 · 共 {total} 张")
-                report=engine.execute(db,task,models.Models(5300),batch_size=8,
-                                      progress=self.progress,retry=retry,total=total)
+                mode="低占用" if low_usage else "标准"
+                self.progress(f"正在校验本地模型并准备推理设备 · {mode}模式 · 共 {total} 张")
+                model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(5300)
+                report=engine.execute(db,task,model,batch_size=2 if low_usage else 8,
+                                      progress=self.progress,retry=retry,total=total,low_usage=low_usage)
                 counts=report["处理情况"]
                 self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
                                       f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")

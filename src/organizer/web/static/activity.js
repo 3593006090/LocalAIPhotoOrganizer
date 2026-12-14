@@ -74,7 +74,7 @@ function lockWrites(){
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];
  for(const node of document.querySelectorAll(selectors.join(','))){
-  const blocked=busy||starting||loadingPage;
+  const blocked=busy||starting||loadingPage||(node.id==='select'&&!state?.items?.length);
   if(node.disabled!==blocked){
    node.disabled=blocked;
    node.title=blocked?(loadingPage?'图库加载中':'后台任务进行中，完成后可用'):'';

@@ -112,7 +112,7 @@ def reverse(db,action,op_id):
     if row["kind"] in ("move","trash") and row["state"]=="done":
         if os.path.lexists(src) or not src.parent.is_dir():
             raise ValueError("原路径已占用或原目录不可用，停止恢复")
-        current=review.item(db,row["version"])
+        current=review.item(db,row["version"],allow_trash=row["kind"]=="trash")
         if current["path"]!=str(dst) or signature(current)!=saved:
             raise ValueError("当前索引与移动记录不一致")
         return "undo_move",item
@@ -121,7 +121,7 @@ def reverse(db,action,op_id):
     if action=="finish":
         undo=row["kind"]=="undo_move"
         trash=row["kind"]=="trash"
-        current=review.item(db,row["version"]) if undo or trash else source(db,row["version"])
+        current=review.item(db,row["version"],allow_trash=undo) if undo or trash else source(db,row["version"])
         if current["path"]!=str(src) or signature(current)!=original:
             raise ValueError("源文件索引发生变化")
         if trash and (dst.parent.name!="待删除" or current["status"] not in ("pending","confirmed")):
