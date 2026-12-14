@@ -43,13 +43,22 @@ _VISIBLE=""" AND NOT EXISTS(SELECT 1 FROM excluded_images x WHERE x.image=f.imag
              AND NOT EXISTS(SELECT 1 FROM review_state h WHERE h.version=f.version AND h.ignored_task=f.last_task)"""
 
 
+def visible(db):
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version<4:
+        return _VISIBLE if version>=3 else ""
+    return _VISIBLE+""" AND NOT EXISTS(SELECT 1 FROM operations o
+        WHERE o.version=f.version AND o.image=f.image AND o.kind='trash'
+        AND o.state IN ('registered','done') AND o.dst=f.path AND o.digest=f.sha256)"""
+
+
 def indexed_tasks(db):
     """List eligible batches from SQLite only, including older independent roots."""
     counts=db.execute("""WITH batches AS (SELECT f.last_task AS task,count(*) AS total,
         sum(CASE WHEN p.version IS NULL OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
                  THEN 1 ELSE 0 END) AS pending""" + _SOURCES + """
         LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?
-        WHERE f.state='online'""" + _VISIBLE + """ GROUP BY f.last_task)
+        WHERE f.state='online'""" + visible(db) + """ GROUP BY f.last_task)
         SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
         WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(PIPELINE,))
     return [dict(task=r["task"],total=r["total"],pending=r["pending"],started=r["started"],
@@ -57,7 +66,7 @@ def indexed_tasks(db):
 
 
 def images(db, task, retry=None):
-    allowed = _VISIBLE if db.execute("PRAGMA user_version").fetchone()[0]>=3 else ""
+    allowed = visible(db)
     params=[task]
     if retry is not None:
         allowed+=""" AND f.version IN (SELECT i.version FROM ai_items i JOIN ai_runs r ON r.id=i.run

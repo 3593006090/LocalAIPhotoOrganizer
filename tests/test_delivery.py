@@ -116,7 +116,7 @@ class Delivery(unittest.TestCase):
                                 SELECT id,id,original_name,original_name,'online',1 FROM images WHERE id>=?""",(start,))
                 import time
                 before=time.perf_counter()
-                page=queries.library(db,{"page":(count-1)//24})
+                page=queries.library(db,{"page":(count-1)//20})
                 elapsed=time.perf_counter()-before
                 self.assertEqual(page["total"],count)
                 self.assertEqual(page["items"][-1]["version"],1)

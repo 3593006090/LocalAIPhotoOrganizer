@@ -1,4 +1,5 @@
 """Regression checks for delayed navigation and version reuse after a restore."""
+import json
 import tempfile
 import threading
 from pathlib import Path
@@ -29,7 +30,7 @@ def check_page(page,server):
         expect(page.locator("#bulk")).to_be_hidden()
     finally:
         held[0].continue_()
-    expect(page.locator(".card")).to_have_count(7)
+    expect(page.locator(".card")).to_have_count(11)
     expect(page.locator("#bulk")).to_be_hidden()
     expect(page.locator(".card input:checked")).to_have_count(0)
     expect(page.locator("#number")).to_have_text("已选 0 张")
@@ -43,6 +44,39 @@ def check_page(page,server):
     page.select_option("#operation","exclude")
     page.click("#apply")
     assert len(dialogs)==1 and page.locator(".card p").first.inner_text() in dialogs[0]
+
+
+def check_trash(page,src,target):
+    for size,count in [(10,10),(40,31),(100,31),(20,20)]:
+        page.click("#select")
+        page.select_option("#pageSize",str(size))
+        expect(page.locator(".card")).to_have_count(count)
+        expect(page.locator("#bulk")).to_be_hidden()
+        expect(page.locator("#select")).to_be_enabled()
+    page.fill("#search","extra.png")
+    expect(page.locator(".card")).to_have_count(1)
+    page.click("#select")
+    page.click("#trash")
+    moved=target/"待删除"/"extra.png"
+    original=src/"extra.png"
+    payload=original.read_bytes()
+    expect(page.locator("#body")).to_contain_text(str(moved))
+    page.once("dialog",lambda dialog:dialog.dismiss())
+    page.get_by_text("确认执行",exact=True).click()
+    assert original.exists() and not moved.exists()
+    def confirm():
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.get_by_text("确认执行",exact=True).click()
+        expect(page.locator("#body > pre").first).to_contain_text("成功 1 项")
+    confirm()
+    assert moved.read_bytes()==payload and not original.exists()
+    expect(page.locator(".card")).to_have_count(0)
+    page.locator("dialog summary").filter(has_text="移至待删除").first.click()
+    page.get_by_text("撤销",exact=True).click()
+    confirm()
+    assert original.read_bytes()==payload and not moved.exists()
+    page.click("#close")
+    expect(page.locator(".card")).to_have_count(20)
 
 
 def pixel(page):
@@ -83,6 +117,8 @@ def check():
         def index():
             with storage.database(folder) as db:
                 scan.run(db,cfg,progress=lambda _:None)
+                with db:
+                    db.execute("UPDATE review_settings SET config=?",(json.dumps(cfg),))
         for i in range(6,30):
             Image.new("RGB",(22,30),"orange").save(src/f"added{i}.png")
         index()
@@ -96,7 +132,7 @@ def check():
             try:
                 page=browser.new_page()
                 page.goto(server.origin+"/#"+server.token)
-                expect(page.locator(".card")).to_have_count(24)
+                expect(page.locator(".card")).to_have_count(20)
                 first=page.locator(".card").first
                 old=first.get_attribute("data-id")
                 assert pixel(page)[0]>240
@@ -109,6 +145,7 @@ def check():
                     page.click("#reloadGallery")
                 assert old==first.get_attribute("data-id")
                 assert pixel(page)[2]>240
+                check_trash(page,src,target)
                 check_page(page,server)
                 page.unroute(server.origin+"/list")
                 check_cancelled_task(page,folder,cfg)

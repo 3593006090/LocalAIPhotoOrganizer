@@ -8,7 +8,7 @@ history.replaceState({taskView},'','/');
 const classes={'01':'照片','02':'截图','03':'插画','04':'学习资料','05':'其他'};
 const statusNames={pending:'待确认',confirmed:'已确认',ignored:'本次忽略',excluded:'永久排除'};
 const actions={class:'修改并确认分类',confirm:'确认当前分类',pending:'标为待确认',ignore:'本次忽略',exclude:'永久排除',restore:'恢复显示',add:'添加标签',remove:'移除标签',create:'新建标签',rename:'更名',merge:'合并标签',delete:'删除标签'};
-const filter={page:0,status:'',category:'',tag:'',q:''};
+const filter={page:0,pageSize:20,status:'',category:'',tag:'',q:''};
 let state,focus,serial=0,detailSerial=0,noticeTimer,searchTimer,busy=false;
 const selected=new Set(),photos=new Map();
 let loadingPage=false;
@@ -124,8 +124,8 @@ async function refresh(){
  nav('categories','category',[['','全部分类',n],...Object.entries({...classes,'00':'未分类'}).map(([k,v])=>[k,v,r.counts[k]||0])]);
  $('title').textContent=tabs.find(t=>t[0]===filter.status)[1];
  options($('filter'),r.tags,'全部标签');$('filter').value=filter.tag;
- $('total').textContent='共 '+r.total+' 张';$('page').textContent=(r.page+1)+' / '+Math.max(1,Math.ceil(r.total/24));
- $('prev').disabled=!r.page;$('next').disabled=(r.page+1)*24>=r.total;
+ $('total').textContent='共 '+r.total+' 张';$('page').textContent=(r.page+1)+' / '+Math.max(1,Math.ceil(r.total/r.pageSize));
+ $('prev').disabled=!r.page;$('next').disabled=(r.page+1)*r.pageSize>=r.total;
  $('settings').textContent=r.config.roots?'更新索引':'建立索引';
  const grid=$('grid');grid.replaceChildren();
  if(!r.items.some(x=>x.version===focus))focus=r.items[0]?.version;
@@ -247,6 +247,7 @@ $('apply').onclick=()=>edit($('operation').value,[...selected],{category:$('oper
 $('operation').onchange=bulk;
 $('clear').onclick=()=>{selected.clear();bulk()};
 $('select').onclick=()=>{if(selected.size===state.items.length)selected.clear();else state.items.forEach(r=>selected.add(r.version));bulk()};
+$('pageSize').onchange=()=>{filter.pageSize=Number($('pageSize').value);reset()};
 $('prev').onclick=()=>{filter.page--;selected.clear();refresh()};
 $('next').onclick=()=>{filter.page++;selected.clear();refresh()};
 $('filter').onchange=e=>{filter.tag=e.target.value;reset()};

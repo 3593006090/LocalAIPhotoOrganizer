@@ -14,9 +14,9 @@
 <main><div class="line"><h1 id="title">全部图片</h1><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
 <form id="find"><select id="mode" aria-label="搜索方式"><option value="name">文件名</option><option value="text">中文找图</option></select><input id="search" maxlength="120" placeholder="搜索文件名" type="search"><button class="primary" type="submit">搜索</button><button id="dates" type="button">日期</button></form>
 <p id="queryInfo" hidden></p>
-<div class="line"><button id="select">全选本页</button><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
+<div class="line"><button id="select">全选本页</button><select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
 <section id="grid"></section><div id="empty" hidden></div>
-<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="clear">取消选择</button></div>
+<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
 </main><aside id="detail"></aside></div>
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">

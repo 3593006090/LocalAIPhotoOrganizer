@@ -12,7 +12,9 @@ from . import snapshots
 from .winfiles import safe,locked
 
 
-def folders(target):
+def folders(target,trash=False):
+    if trash:
+        return [target/"待删除"]
     return [target/f"{code}_{name}" for code,name in review.CATEGORIES.items()]
 
 
@@ -37,9 +39,9 @@ def source(db,version):
     return row
 
 
-def forward(db,folder,ids):
-    if not isinstance(ids,list) or not 1<=len(ids)<=24 or any(type(i)!=int for i in ids) or len(set(ids))!=len(ids):
-        raise ValueError("请选择本页已确认的图片")
+def forward(db,folder,ids,trash=False):
+    if not isinstance(ids,list) or not 1<=len(ids)<=100 or any(type(i)!=int for i in ids) or len(set(ids))!=len(ids):
+        raise ValueError("请选择本页 1 至 100 张图片")
     config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
     if not config.get("target"):
         raise ValueError("请先在目录设置中指定整理目标并扫描")
@@ -49,13 +51,15 @@ def forward(db,folder,ids):
     for root in config["roots"]:
         if scan.within(safe(root),[target]):
             raise ValueError("目标目录不能包含图片目录")
-    for directory in folders(target):
+    for directory in folders(target,trash):
         if safe(directory).exists() and not directory.is_dir():
             raise ValueError(f"分类目录已被文件占用：{directory}")
     items=[]
     reserved=set()
     for version in ids:
-        row=source(db,version)
+        row=review.item(db,version) if trash else source(db,version)
+        if trash and row["status"] not in ("pending","confirmed"):
+            raise ValueError("请先恢复已忽略或排除的图片")
         src=safe(row["path"])
         if not scan.within(src,list(map(Path,config["roots"]))) or scan.within(src,[target,folder,*map(Path,config["exclude"])]):
             raise ValueError(f"图片不在当前可整理的来源中：{src}")
@@ -64,7 +68,8 @@ def forward(db,folder,ids):
         with locked(src,signature(row),row["sha256"]):
             pass
         category=row["category"]
-        dst=free_name(target/f"{category}_{review.CATEGORIES[category]}"/src.name,reserved)
+        directory="待删除" if trash else f"{category}_{review.CATEGORIES[category]}"
+        dst=free_name(target/directory/src.name,reserved)
         items.append(dict(image=row["image"],version=version,src=str(src),dst=str(dst),
                           src_sig=signature(row),digest=row["sha256"]))
     size=sum(i["src_sig"][1] for i in items)
@@ -75,7 +80,7 @@ def forward(db,folder,ids):
 
 def reverse(db,action,op_id):
     row=db.execute("SELECT * FROM operations WHERE id=?",(op_id,)).fetchone()
-    if not row or row["kind"] not in ("move","copy","undo_move") or row["state"] not in ("ready","done","registered"):
+    if not row or row["kind"] not in ("move","copy","undo_move","trash") or row["state"] not in ("ready","done","registered"):
         raise ValueError("该操作不可撤销或已失效")
     if row["kind"]=="undo_move" and action not in ("recheck","finish"):
         raise ValueError("请核对已中断的撤销操作")
@@ -104,7 +109,7 @@ def reverse(db,action,op_id):
         return "recheck",item
     if action=="recheck":
         raise ValueError("无需重新核对")
-    if row["kind"]=="move" and row["state"]=="done":
+    if row["kind"] in ("move","trash") and row["state"]=="done":
         if os.path.lexists(src) or not src.parent.is_dir():
             raise ValueError("原路径已占用或原目录不可用，停止恢复")
         current=review.item(db,row["version"])
@@ -115,10 +120,13 @@ def reverse(db,action,op_id):
         pass
     if action=="finish":
         undo=row["kind"]=="undo_move"
-        current=review.item(db,row["version"]) if undo else source(db,row["version"])
+        trash=row["kind"]=="trash"
+        current=review.item(db,row["version"]) if undo or trash else source(db,row["version"])
         if current["path"]!=str(src) or signature(current)!=original:
             raise ValueError("源文件索引发生变化")
-        if not undo and dst.parent.name!=f"{current['category']}_{review.CATEGORIES[current['category']]}":
+        if trash and (dst.parent.name!="待删除" or current["status"] not in ("pending","confirmed")):
+            raise ValueError("待删除图片状态变化，请撤回副本后重新选择")
+        if not undo and not trash and dst.parent.name!=f"{current['category']}_{review.CATEGORIES[current['category']]}":
             raise ValueError("分类已更改，不能继续移动")
         item.update(src=str(src),dst=str(dst),src_sig=original,dst_sig=saved)
         if undo:
@@ -134,10 +142,10 @@ def build(db,folder,data):
         raise ValueError("请先结束未完成的扫描")
     action=data["action"]
     plan=dict(action=action,revision=db.execute("SELECT revision FROM review_settings").fetchone()[0])
-    if action in ("copy","move"):
+    if action in ("copy","move","trash"):
         if data.get("revision",plan["revision"])!=plan["revision"]:
             raise ValueError("图库已变化，请刷新后重新选择")
-        plan.update(forward(db,folder,data.get("ids")))
+        plan.update(forward(db,folder,data.get("ids"),action=="trash"))
     elif action in ("finish","undo","recheck"):
         plan["action"],item=reverse(db,action,data["id"])
         plan["items"]=[item]

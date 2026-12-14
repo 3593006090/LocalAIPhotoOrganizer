@@ -54,6 +54,74 @@ class Safety(unittest.TestCase):
     def operation(self):
         return self.db.execute("SELECT * FROM operations WHERE kind IN ('copy','move') ORDER BY rowid DESC").fetchone()
 
+    def test_trash_pending_collision_and_undo(self):
+        from organizer.web import queries
+        from organizer.ai import repository
+        self.choose("pending")
+        directory=self.dst/"待删除"
+        directory.mkdir()
+        taken=directory/self.pic.name
+        taken.write_bytes(b"existing")
+        token=self.preview("trash",ids=[1])
+        self.assertTrue(self.pic.exists())
+        self.assertEqual(len(list(directory.iterdir())),1)
+        self.assertFalse(self.commit(token)["errors"])
+        moved=directory/"测试_2.png"
+        self.assertEqual(moved.read_bytes(),self.payload)
+        self.assertEqual(taken.read_bytes(),b"existing")
+        self.assertFalse(self.pic.exists())
+        self.assertEqual(queries.library(self.db,{})["total"],0)
+        self.assertEqual(queries.library(self.db,{"status":"hidden"})["total"],0)
+        self.assertEqual(repository.indexed_tasks(self.db),[])
+        op=self.db.execute("SELECT * FROM operations WHERE kind='trash'").fetchone()
+        self.assertEqual(op["state"],"done")
+        self.assertTrue(op["backup"])
+        self.pic.write_bytes(b"occupied")
+        with self.assertRaises(ValueError):
+            self.preview("undo",id=op["id"])
+        self.pic.unlink()
+        self.act("undo",id=op["id"])
+        self.assertFalse(moved.exists())
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        self.assertEqual(queries.library(self.db,{})["items"][0]["status"],"pending")
+
+    def test_trash_stale_preview_and_changed_target(self):
+        token=self.preview("trash",ids=[1])
+        self.choose("pending")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertFalse((self.dst/"待删除").exists())
+        self.act("trash",ids=[1])
+        moved=self.dst/"待删除"/self.pic.name
+        moved.write_bytes(b"changed")
+        op=self.db.execute("SELECT id FROM operations WHERE kind='trash'").fetchone()
+        with self.assertRaises((ValueError,OSError)):
+            self.preview("undo",id=op[0])
+        self.assertEqual(moved.read_bytes(),b"changed")
+
+    def test_page_sizes_and_bulk_limit(self):
+        from organizer.web import queries
+        for i in range(100):
+            (self.src/f"{i}.png").write_bytes(self.payload)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        for size in (10,20,40,100):
+            page=queries.library(self.db,dict(pageSize=size))
+            self.assertEqual(len(page["items"]),size)
+            last=queries.library(self.db,dict(pageSize=size,page=999))
+            self.assertEqual(last["page"],100//size)
+            self.assertEqual(len(last["items"]),100%size+1)
+        for size in (0,24,101,"10"):
+            with self.assertRaises(ValueError):
+                queries.library(self.db,dict(pageSize=size))
+        ids=[x["version"] for x in page["items"]]
+        review.apply(self.db,self.folder,dict(action="class",ids=ids,category="03",revision=page["revision"]))
+        self.preview("move",ids=ids)
+        with self.assertRaises(ValueError):
+            self.preview("trash",ids=ids+[1])
+        self.act("trash",ids=ids)
+        self.assertEqual(len(list((self.dst/"待删除").iterdir())),100)
+        self.assertEqual(queries.library(self.db,{})["total"],1)
+
     def test_no_confirmation_or_unreviewed(self):
         with self.assertRaises(ValueError):
             self.commit("no")

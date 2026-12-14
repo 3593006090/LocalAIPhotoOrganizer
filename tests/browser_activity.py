@@ -44,7 +44,7 @@ def check():
                             route.continue_()
                     page.route(server.origin+"/thumb",slow_preview)
                     page.goto(server.origin+"/#"+server.token)
-                    expect(page.locator(".card")).to_have_count(24)
+                    expect(page.locator(".card")).to_have_count(20)
                     expect(page.locator("#detail .quick-tags")).to_be_disabled()
                     page.locator(".card").last.click()
                     expect(page.locator("#detail h3").first).to_have_text(page.locator(".card p").last.inner_text())
@@ -57,7 +57,7 @@ def check():
                     expect(page.locator("#ai")).to_be_disabled()
                     expect(page.locator("#next")).to_be_enabled()
                     page.click("#next")
-                    expect(page.locator(".card")).to_have_count(8)
+                    expect(page.locator(".card")).to_have_count(12)
                     page.fill("#search","item31")
                     expect(page.locator(".card")).to_have_count(1)
                     expect(page.locator("#detail")).to_contain_text("item31.png")
@@ -89,8 +89,8 @@ def check():
                     page.wait_for_function(bottom,timeout=3000)
                     expect(page.locator("#follow")).to_have_attribute("aria-pressed","true")
                     page.click("#resetFilters")
-                    expect(page.locator(".card")).to_have_count(24)
-                    expect(page.locator('.card img[alt="图片预览"]')).to_have_count(24,timeout=20000)
+                    expect(page.locator(".card")).to_have_count(20)
+                    expect(page.locator('.card img[alt="图片预览"]')).to_have_count(20,timeout=20000)
                     expect(page.locator("#detail .quick-tags")).to_be_disabled()
                     details=[]
                     def record_detail(route):

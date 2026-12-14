@@ -48,7 +48,7 @@ def library(db,data,stats=None):
         if data.get("category"):
             total=counts.get(data["category"],0)
         elif status=="hidden":
-            total=sum(statuses.values())-visible
+            total=statuses.get("ignored",0)+statuses.get("excluded",0)
         elif status in ("pending","confirmed"):
             total=statuses.get(status,0)
         else:
@@ -61,29 +61,33 @@ def library(db,data,stats=None):
     if query or reference:
         ranked=vectors.rank(db,where,args,query,reference) if total else []
         total=len(ranked)
-    page=min(max(int(data.get("page",0)),0),max(0,(total-1)//24))
+    size=data.get("pageSize",20)
+    if type(size)!=int or size not in (10,20,40,100):
+        raise ValueError("每页可选 10、20、40 或 100 张")
+    page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))
+    offset=page*size
     columns="SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns"
     if not total:
         items=[]
     elif ranked is None:
         # Walk the version primary key in display order, joining only current files.
         # Narrow searches are cheaper starting from matching files.
-        if data.get("q") or data.get("tag") or total<page*24+48:
+        if data.get("q") or data.get("tag") or total<offset+2*size:
             ids="SELECT version FROM "+source+clause+" ORDER BY version DESC"
         else:
             ids=("SELECT f.version FROM versions v CROSS JOIN "+source+
                  " f ON f.image=v.image AND f.version=v.id"+clause+" ORDER BY v.id DESC")
-        versions=db.execute(ids+" LIMIT 24 OFFSET ?",(*args,page*24))
+        versions=db.execute(ids+" LIMIT ? OFFSET ?",(*args,size,offset))
         items=[dict(db.execute(columns+review.BY_VERSION,(v,)).fetchone()) for v, in versions]
     else:
         items=[]
-        for version,score in ranked[page*24:page*24+24]:
+        for version,score in ranked[offset:offset+size]:
             row=db.execute(columns+review.BY_VERSION,(version,)).fetchone()
             items.append(dict(row,score=round(score,5)))
     for obj in items:
         obj["day"],obj["dateSource"]=dates.date_info(obj.pop("capture_time"),obj.pop("ctime_ns"),obj.pop("mtime_ns"))
     settings=db.execute("SELECT * FROM review_settings").fetchone()
-    return dict(items=items,tags=review.catalog(db),total=total,page=page,
+    return dict(items=items,tags=review.catalog(db),total=total,page=page,pageSize=size,
                 config=json.loads(settings["config"] or "{}"),revision=settings["revision"],
                 counts=counts,statuses=statuses)
 

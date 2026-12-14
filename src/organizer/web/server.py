@@ -19,7 +19,7 @@ from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/reports","/report","/config"}
-ACTION_LABELS={"backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片",
+ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),

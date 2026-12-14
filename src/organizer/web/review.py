@@ -81,7 +81,9 @@ def views(db):
       JOIN furry_versions f ON f.version=m.version WHERE g.confirmed=1 AND g.tag IS NOT NULL;
     CREATE TEMP VIEW IF NOT EXISTS gallery_files AS
       SELECT f.*,h.category manual_category,
-        CASE WHEN x.image IS NOT NULL THEN 'excluded' WHEN h.ignored_task=f.last_task THEN 'ignored'
+        CASE WHEN EXISTS(SELECT 1 FROM operations o WHERE o.version=f.version AND o.image=f.image
+          AND o.kind='trash' AND o.state IN ('registered','done') AND o.dst=f.path AND o.digest=f.sha256) THEN 'trash'
+        WHEN x.image IS NOT NULL THEN 'excluded' WHEN h.ignored_task=f.last_task THEN 'ignored'
         WHEN h.confirmed=1 THEN 'confirmed' ELSE 'pending' END status
       FROM files f
       LEFT JOIN review_state h ON h.version=f.version
@@ -244,7 +246,7 @@ def change(db,version,action,data,batch,custom_tags=None):
 def apply(db,folder,data):
     action=data.get("action")
     ids=data.get("ids",[])
-    if action not in ACTIONS or not isinstance(ids,list) or len(ids)>60:
+    if action not in ACTIONS or not isinstance(ids,list) or len(ids)>100:
         raise ValueError("无效操作或选择超过一页")
     if data.get("revision")!=db.execute("SELECT revision FROM review_settings").fetchone()[0]:
         raise ValueError("内容已更新，请刷新后重新选择")

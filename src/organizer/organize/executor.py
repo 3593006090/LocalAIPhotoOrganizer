@@ -68,11 +68,11 @@ def execute_one(db,op,item,action,stage,plan):
         with db:
             event(db,op,"done")
         return
-    if action in ("copy","move"):
+    if action in ("copy","move","trash"):
         target=safe(plan["target"])
         if scan.identity(target.stat())!=plan["identity"]:
             raise ValueError("目标目录发生变化")
-        for directory in plans.folders(target):
+        for directory in plans.folders(target,action=="trash"):
             safe(directory).mkdir(exist_ok=True)
     with locked(src,item["src_sig"],item["digest"]) as original:
         sig=publish(original,stage,dst,item["digest"])
@@ -80,7 +80,7 @@ def execute_one(db,op,item,action,stage,plan):
             with db:
                 db.execute("UPDATE operations SET dst_sig=? WHERE id=?",(json.dumps(sig),op))
                 event(db,op,"done" if action=="copy" else "ready")
-    if action=="undo_move":
+    if action in ("undo_move","trash"):
         transfer(db,op,item,src,dst,sig,parent)
 
 
