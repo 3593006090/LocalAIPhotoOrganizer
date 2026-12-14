@@ -228,6 +228,43 @@ class Integration(unittest.TestCase):
         self.assertIn("a.png",output)
         self.assertIn("待确认",output)
 
+    def test_report_survives_rescan(self):
+        self.execute(fake())
+        original=report.write(self.db,1,self.folder)
+        before=original.read_bytes()
+        Image.new("RGB",(53,41)).save(self.path)
+        scan.run(self.db,repo.select_task(self.db,1),progress=lambda _:None)
+        output=report.write(self.db,1,self.folder).read_text(encoding="utf8")
+        self.assertEqual(output.count("<tr><td>"),2)
+        self.assertIn("a.png",output)
+        self.assertIn("旧版本",output)
+        self.assertEqual(original.read_bytes(),before)
+
+    def test_report_empty_failure_reason(self):
+        model=fake()
+        model.predict.side_effect=RuntimeError()
+        self.execute(model)
+        output=report.write(self.db,1,self.folder).read_text(encoding="utf8")
+        self.assertEqual(output.count("处理失败"),2)
+        self.assertIn("RuntimeError",output)
+        with self.db:
+            self.db.execute("UPDATE ai_items SET reason='' WHERE run=1")
+        legacy=report.write(self.db,1,self.folder).read_text(encoding="utf8")
+        self.assertEqual(legacy.count("未记录异常详情"),2)
+
+    def test_later_retry_does_not_rewrite_review(self):
+        model=fake()
+        # Force the non-flat sample into the second pass as well.
+        model.predict.side_effect=[[(scores(furry=0),np.ones(3))]*2,
+                                   ValueError("invalid"),ValueError("invalid")]
+        self.execute(model)
+        before=repo.results(self.db,1)["主类建议"]
+        self.assertEqual(before,{"未确定":2})
+        self.execute(fake())
+        self.assertEqual(repo.results(self.db,1)["主类建议"],before)
+        output=report.write(self.db,1,self.folder).read_text(encoding="utf8")
+        self.assertNotIn("<td>照片</td>",output)
+
     def test_changed_file(self):
         self.path.write_bytes(b"changed")
         self.assertEqual(self.execute(fake())["处理情况"],{"failed":1,"pending":1})

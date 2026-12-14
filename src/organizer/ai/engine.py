@@ -13,9 +13,10 @@ from .models import PIPELINE
 def failure(db, run, row, exc, state="failed"):
     if isinstance(exc,sqlite3.Error):
         raise exc
-    logging.warning("版本 %s: %s",row["version"],exc)
+    reason=str(exc).strip() or type(exc).__name__
+    logging.warning("版本 %s: %s",row["version"],reason)
     with db:
-        repo.mark(db,run,row["version"],state,str(exc)[:300])
+        repo.mark(db,run,row["version"],state,reason[:300])
 
 
 def encode(db,run,model,batch):

@@ -9,10 +9,12 @@ from .repository import run_pipeline
 def write(db, run, folder):
     pipeline=run_pipeline(db,run)
     path=folder/f"AI分析-{run}-{uuid4().hex[:8]}.html"
-    rows=db.execute("""SELECT i.version,i.state,i.reason,f.name,c.label,p.description,
-                      p.evidence,p.second,t.decision
-        FROM ai_items i JOIN files f ON f.version=i.version
-        LEFT JOIN ai_predictions p ON p.version=i.version AND p.pipeline=?
+    rows=db.execute("""SELECT i.version,i.state,i.reason,m.original_name AS name,c.label,p.description,
+                      p.evidence,t.decision,f.version AS current_version,f.state AS file_state
+        FROM ai_items i JOIN versions v ON v.id=i.version
+        JOIN images m ON m.id=v.image
+        LEFT JOIN files f ON f.image=v.image
+        LEFT JOIN ai_predictions p ON p.version=i.version AND p.pipeline=? AND p.run<=i.run
         LEFT JOIN categories c ON c.code=p.candidate
         LEFT JOIN image_tags t ON t.version=i.version AND t.pipeline=p.pipeline
           AND t.tag=(SELECT id FROM tags WHERE name='Furry')
@@ -26,13 +28,24 @@ table{border-collapse:collapse;width:100%}td,th{padding:12px;text-align:left;bor
 th{background:#eff6f8}td{overflow-wrap:anywhere}small{color:#50626b}
 </style><h1>本地图片分析</h1>
 <p>所有建议均待人工审核。尚未校准置信度，没有移动或修改原图。</p>
-<table><thead><tr><th>文件名</th><th>主类建议</th><th>兽人建议</th><th>内容摘要</th><th>复判原因或异常</th></tr></thead><tbody>""")
+<table><thead><tr><th>原始文件名</th><th>版本与索引状态</th><th>主类建议</th><th>兽人建议</th><th>内容摘要</th><th>复判原因或异常</th></tr></thead><tbody>""")
         for row in rows:
             failed=row["state"]=="failed"
-            reason=row["reason"] or "、".join(json.loads(row["evidence"])["reasons"])
-            values=[row["name"],"处理失败" if failed else row["label"] or "待确认",
+            reason=row["reason"]
+            if failed or row["state"]=="review":
+                reason=reason or "未记录异常详情"
+            elif not row["evidence"]:
+                reason=reason or "原任务建议不可用"
+            elif not reason and row["evidence"]:
+                reason="、".join(json.loads(row["evidence"])["reasons"])
+            status="当前版本"
+            if row["current_version"]!=row["version"]:
+                status="旧版本，预览不可用"
+            elif row["file_state"]!="online":
+                status="文件不可用"
+            values=[row["name"],f'#{row["version"]} · {status}',"处理失败" if failed else row["label"] or "待确认",
                     "—" if failed else {"Y":"是","N":"否"}.get(row["decision"],"待确认"),
-                    "—" if failed else row["description"],reason or "无需复判"]
+                    "—" if failed else row["description"] or "—",reason or "无需复判"]
             out.write("<tr>"+"".join("<td>"+html.escape(value)+"</td>" for value in values)+"</tr>")
         out.write("</tbody></table><p><small>"+html.escape(pipeline)+"</small></p></html>")
     return path
