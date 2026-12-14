@@ -1,0 +1,159 @@
+import hashlib
+import http.client
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from organizer import scan,storage
+from organizer.ai import repository,rules
+from organizer.web import review,queries
+from organizer.web.server import Server
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class TestReview(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        self.folder=self.base/"db"
+        self.root=self.base/"images"
+        self.root.mkdir()
+        for i in range(2):
+            Image.new("RGB",(18+i,20)).save(self.root/f"{i}.png")
+        self.cfg=scan.plan([self.root],[],self.base/"out",self.folder)
+        self.db=self.enterContext(storage.database(self.folder))
+        self.run_scan()
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+
+    def run_scan(self):
+        return scan.run(self.db,self.cfg,progress=lambda _:None)
+
+    def edit(self,action,ids=None,**kw):
+        revision=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
+        return review.apply(self.db,self.folder,dict(revision=revision,action=action,ids=ids or [],**kw))
+
+    def test_batch_atomic_revision_and_backup(self):
+        self.edit("class",[1],category="01")
+        with self.assertRaises(ValueError):
+            self.edit("confirm",[2,1])
+        self.assertEqual(len(queries.detail(self.db,1)["history"]),1)
+        self.edit("class",[1,2],category="04")
+        self.assertEqual(queries.library(self.db,dict(category="04",status="confirmed"))["total"],2)
+        self.edit("pending",[1,2])
+        self.assertEqual(queries.library(self.db,dict(status="pending"))["total"],2)
+        with self.assertRaises(ValueError):
+            review.apply(self.db,self.folder,dict(revision=0,action="class",ids=[1],category="03"))
+        backups=list(self.folder.glob("review-*.sqlite3"))
+        self.assertGreaterEqual(len(backups),4)
+        for path in backups:
+            check=sqlite3.connect(path)
+            try:
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+                self.assertEqual(check.execute("SELECT count(*) FROM files").fetchone()[0],2)
+            finally:
+                check.close()
+
+    def test_custom_tags_merge(self):
+        self.edit("create",name="标签甲")
+        self.edit("create",name="标签乙")
+        self.edit("add",[1,2],tag=1)
+        self.edit("add",[2],tag=2)
+        self.edit("rename",tag=1,name="新名")
+        self.edit("merge",tag=1,target=2)
+        self.assertEqual(queries.library(self.db,dict(tag=2))["total"],2)
+        self.assertEqual(review.snapshot(self.db,2)["tags"],["标签乙"])
+        self.edit("remove",[1,2],tag=2)
+        self.edit("delete",tag=2)
+        self.assertEqual(review.catalog(self.db),{})
+        self.assertEqual(len(list(self.root.glob("*.png"))),2)
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_ignore_scope(self):
+        self.edit("ignore",[1])
+        self.edit("exclude",[2])
+        self.assertEqual(queries.library(self.db,{"status":"hidden"})["total"],2)
+        self.assertFalse(list(repository.images(self.db,1)))
+        self.assertEqual(self.run_scan()["total"],1)
+        self.assertEqual(queries.library(self.db,{})["total"],1)
+        self.edit("restore",[2])
+        self.assertEqual(self.run_scan()["total"],2)
+
+    def test_keep_human_decisions_and_evidence(self):
+        raw=[-15.]*len(rules.PROMPTS)
+        raw[1]=-4
+        raw[5]=-3
+        evidence=rules.suggest([raw],next(iter(repository.images(self.db,1))))
+        with self.db:
+            run=self.db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)").lastrowid
+            repository.save(self.db,run,1,evidence,np.ones(3))
+        self.assertIn("Furry",review.snapshot(self.db,1)["tags"])
+        self.edit("class",[1],category="03")
+        self.edit("remove",[1],tag=1)
+        with self.db:
+            repository.save(self.db,run,1,evidence)
+        d=queries.detail(self.db,1)
+        self.assertEqual((d["category"],d["candidate"]),("03","01"))
+        self.assertNotIn("Furry",review.snapshot(self.db,1)["tags"])
+        self.assertTrue(queries.thumb(self.db,1).startswith(b"\xff\xd8"))
+
+    def test_previous_pipeline_and_human_labels(self):
+        from unittest.mock import patch
+        from organizer.ai import models,report
+        from organizer.validation import labels
+        raw=[-15.]*len(rules.PROMPTS)
+        raw[1]=-4
+        raw[5]=-3
+        ev=rules.suggest([raw],next(iter(repository.images(self.db,1))))
+        old=models.PREVIOUS_PIPELINE
+        with self.db,patch.object(repository,"PIPELINE",old):
+            self.db.execute("INSERT INTO ai_runs VALUES(1,1,?,'done',NULL,NULL)",(json.dumps(dict(pipeline=old)),))
+            repository.save(self.db,1,1,ev,np.ones(3))
+        self.assertEqual(queries.detail(self.db,1)["pipeline"],old)
+        self.assertIn("Furry",review.snapshot(self.db,1)["tags"])
+        self.edit("class",[1],category="03")
+        self.edit("remove",[1],tag=1)
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(2,1,'{}','done',NULL,NULL)")
+            repository.save(self.db,2,1,ev,np.ones(3))
+        self.assertEqual(queries.detail(self.db,1)["pipeline"],models.PIPELINE)
+        self.assertEqual(queries.library(self.db,{})["total"],2)
+        self.assertEqual(review.snapshot(self.db,1)["category"],"03")
+        self.assertNotIn("Furry",review.snapshot(self.db,1)["tags"])
+        self.assertIn(old,report.write(self.db,1,self.folder).read_text(encoding="utf8"))
+        self.assertEqual(len(labels.predictions(self.db)),1)
+
+    def test_external_change_rolls_back(self):
+        path=Path(review.item(self.db,2)["path"])
+        path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.edit("class",[1,2],category="01")
+        self.assertEqual(review.item(self.db,1)["status"],"pending")
+        self.assertEqual(hashlib.sha256(path.read_bytes()).digest(),hashlib.sha256(b"changed").digest())
+
+    def test_http_restrictions(self):
+        with Server(self.base/"other") as server:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                for origin,token,route,expected in [
+                    ("https://example.invalid",server.token,"list",403),
+                    (server.origin,"invalid","list",403),
+                    (server.origin,server.token,"list",200),
+                    (server.origin,server.token,"thumb",400)]:
+                    client=http.client.HTTPConnection(server.host,timeout=4)
+                    client.request("POST","/"+route,json.dumps({"version":"../other"}),
+                                   {"Origin":origin,"X-Review":token})
+                    response=client.getresponse()
+                    self.assertEqual(response.status,expected)
+                    response.read()
+                    client.close()
+            finally:
+                server.shutdown()

@@ -1,0 +1,91 @@
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from organizer import launcher,storage
+from organizer.ai import download,models
+from organizer.web import review,queries
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class Delivery(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name)
+
+    def test_initialize_twice(self):
+        folder=self.home/"db"
+        launcher.initialize(folder)
+        with storage.database(folder) as db,db:
+            db.execute("INSERT INTO tags(name) VALUES('自定义')")
+        launcher.initialize(folder)
+        with storage.database(folder) as db:
+            self.assertEqual(db.execute("SELECT name FROM tags").fetchone()[0],"自定义")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],5)
+
+    def test_shortcuts(self):
+        for code,page in launcher.PAGES.items():
+            with patch("builtins.input",return_value=code),patch("organizer.web.__main__.main") as serve,patch("builtins.print"):
+                launcher.main()
+                serve.assert_called_once_with(page)
+        with patch("builtins.input",side_effect=["14","n","12"]),patch.object(launcher,"initialize") as init:
+            launcher.main()
+            init.assert_not_called()
+
+    def test_download_and_no_overwrite(self):
+        url="https://example.invalid/model"
+        path=self.home/"model.safetensors"
+        digest=hashlib.sha256(b"abc").hexdigest()
+        def stream(content):
+            obj=io.BytesIO(content)
+            obj.geturl=lambda:url
+            return obj
+        with patch("urllib.request.urlopen",side_effect=[stream(b"bad"),stream(b"abc")]) as request:
+            with self.assertRaises(ValueError):
+                download.fetch(path,url,3,digest)
+            self.assertFalse(path.exists())
+            download.fetch(path,url,3,digest)
+            self.assertEqual(path.read_bytes(),b"abc")
+            download.fetch(path,url,3,digest)
+            path.write_bytes(b"bad")
+            with self.assertRaises(ValueError):
+                download.fetch(path,url,3,digest)
+            self.assertEqual(path.read_bytes(),b"bad")
+            self.assertEqual(request.call_count,2)
+
+    def test_missing_model_offline(self):
+        with patch.object(download,"ROOT",self.home),patch("urllib.request.urlopen") as network:
+            with self.assertRaises(ValueError):
+                models.Models(5300)
+            network.assert_not_called()
+
+    def test_scale(self):
+        folder=self.home/"index"
+        launcher.initialize(folder)
+        with storage.database(folder) as db:
+            review.views(db)
+            db.execute("INSERT INTO tasks(id,plan,state) VALUES(1,'{}','done')")
+            start=1
+            for count in (10000,50000):
+                with db:
+                    db.executemany("INSERT INTO images(id,original_name) VALUES(?,?)",
+                                   ((i,f"样本{i}.png") for i in range(start,count+1)))
+                    db.execute("INSERT INTO versions(id,image,task) SELECT id,id,1 FROM images WHERE id>=?",(start,))
+                    db.execute("""INSERT INTO files(image,version,key,name,state,last_task)
+                                SELECT id,id,original_name,original_name,'online',1 FROM images WHERE id>=?""",(start,))
+                import time
+                before=time.perf_counter()
+                page=queries.library(db,{"page":(count-1)//24})
+                elapsed=time.perf_counter()-before
+                self.assertEqual(page["total"],count)
+                self.assertEqual(page["items"][-1]["version"],1)
+                match=queries.library(db,{"q":f"样本{count}.png"})
+                self.assertEqual(match["total"],1)
+                print("Index",count,"last page ms",round(elapsed*1000,1))
+                start=count+1
+

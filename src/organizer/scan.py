@@ -1,0 +1,257 @@
+"""Read-only scan and incremental reconciliation."""
+import hashlib
+import json
+import os
+import sqlite3
+import stat
+import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
+
+import psutil
+
+from . import index, metadata, storage
+
+
+def key(path):
+    return os.path.normcase(str(path))
+
+
+def within(path, roots):
+    return any(path.is_relative_to(root) for root in roots)
+
+
+def local(value):
+    raw = Path(value).absolute()
+    if raw.drive.startswith("\\\\") or not raw.drive:
+        raise ValueError("仅接受本地盘符路径")
+    path = Path(os.path.abspath(raw))
+    if path.resolve() != path or any(p.is_junction() or p.is_symlink() or
+            (p.exists() and p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            for p in (path,*path.parents)):
+        raise ValueError(f"拒绝链接路径 {path}")
+    return path
+
+
+def plan(roots, excluded, target, folder, deep=False):
+    roots = list(dict.fromkeys(map(local, roots)))
+    excluded = list(dict.fromkeys(map(local, excluded)))
+    target, folder = local(target), local(folder)
+    if not roots or any(within(root,[*excluded,target,folder]) for root in roots):
+        raise ValueError("扫描根不能为空或位于排除范围内")
+    if within(folder,[*roots,target]) or within(target,[folder]):
+        raise ValueError("内部数据目录须与图库及整理目标分离")
+    return dict(roots=list(map(str,roots)),exclude=list(map(str,excluded)),
+                target=str(target),folder=str(folder),deep=deep)
+
+
+def identity(s):
+    return f"{s.st_dev}:{s.st_ino}"
+
+
+def signature(path):
+    s = path.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("非普通文件")
+    return identity(s), s.st_size, s.st_mtime_ns, s.st_birthtime_ns
+
+
+def roots_ok(db, task, roots):
+    known = dict(db.execute("SELECT path,identity FROM roots WHERE task=?", (task,)))
+    for root in roots:
+        if not local(root).is_dir():
+            raise OSError(f"根目录不可用 {root}")
+        ident = identity(root.stat())
+        if str(root) in known and known[str(root)] != ident:
+            raise OSError(f"扫描根已被替换 {root}")
+        prior = db.execute("SELECT identity FROM roots WHERE path=? AND task<? ORDER BY task DESC LIMIT 1",
+                           (str(root),task)).fetchone()
+        if prior and prior[0] != ident:
+            raise OSError(f"目录身份与历史不符 {root}")
+        db.execute("INSERT OR IGNORE INTO roots VALUES(?,?,?)",(task,str(root),ident))
+
+
+def enumerate_files(db, task, roots, excluded):
+    permanent = set()
+    if db.execute("PRAGMA user_version").fetchone()[0]>=3:
+        permanent = {row[0] for row in db.execute("SELECT key FROM excluded_images")}
+    pending = list(roots)
+    visited = set()
+    while pending:
+        folder = pending.pop()
+        if folder in visited or within(folder, excluded):
+            continue
+        visited.add(folder)
+        try:
+            with os.scandir(local(folder)) as entries:
+                for entry in entries:
+                    path = Path(entry.path)
+                    if within(path, excluded) or key(path) in permanent:
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            pending.append(path)
+                        elif stat.S_ISREG(info.st_mode):
+                            db.execute("INSERT OR IGNORE INTO work_items(task,key,path) VALUES(?,?,?)",
+                                       (task,key(path),str(path)))
+                    except OSError as exc:
+                        storage.error(db, task, path, "enumeration", exc)
+        except (OSError, ValueError) as exc:
+            if folder in roots:
+                raise OSError(f"根目录读取失败 {folder}: {exc}") from exc
+            storage.error(db, task, folder, "enumeration", exc)
+
+
+def process(db, task, item, pool, deep, scope):
+    path = local(item["path"])
+    sig = signature(path)
+    old = db.execute("SELECT * FROM files WHERE key=? AND state!='missing'",(item["key"],)).fetchone()
+    same = old and old["state"] == "online" and index.matches(old, path, sig)
+    if same and not deep:
+        db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
+        return "unchanged"
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream,"sha256").hexdigest()
+    if same and old["sha256"] == digest:
+        if signature(path) != sig:
+            raise OSError("校验期间发生变化")
+        db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
+        return "verified"
+    result = pool.submit(metadata.read,path).result(timeout=90)
+    if signature(path) != sig or local(path) != path:
+        raise OSError("读取期间发生变化")
+    chosen, event = index.match_file(db, old, path, sig, digest, scope, local)
+    if old and chosen != old:
+        index.retire(db, task, old, "displaced")
+    status = storage.save(db,task,path,item["key"],sig,digest,result,chosen)
+    if event:
+        db.execute("INSERT INTO path_history VALUES(?,?,?,?)", (chosen["image"],task,str(path),event))
+    return event or status
+
+
+def recheck(db, task, deep):
+    rows = db.execute("""SELECT f.* FROM files f JOIN work_items w ON w.key=f.key
+        WHERE w.task=? AND f.last_task=? AND f.state='online' AND w.state!='pending'""",(task,task))
+    for row in rows.fetchall():
+        path = Path(row["path"])
+        try:
+            if index.matches(row,local(path),signature(path)):
+                if not deep:
+                    continue
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream,"sha256").hexdigest()==row["sha256"]:
+                        continue
+        except FileNotFoundError:
+            index.retire(db,task,row,"missing")
+            db.execute("UPDATE work_items SET state='missing' WHERE task=? AND key=?", (task,row["key"]))
+            continue
+        except (OSError,ValueError):
+            pass  # Retry through the normal worker for per-file errors.
+        db.execute("UPDATE work_items SET state='pending' WHERE task=? AND key=?", (task,row["key"]))
+
+
+def reconcile(db, task, scope):
+    permanent = set()
+    if db.execute("PRAGMA user_version").fetchone()[0]>=3:
+        permanent = {row[0] for row in db.execute("SELECT image FROM excluded_images")}
+    rows = db.execute("SELECT * FROM files WHERE last_task!=? AND state!='missing'", (task,))
+    for row in rows.fetchall():
+        path = Path(row["path"])
+        if row["image"] in permanent or not scope(path):
+            continue
+        try:
+            local(path).lstat()
+        except FileNotFoundError:
+            index.retire(db, task, row, "missing")
+        except (OSError, ValueError) as exc:
+            storage.error(db, task, path, "enumeration", exc)
+
+
+def run(db, config, resume=None, limit=None, progress=print):
+    roots = list(map(Path,config["roots"]))
+    excluded = list(map(Path,[*config["exclude"],config["target"],config["folder"]]))
+    task = resume
+    if task is None:
+        with db:
+            active = db.execute("SELECT id FROM tasks WHERE state NOT IN ('done','partial','cancelled')").fetchone()
+            if active:
+                raise ValueError(f"存在未完成任务 {active[0]}，请先继续或取消")
+            task = db.execute("INSERT INTO tasks(plan,state) VALUES(?,'enumerating')",
+                              (json.dumps(config),)).lastrowid
+            for kind, paths in (("user",config["exclude"]),("target",[config["target"]])):
+                db.executemany("INSERT INTO exclusions VALUES(?,?,?)",[(task,p,kind) for p in paths])
+    current = db.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
+    if not current or current["state"] in ("done","partial","cancelled") or json.loads(current["plan"])!=config:
+        raise ValueError("任务不存在、已完成或计划变化")
+    pool = ProcessPoolExecutor(max_workers=1)
+    try:
+        progress(f"任务 {task} 检查扫描范围")
+        with db:
+            roots_ok(db,task,roots)
+            if current["state"]=="enumerating":
+                enumerate_files(db,task,roots,excluded)
+                db.execute("UPDATE tasks SET state='running' WHERE id=?",(task,))
+            else:
+                recheck(db,task,config["deep"])
+        blocked = [Path(r[0]) for r in db.execute(
+            "SELECT path FROM errors WHERE task=? AND stage='enumeration'", (task,))]
+        protected = excluded + blocked
+
+        def scope(path):
+            return within(path, roots) and not within(path, protected)
+
+        storage.state(db,task,"running")
+        total = db.execute("SELECT count(*) FROM work_items WHERE task=?", (task,)).fetchone()[0]
+        start = time.monotonic()
+        items = db.execute("SELECT * FROM work_items WHERE task=? AND state='pending'",(task,)).fetchall()
+        for i,item in enumerate(items):
+            if limit is not None and i>=limit:
+                storage.state(db,task,"paused")
+                return storage.report(db,task)
+            with db:
+                try:
+                    result = process(db,task,item,pool,config["deep"],scope)
+                except (BrokenProcessPool,TimeoutError) as exc:
+                    pool.kill_workers()
+                    pool = ProcessPoolExecutor(max_workers=1)
+                    result = "failed"
+                    storage.error(db,task,item["path"],"worker",exc)
+                except sqlite3.Error:
+                    raise
+                except Exception as exc:
+                    result = "failed"
+                    storage.error(db,task,item["path"],"read",exc)
+                if result=="failed":
+                    db.execute("UPDATE files SET state='failed',last_task=? WHERE key=? AND state!='missing'",
+                               (task,item["key"]))
+                db.execute("UPDATE work_items SET state=? WHERE task=? AND key=?",(result,task,item["key"]))
+            if i%25==0 or i+1==len(items):
+                speed = (i+1)/max(time.monotonic()-start,0.001)
+                left = len(items)-i-1
+                errors = db.execute("SELECT count(*) FROM errors WHERE task=?", (task,)).fetchone()[0]
+                progress(f"索引 {total-left}/{total} {speed:.1f}项/s ETA {left/speed:.0f}s "
+                         f"CPU {psutil.cpu_percent()}% RAM {psutil.virtual_memory().percent}% GPU 未调用 错误 {errors}")
+        with db:
+            roots_ok(db,task,roots)
+            reconcile(db,task,scope)
+            incomplete = db.execute("SELECT 1 FROM errors WHERE task=? AND stage='enumeration' LIMIT 1",
+                                    (task,)).fetchone()
+            db.execute("UPDATE tasks SET state=?,updated=CURRENT_TIMESTAMP WHERE id=?",
+                       ("partial" if incomplete else "done",task))
+    except KeyboardInterrupt:
+        db.rollback()
+        pool.kill_workers()
+        if db.execute("SELECT state FROM tasks WHERE id=?", (task,)).fetchone()[0]=="running":
+            storage.state(db,task,"paused")
+    except OSError as exc:
+        db.rollback()
+        with db:
+            storage.error(db,task,";".join(config["roots"]),"scope",exc)
+        raise
+    finally:
+        pool.shutdown()
+    return storage.report(db,task)

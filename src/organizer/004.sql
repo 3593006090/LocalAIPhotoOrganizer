@@ -1,0 +1,14 @@
+BEGIN IMMEDIATE;
+CREATE TABLE operations(
+ id TEXT PRIMARY KEY,batch TEXT NOT NULL, kind TEXT NOT NULL,
+ image INTEGER NOT NULL,version INTEGER NOT NULL,src TEXT NOT NULL,dst TEXT NOT NULL,
+ digest TEXT NOT NULL,src_sig TEXT NOT NULL,dst_sig TEXT,stage TEXT,
+ state TEXT NOT NULL,parent TEXT,backup TEXT NOT NULL,error TEXT,
+ started TEXT DEFAULT CURRENT_TIMESTAMP,updated TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX op_batch ON operations(batch);
+CREATE INDEX op_version ON operations(version,state);
+CREATE TABLE operation_events(
+ seq INTEGER PRIMARY KEY,op TEXT NOT NULL,state TEXT NOT NULL,
+ detail TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
+PRAGMA user_version=4;
+COMMIT;

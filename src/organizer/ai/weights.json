@@ -1,0 +1,70 @@
+{
+  "google/config.json": [
+    253,
+    "fe8b5fe6d5734360678fd71c11c21e1ea3364bd8598d34295d9206335973ffd7"
+  ],
+  "google/model.safetensors": [
+    1500800904,
+    "612923381c76ec5a9bed335d1c48827e3f2e506ac31b044b63b2031fadee6a0b"
+  ],
+  "google/preprocessor_config.json": [
+    394,
+    "9b36b57ebaf20f09bf4c22100ccc21877ea6bfe5aead0c00c59f8af8ccefacfc"
+  ],
+  "google/special_tokens_map.json": [
+    636,
+    "baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351"
+  ],
+  "google/tokenizer.json": [
+    34363039,
+    "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
+  ],
+  "google/tokenizer.model": [
+    4241003,
+    "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2"
+  ],
+  "google/tokenizer_config.json": [
+    47164,
+    "14afe629fe4959b9e0d51e1852b8d9f7ad074f90a1a7125a4fcdd17f06e78fc8"
+  ],
+  "Qwen/chat_template.json": [
+    5502,
+    "6f8a6a55027e3da5160105556cda5dd69f6423f1c32645f6730d32de7773d0c4"
+  ],
+  "Qwen/config.json": [
+    1505,
+    "bec4b3d446efa05807365c9e1cec03ac590836879d02f3a6da879971154bdd3b"
+  ],
+  "Qwen/generation_config.json": [
+    269,
+    "1e241830b48b397cb0900101421df5450baddc7adf01e5fc86b5615865f3bae4"
+  ],
+  "Qwen/merges.txt": [
+    1671839,
+    "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+  ],
+  "Qwen/model.safetensors": [
+    4255140312,
+    "7de1838c87a5349b016c26a1c3f7d2bc400a3d485f95ef39a7059ffd734977a0"
+  ],
+  "Qwen/preprocessor_config.json": [
+    390,
+    "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+  ],
+  "Qwen/tokenizer.json": [
+    7032403,
+    "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7"
+  ],
+  "Qwen/tokenizer_config.json": [
+    10868,
+    "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399"
+  ],
+  "Qwen/video_preprocessor_config.json": [
+    385,
+    "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+  ],
+  "Qwen/vocab.json": [
+    2776833,
+    "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+  ]
+}

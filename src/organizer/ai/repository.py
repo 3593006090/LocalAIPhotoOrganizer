@@ -1,0 +1,98 @@
+"""Explicit schema upgrade, immutable feature cache and per-version suggestions."""
+import json
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from .models import ENCODER, PIPELINE
+from .rules import combine
+
+
+def upgrade(db, folder):
+    version=db.execute("PRAGMA user_version").fetchone()[0]
+    if version in (2,3,4,5):
+        return
+    if version!=1:
+        raise ValueError("不支持的数据库版本")
+    path=folder/f"before-ai-{uuid4().hex}.sqlite3"
+    path.touch(exist_ok=False)
+    copy=sqlite3.connect(path)
+    try:
+        db.backup(copy)
+        if copy.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or copy.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("备份校验失败")
+    finally:
+        copy.close()
+    try:
+        db.executescript(Path(__file__).parents[1].joinpath("002.sql").read_text(encoding="utf8"))
+    except Exception:
+        db.rollback()
+        raise
+    return path
+
+
+def select_task(db, task):
+    record=db.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
+    if not record or record["state"] not in ("done","partial"):
+        raise ValueError("请指定已结束的扫描任务")
+    return json.loads(record["plan"])
+
+
+def images(db, task, retry=None):
+    allowed = (" AND NOT EXISTS(SELECT 1 FROM excluded_images x WHERE x.image=f.image)"
+               " AND NOT EXISTS(SELECT 1 FROM review_state h WHERE h.version=f.version AND h.ignored_task=f.last_task)"
+               if db.execute("PRAGMA user_version").fetchone()[0]>=3 else "")
+    params=[task]
+    if retry is not None:
+        allowed+=""" AND f.version IN (SELECT i.version FROM ai_items i JOIN ai_runs r ON r.id=i.run
+                   WHERE i.run=? AND r.task=? AND i.state='failed')"""
+        params.extend([retry,task])
+    return db.execute("""SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time
+        FROM files f JOIN versions v ON f.version=v.id JOIN exif e ON e.version=v.id
+        WHERE f.last_task=? AND f.state='online'""" + allowed + " ORDER BY f.image",params)
+
+
+def mark(db, run, version, state, reason=None):
+    db.execute("""INSERT INTO ai_items VALUES(?,?,?,?) ON CONFLICT(run,version)
+                  DO UPDATE SET state=excluded.state,reason=excluded.reason""",(run,version,state,reason))
+
+
+def save(db, run, version, evidence, vector=None, second=None):
+    main,tags,description=combine(evidence,second)
+    score=evidence["scores"].get(main)
+    if vector is not None:
+        db.execute("INSERT OR IGNORE INTO features VALUES(?,?,?,?)",
+                   (version,ENCODER,len(vector),vector.astype("<f4").tobytes()))
+    db.execute("""INSERT INTO ai_predictions VALUES(?,?,?,?,?,NULL,'pending',?,?,?)
+       ON CONFLICT(version,pipeline) DO UPDATE SET run=excluded.run,candidate=excluded.candidate,
+       main_score=excluded.main_score,description=excluded.description,second=excluded.second""",
+       (version,PIPELINE,run,main,score,description,json.dumps(evidence,ensure_ascii=False),
+        json.dumps(second) if second else None))
+    for name,(decision,raw) in tags.items():
+        db.execute("INSERT OR IGNORE INTO tags(name) VALUES(?)",(name,))
+        db.execute("""INSERT INTO image_tags SELECT ?,?,id,?,?,NULL,'pending' FROM tags WHERE name=?
+            ON CONFLICT(version,pipeline,tag) DO UPDATE SET decision=excluded.decision,score=excluded.score""",
+            (version,PIPELINE,decision,raw,name))
+    mark(db,run,version,"second" if evidence["reasons"] and not second else "pending")
+
+
+def previous(db, version):
+    return db.execute("SELECT * FROM ai_predictions WHERE version=? AND pipeline=?",
+                      (version,PIPELINE)).fetchone()
+
+
+def run_pipeline(db,run):
+    row=db.execute("SELECT config FROM ai_runs WHERE id=?",(run,)).fetchone()
+    if not row:
+        raise ValueError("分析任务不存在")
+    return json.loads(row[0]).get("pipeline",PIPELINE)
+
+
+def results(db, run):
+    counts=dict(db.execute("SELECT state,count(*) FROM ai_items WHERE run=? GROUP BY state",(run,)))
+    classes=dict(db.execute("""SELECT coalesce(c.label,'未确定'),count(*) FROM ai_items i
+       JOIN ai_predictions p ON i.version=p.version LEFT JOIN categories c ON c.code=p.candidate
+       WHERE i.run=? AND p.pipeline=? AND i.state!='failed' GROUP BY c.label""",(run,run_pipeline(db,run))))
+    problems=[dict(x) for x in db.execute("SELECT version,reason FROM ai_items WHERE run=? AND reason IS NOT NULL",(run,))]
+    return {"任务":run,"处理情况":counts,"主类建议":classes,"异常":problems,
+            "说明":"全部结果待人工审核，尚未校准，未自动确认。"}

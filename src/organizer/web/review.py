@@ -1,0 +1,210 @@
+"""Human decisions are overlays on immutable AI suggestions."""
+import json
+import sqlite3
+from pathlib import Path
+from uuid import uuid4
+
+from ..ai import frames, repository
+from ..ai.models import PIPELINE,PREVIOUS_PIPELINE
+
+CATEGORIES={"01":"照片","02":"截图","03":"插画","04":"学习资料","05":"其他"}
+ACTIONS={"class":"修改分类","confirm":"确认分类","pending":"标为待确认","ignore":"本次忽略",
+         "exclude":"永久排除","restore":"恢复显示","add":"添加标签","remove":"移除标签",
+         "create":"新建标签","rename":"更名","merge":"合并标签","delete":"删除标签"}
+
+
+def backup(db, folder):
+    if db.execute("PRAGMA user_version").fetchone()[0]>=4:
+        from ..organize.snapshots import save
+        return save(db,folder,"审核或批量任务")
+    path=folder/f"review-{uuid4().hex}.sqlite3"
+    path.touch(exist_ok=False)
+    dest=sqlite3.connect(path)
+    try:
+        db.backup(dest)
+        if dest.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or dest.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("备份校验失败，已中止修改")
+    finally:
+        dest.close()
+    return path
+
+
+def upgrade(db,folder):
+    repository.upgrade(db,folder)
+    if db.execute("PRAGMA user_version").fetchone()[0]==2:
+        backup(db,folder)
+        try:
+            db.executescript(Path(__file__).parents[1].joinpath("003.sql").read_text(encoding="utf8"))
+        except Exception:
+            db.rollback()
+            raise
+    if db.execute("PRAGMA user_version").fetchone()[0]==3:
+        backup(db,folder)
+        try:
+            db.executescript(Path(__file__).parents[1].joinpath("004.sql").read_text(encoding="utf8"))
+        except Exception:
+            db.rollback()
+            raise
+    if db.execute("PRAGMA user_version").fetchone()[0]==4:
+        backup(db,folder)
+        try:
+            db.executescript(Path(__file__).parents[1].joinpath("005.sql").read_text(encoding="utf8"))
+        except Exception:
+            db.rollback()
+            raise
+
+
+def views(db):
+    # Connection-local views keep filtering, display and confirmation consistent.
+    db.executescript("""
+    CREATE TEMP VIEW IF NOT EXISTS names AS
+      SELECT t.id,coalesce(n.name,t.name) name FROM tags t
+      LEFT JOIN tag_names n ON n.tag=t.id LEFT JOIN tag_routes r ON r.source=t.id
+      WHERE r.source IS NULL;
+    CREATE TEMP VIEW IF NOT EXISTS current_ai AS
+      SELECT p.* FROM ai_predictions p WHERE p.pipeline='%s' OR
+      (p.pipeline='%s' AND NOT EXISTS(
+        SELECT 1 FROM ai_predictions newer WHERE newer.version=p.version AND newer.pipeline='%s'));
+    CREATE TEMP VIEW IF NOT EXISTS base_tags AS
+      SELECT a.version,CASE WHEN r.source IS NULL THEN a.tag ELSE r.target END tag,
+        a.confidence,0 manual FROM image_tags a LEFT JOIN tag_routes r ON r.source=a.tag
+      JOIN current_ai curr ON curr.version=a.version AND curr.pipeline=a.pipeline
+      WHERE a.decision='Y' AND NOT EXISTS(
+        SELECT 1 FROM manual_tags m WHERE m.version=a.version AND m.tag=coalesce(r.target,a.tag))
+      UNION ALL SELECT version,tag,NULL,1 FROM manual_tags WHERE present=1;
+    CREATE TEMP VIEW IF NOT EXISTS furry_versions AS
+      SELECT DISTINCT b.version FROM base_tags b JOIN names n ON n.id=b.tag WHERE n.name='Furry' COLLATE NOCASE;
+    CREATE TEMP VIEW IF NOT EXISTS effective_tags AS
+      SELECT * FROM base_tags UNION ALL
+      SELECT m.version,g.tag,NULL,1 FROM oc_members m JOIN oc_groups g ON g.id=m.group_id
+      JOIN furry_versions f ON f.version=m.version WHERE g.confirmed=1 AND g.tag IS NOT NULL;
+    CREATE TEMP VIEW IF NOT EXISTS library AS
+      SELECT f.*,v.width,v.height,v.format,v.preview,i.original_path,i.original_name,e.capture_time,
+        coalesce(h.category,p.candidate) category,p.candidate,p.confidence,p.description,p.evidence,p.second,p.pipeline,
+        CASE WHEN x.image IS NOT NULL THEN 'excluded' WHEN h.ignored_task=f.last_task THEN 'ignored'
+        WHEN h.confirmed=1 THEN 'confirmed' ELSE 'pending' END status
+      FROM files f JOIN images i ON f.image=i.id JOIN versions v ON v.id=f.version
+      LEFT JOIN exif e ON e.version=v.id
+      LEFT JOIN review_state h ON h.version=f.version
+      LEFT JOIN current_ai p ON p.version=f.version
+      LEFT JOIN excluded_images x ON x.image=f.image WHERE f.state='online';
+    """ % tuple(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,PIPELINE)))
+
+
+def tags(db,version):
+    return [dict(r) for r in db.execute("""SELECT DISTINCT n.id,n.name,e.manual,e.confidence
+        FROM effective_tags e JOIN names n ON n.id=e.tag WHERE e.version=? ORDER BY n.name""",(version,))]
+
+
+def item(db,version):
+    row=db.execute("SELECT * FROM library WHERE version=?",(version,)).fetchone()
+    if not row:
+        raise ValueError("图片版本已变化，请刷新")
+    return dict(row)
+
+
+def snapshot(db,version):
+    obj=item(db,version)
+    return dict(category=obj["category"],status=obj["status"],tags=[t["name"] for t in tags(db,version)])
+
+
+def record(db,version,batch,action,before,after):
+    db.execute("INSERT INTO reviews(version,batch,action,before_json,after_json) VALUES(?,?,?,?,?)",
+               (version,batch,action,json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+
+
+def catalog(db):
+    return dict(db.execute("SELECT id,name FROM names ORDER BY name"))
+
+
+def manage(db,action,data,batch):
+    names=catalog(db)
+    tag=data.get("tag")
+    target=data.get("target")
+    if db.execute("SELECT 1 FROM oc_groups WHERE tag IN (?,?)",(tag,target)).fetchone():
+        raise ValueError("角色标签请在角色分组中管理")
+    if action!="create" and (names.get(tag,"").casefold()=="furry" or names.get(target,"").casefold()=="furry"):
+        raise ValueError("Furry 是角色识别保留标签，请在图片上添加或移除")
+    name=str(data.get("name","")).strip()
+    if action!="create" and tag not in names:
+        raise ValueError("标签不存在")
+    if action in ("create","rename"):
+        if not 1<=len(name)<=40 or name.casefold() in {n.casefold() for n in names.values()}:
+            raise ValueError("标签名重复或长度不合适")
+        if name.casefold()=="furry":
+            if action!="create":
+                raise ValueError("请直接创建 Furry 保留标签")
+            name="Furry"
+            if db.execute("SELECT 1 FROM tags WHERE name=?", (name,)).fetchone():
+                raise ValueError("已有 Furry 标签被重命名或合并，请检查历史标签设置")
+        if action=="create":
+            key=name if name=="Furry" else "custom-"+uuid4().hex
+            tag=db.execute("INSERT INTO tags(name) VALUES(?)",(key,)).lastrowid
+        db.execute("INSERT OR REPLACE INTO tag_names(tag,name) VALUES(?,?)",(tag,name))
+    else:
+        if action=="merge" and (target not in names or target==tag):
+            raise ValueError("请指定不同的目标标签")
+        target=target if action=="merge" else None
+        if target:
+            # Carry over effective positives, including manual additions.
+            db.execute("""INSERT OR REPLACE INTO manual_tags(version,tag,present)
+                        SELECT DISTINCT version,?,1 FROM effective_tags WHERE tag=?""",(target,tag))
+        db.execute("DELETE FROM manual_tags WHERE tag=?",(tag,))
+        db.execute("DELETE FROM tag_names WHERE tag=?",(tag,))
+        db.execute("UPDATE tag_routes SET target=? WHERE target=?",(target,tag))
+        db.execute("INSERT INTO tag_routes VALUES(?,?)",(tag,target))
+    record(db,None,batch,action,names,catalog(db))
+
+
+def change(db,version,action,data,batch):
+    obj=item(db,version)
+    if action in ("class","confirm","add","remove"):
+        if obj["status"] in ("ignored","excluded"):
+            raise ValueError("请先恢复显示")
+        frames.snapshot(obj)
+    before=snapshot(db,version)
+    db.execute("INSERT OR IGNORE INTO review_state(version) VALUES(?)",(version,))
+    if action in ("class","confirm"):
+        category=data.get("category") if action=="class" else obj["category"]
+        if category not in CATEGORIES:
+            raise ValueError("有图片尚无分类，请先指定分类")
+        db.execute("UPDATE review_state SET category=?,confirmed=1 WHERE version=?",(category,version))
+    elif action=="pending":
+        db.execute("UPDATE review_state SET confirmed=0 WHERE version=?",(version,))
+    elif action in ("ignore","exclude","restore"):
+        db.execute("UPDATE review_state SET ignored_task=? WHERE version=?",
+                   (obj["last_task"] if action=="ignore" else None,version))
+        db.execute("DELETE FROM excluded_images WHERE image=?",(obj["image"],))
+        if action=="exclude":
+            db.execute("INSERT INTO excluded_images VALUES(?,?)",(obj["image"],obj["key"]))
+    else:
+        tag=data.get("tag")
+        if tag not in catalog(db):
+            raise ValueError("请选择有效标签")
+        if db.execute("SELECT 1 FROM oc_groups WHERE tag=?",(tag,)).fetchone():
+            raise ValueError("请在角色分组中调整成员")
+        db.execute("INSERT OR REPLACE INTO manual_tags VALUES(?,?,?)",(version,tag,int(action=="add")))
+    record(db,version,batch,action,before,snapshot(db,version))
+
+
+def apply(db,folder,data):
+    action=data.get("action")
+    ids=data.get("ids",[])
+    if action not in ACTIONS or not isinstance(ids,list) or len(ids)>60:
+        raise ValueError("无效操作或选择超过一页")
+    if data.get("revision")!=db.execute("SELECT revision FROM review_settings").fetchone()[0]:
+        raise ValueError("内容已更新，请刷新后重新选择")
+    global_edit=action in ("create","rename","merge","delete")
+    if not global_edit and (not ids or any(type(i)!=int for i in ids)):
+        raise ValueError("请先选图")
+    if global_edit or len(ids)>1:
+        backup(db,folder)
+    batch=uuid4().hex
+    with db:
+        if global_edit:
+            manage(db,action,data,batch)
+        else:
+            for version in dict.fromkeys(ids):
+                change(db,version,action,data,batch)
+        db.execute("UPDATE review_settings SET revision=revision+1")
+    return {"ok":True}

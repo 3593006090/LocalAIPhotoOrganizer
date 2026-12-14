@@ -1,0 +1,55 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'">
+<title>拾光 · 第一次用，跟着做</title>
+<style>
+body{margin:0;background:#f4f7f4;color:#183536;font:18px/1.85 "Microsoft YaHei",sans-serif}main{max-width:940px;margin:auto;padding:4vw 4vw 60px}h1,h2{line-height:1.45}h1{font-size:clamp(30px,5vw,46px);margin:10px 0}h2{font-size:24px;margin:0 0 14px}header{padding:16px 0 26px}section{background:white;padding:clamp(18px,4vw,36px);border:1px solid #dce6df;margin-bottom:18px;border-radius:18px}a,b{color:#056452}a{font-weight:bold}nav a{margin-right:22px}kbd{border:1px solid #bccbc5;border-bottom-width:3px;padding:2px 9px;border-radius:6px;background:#f7f9f8;font:inherit}aside{border-left:5px solid #c3892d;background:#fff5df;padding:12px 18px;margin:16px 0}li{margin-bottom:9px}ol{padding-left:26px}img{width:100%;border:1px solid #dce6df;border-radius:10px;display:block}small{color:#526967}p{margin:.65em 0}summary{cursor:pointer;font-weight:bold}details{padding:12px 0;border-bottom:1px solid #dde6e1}code{overflow-wrap:anywhere}span{font-weight:bold;color:#087964;margin-right:14px}@media print{body{font-size:12pt}section{break-inside:avoid}nav{display:none}}
+</style><main>
+<header><b>拾光　/　本地图片整理</b><h1>第一次用，先试着整理 3 张图</h1>
+<p>跟着下面的步骤，你可以把一张图复制到正确的分类文件夹，再练习撤销。整个练习都用副本。</p>
+<nav><a href="#prep">准备图片</a><a href="#start">打开软件</a><a href="#check">核对分类</a><a href="#copy">安全复制</a><a href="#help">遇到问题</a></nav></header>
+<section id="prep"><h2><span>01</span>准备两个文件夹</h2>
+<ol><li>按住键盘上的 Windows 徽标键，再按 <kbd>E</kbd>，打开文件资源管理器。点左边的“此电脑”，双击 E 盘。</li>
+<li>在空白处点鼠标右键，选“新建 → 文件夹”，取名“练习图片”。再新建一个，取名“整理结果”，让它保持空白。如果已有同名文件夹，换个新名字。</li>
+<li>在相册中选 3 张普通图片，按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 复制。打开“练习图片”，按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴。确认相册里的图片还在。</li></ol>
+<aside>这次练习只选“练习图片”。不要选择整个 E 盘，也不要点“剪切”“移动”或“完成移动”。</aside></section>
+<section id="start"><h2><span>02</span>打开软件，输入数字 2</h2>
+<p>打开存放软件的文件夹，找到 start.bat 和 install.bat。首次安装请先按 README.md 中的步骤准备 Python，再双击 install.bat。已经安装好就直接启动。</p>
+<p>找到 <b>start.bat</b> 并双击。如果只看到 start，找类型为“Windows 批处理文件”的那一项。黑色窗口出现后，输入 <kbd>2</kbd> 并按 <kbd>Enter</kbd>（回车）。浏览器会打开“目录设置”。</p>
+<p><b>黑色窗口要一直开着。</b>浏览器显示的页面运行在你自己的电脑上。下次只看已经整理的图片，双击 start.bat 后直接按回车即可。</p></section>
+<section><h2><span>03</span>选好从哪里读图、以后放到哪里</h2>
+<p>先点“选择图片目录”，再点“选择目标目录”。每次打开对应文件夹后，按“选择文件夹”确认。</p>
+<a href="docs/目录设置示例.png"><img style="max-width:560px" src="docs/目录设置示例.png" alt="目录设置窗口，第二栏为必填的整理目标目录"></a>
+<ul><li><b>1. 图片目录</b>　选 E 盘里的“练习图片”。如果框里有其他路径，先把框里的文字清空，只留下本次练习目录。</li><li><b>2. 整理目标目录</b>　选 E 盘里的“整理结果”。示例灰字只是提示，需要实际选择或输入路径。</li><li><b>排除的子目录</b>　这次不用展开。</li></ul>
+<p>点<b>“预览扫描与分析”</b>，核对显示的目录后确认。如果路径不对，点取消。等到页面出现图片和建议分类，再继续。</p>
+<p>此时目标文件夹还是空的，这是正常现象。软件只读了图片并给出建议，复制需要另行确认。</p></section>
+<section id="check"><h2><span>04</span>看看 AI 猜得对不对</h2>
+<p>选一张你认识的图，勾选它左上角的小方框。只选一张。选择<b>“修改主分类”</b>，选正确的类别，再点<b>“应用”</b>。如果原来的建议就是对的，也可以选“确认当前分类”再应用。</p>
+<p>手机拍的风景选“照片”，聊天界面选“截图”，手绘图选“插画”。Furry 是额外的标签，一张图可以同时是插画和 Furry。不确定就先留在“待确认”。</p>
+<a href="review-check.png"><img src="review-check.png" alt="审核页示例，左侧筛选，中间勾选图片，右侧查看详情"></a>
+<small>点图可放大，浏览器返回键回到指南。示例使用项目测试图，你看到的内容会不同。</small>
+<p>确认后若图片从“待确认”消失，点左边的“已确认”找它。看到“已确认”再往下做。</p></section>
+<section id="copy"><h2><span>05</span>只复制一张，再看结果</h2>
+<ol><li>先点“备份恢复 → 手动备份”，核对后点“确认执行”。这能保存审核记录，重要照片仍要单独备份。</li>
+<li>关闭弹窗，勾选刚才确认的那张图。点上方的<b>“文件整理 → 预览复制”</b>。</li>
+<li>检查标题是“复制”，来源是“练习图片”，目标在“整理结果”里。核对无误后点“确认执行”，再确认一次。</li></ol>
+<a href="organize-check.png"><img src="organize-check.png" alt="复制预览示例，核对来源和目标后再确认"></a>
+<p>打开 E 盘的“整理结果”，进入对应的分类文件夹，例如 <b>01_照片</b>。双击图片，看看能否正常打开。再回“练习图片”看看原来的 3 张图是否都在。</p></section>
+<section><h2><span>06</span>练习撤销，然后退出</h2>
+<p>想保留刚复制的图片，可以跳过撤销。想撤销时，点“文件整理 → 操作记录与撤销”，展开刚才那条“复制 · 已完成”记录，点“撤销”。</p>
+<aside>撤销复制会移除目标里的那份副本。先看清“移除副本”和“保留原图”两行，确认保留的是练习图片里的那张，再点“确认执行”。如果提示冲突，停下来核对，别手动删图。</aside>
+<p>等所有任务结束，关闭浏览器页面，点一下黑色窗口，按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 停止服务。如果询问是否终止批处理，输入 Y 并按回车。</p></section>
+<section id="blind"><h2>可选练习　帮我看看 AI 猜得准不准</h2>
+<p>想正常整理图片，可以跳过这一步。盲评的意思是先不给你看 AI 的答案，这样你能按自己的判断打分。</p>
+<ol><li>先等任务结束并退出原来的黑色窗口。双击 start.bat，输入 <kbd>16</kbd> 后按回车。第一次可以先选“练习图片”。下次想继续评分，选择同一个文件夹。</li>
+<li>核对目录和提示，点“是”。程序会抽取最多 300 个文件，在临时副本上分析。等黑色窗口显示处理完成，出现图片盲评窗口。相同内容只展示一次。</li>
+<li>看图选择主类、是否为 Furry、是否为表情贴图。普通宠物、只有兽耳的人选“否”。不确定就选“不确定”。点<b>“保存并继续”</b>。可以只做几张，按“退出”结束。</li>
+<li>点“查看统计”。例如 AI 建议 10 张是 Furry，你认为其中 8 张是，精确率就是 80%。这只是举例。看到“—”说明还没有可以计算的答案。</li></ol>
+<p>下次选择同一目录会重新分析，已经保存的答案按图片内容找回。“跳过”不会保存当前选择。盲评不会改变正式图库的分类，也不会自动训练模型。</p></section>
+<section id="help"><h2>遇到问题，点开对应的一行</h2>
+<details><summary>浏览器没有打开怎么办？</summary><p>在黑色窗口里找到以 http://127.0.0.1 开头的完整地址，复制到浏览器地址栏并按回车。不要把这个地址发给别人。窗口已关闭就重新双击 start.bat。</p></details>
+<details><summary>为什么没有图片或没有 AI 分类？</summary><p>首次使用需要选择目录。只点“仅预览扫描”不会调用 AI。点“任务报告”，选择相应的“分析扫描任务”，核对后确认。空文件无法读取。先用普通 JPG 或 PNG 练习。</p></details>
+<details><summary>等了很久，能暂停吗？</summary><p>第一次需要检查模型，请先等一会儿。扫描或分析时可点“暂停”，等页面显示已停止再退出。下次选择相同目录继续。正在复制、移动或恢复时不要强行关闭程序。</p></details>
+<details><summary>找不到“预览复制”怎么办？</summary><p>关闭弹窗，检查图片是否“已确认”，再勾选图片左上角的方框。只点图片本身是看详情。</p></details>
+<details><summary>想找类似图片或角色怎么办？</summary><p>先完成扫描与分析。点图片后选“查找相似图片”。左侧“OC 角色分组”只收录有 Furry 标签且已分析的图片。先用严格模式，核对后再确认角色。</p></details>
+<details><summary>提示模型缺失或校验失败怎么办？</summary><p>退出软件，重新打开 start.bat，输入 13 做检查。缺少模型可用 install.bat 联网补齐。校验失败时保留文件和报错，不要删除任何照片或数据库。</p></details>
+</section><a href="#prep">回到第一步 ↑</a></main></html>

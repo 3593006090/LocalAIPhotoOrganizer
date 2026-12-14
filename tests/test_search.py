@@ -1,0 +1,109 @@
+import csv
+import hashlib
+import io
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image,ImageEnhance
+
+from organizer import scan,storage
+from organizer.web import queries,review
+from organizer.search import duplicates,exports,vectors,dates
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class SearchTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(tmp.cleanup)
+        base=Path(tmp.name)
+        self.folder=base/"db"
+        self.src=base/"samples"
+        self.src.mkdir()
+        self.db=self.enterContext(storage.database(self.folder))
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+        for name in ("dog.jpg","astronaut.png"):
+            shutil.copyfile(ROOT/name,self.src/name)
+        shutil.copyfile(self.src/"dog.jpg",self.src/"copy.jpg")
+        with Image.open(self.src/"dog.jpg") as im:
+            im.resize((300,240)).save(self.src/"scaled.jpg")
+            im.save(self.src/"compressed.jpg",quality=28)
+            ImageEnhance.Color(im).enhance(.7).save(self.src/"color.png")
+            im.crop((36,36,im.width-36,im.height-36)).save(self.src/"crop.png")
+        self.plan=scan.plan([self.src],[],base/"out",self.folder)
+        scan.run(self.db,self.plan,progress=lambda _:None)
+        self.ids=dict(self.db.execute("SELECT name,version FROM files"))
+
+    def vector(self,name,values,encoder=vectors.ENCODER):
+        with self.db:
+            self.db.execute("INSERT INTO features VALUES(?,?,?,?)",
+                            (self.ids[name],encoder,len(values),np.array(values,dtype="<f4").tobytes()))
+
+    def edit(self,action,ids,**params):
+        rev=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
+        review.apply(self.db,self.folder,dict(action=action,ids=ids,revision=rev,**params))
+
+    def test_exact_and_near(self):
+        def hashes():
+            return {p.name:hashlib.sha256(p.read_bytes()).digest() for p in self.src.iterdir()}
+        before=hashes()
+        result=duplicates.detect(self.db)
+        self.assertEqual((result["exact"],result["near"]),(1,1))
+        exact,near=result["groups"]
+        self.assertEqual({r["name"] for r in exact["items"]},{"dog.jpg","copy.jpg"})
+        names={r["name"] for r in near["items"]}
+        self.assertTrue({"crop.png","scaled.jpg","compressed.jpg","color.png"}<=names)
+        self.assertNotIn("astronaut.png",names)
+        self.assertEqual(before,hashes())
+
+    def test_changed_and_hidden(self):
+        self.edit("exclude",[self.ids["astronaut.png"]])
+        self.edit("ignore",[self.ids["scaled.jpg"]])
+        (self.src/"copy.jpg").write_bytes(b"changed after scan")
+        result=duplicates.detect(self.db)
+        self.assertEqual(result["total"],5)
+        self.assertEqual(len(result["errors"]),1)
+        self.assertFalse(result["exact"])
+
+    def test_report(self):
+        result=duplicates.detect(self.db)
+        item=result["groups"][0]["items"][0]
+        item["name"]="=123<script>"
+        self.assertIn("&lt;script&gt;",exports.report(result,"html"))
+        rows=list(csv.reader(io.StringIO(exports.report(result,"csv"))))
+        self.assertEqual(rows[1][2],"'=123<script>")
+        self.assertEqual(rows[1][7],item["sha256"])
+
+    def test_similar_rank(self):
+        self.vector("dog.jpg",[1,0])
+        self.vector("copy.jpg",[1,0])
+        self.vector("astronaut.png",[0,1])
+        self.vector("color.png",[1,0],"other")
+        rows=queries.library(self.db,{"similar":self.ids["dog.jpg"]})["items"]
+        self.assertEqual([r["name"] for r in rows],["copy.jpg","astronaut.png"])
+        self.assertEqual([r["score"] for r in rows],[1,0])
+        with self.assertRaises(ValueError):
+            queries.library(self.db,{"similar":self.ids["scaled.jpg"]})
+
+    def test_semantic_tag_date(self):
+        self.vector("dog.jpg",[1,0])
+        self.vector("astronaut.png",[0,1])
+        dog=self.ids["dog.jpg"]
+        self.edit("create",[],name="测试标签")
+        self.edit("add",[dog],tag=1)
+        with self.db:
+            self.db.execute("UPDATE exif SET capture_time='2020:02:29 12:23:34' WHERE version=?",(dog,))
+        with patch("organizer.search.vectors.text_vector",return_value=np.array([1,0])):
+            result=queries.library(self.db,dict(semantic="白色的狗",tag="1",fromDate="2020-02-29",toDate="2020-02-29"))
+            self.assertEqual(result["total"],1)
+            self.assertEqual(result["items"][0]["dateSource"],"拍摄时间")
+        self.assertEqual(dates.date_info("invalid",1000000000,0)[1],"文件创建")
+        self.assertEqual(dates.date_info(None,0,1000000000)[1],"文件修改")
+        with self.assertRaises(ValueError):
+            queries.library(self.db,dict(fromDate="2024-03-01",toDate="2023-03-01"))

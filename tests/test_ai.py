@@ -1,0 +1,196 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,MagicMock
+
+import numpy as np
+from PIL import Image
+
+from organizer import scan,storage
+from organizer.ai import calibration,engine,models,repository as repo,rules,report
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def scores(label="01",furry=-5):
+    values=[-14.]*len(rules.PROMPTS)
+    values[list(rules.CLASSES).index(label)]=-6.
+    values[5]=-8.+furry
+    values[8]=-8.
+    return values
+
+
+def fake():
+    model=Mock(budget=0)
+    model.predict.side_effect=lambda ims,vl=False: ["01","N"] if vl else [
+        (scores(),np.array([3.,4.])) for _ in ims]
+    return model
+
+
+class RuleTests(unittest.TestCase):
+    row=dict(width=120,height=100,model=None,make=None,capture_time=None)
+
+    def test_categories_and_furry(self):
+        for code in rules.CLASSES:
+            result=rules.suggest([scores(code,4)],self.row)
+            self.assertEqual(result["primary"],code)
+            self.assertEqual(result["tags"]["Furry"][0],"Y")
+        for index in range(8,13):
+            raw=scores(furry=3)
+            raw[index]=0
+            self.assertEqual(rules.suggest([raw],self.row)["tags"]["Furry"][0],"N")
+
+    def test_priority_and_review(self):
+        raw=scores("02",0)
+        raw[0]=-6.2
+        ev=rules.suggest([raw],self.row)
+        self.assertEqual(ev["primary"],"04")
+        self.assertIn("兽人边界",ev["reasons"])
+        main,tags,_=rules.combine(ev,["01","Y"])
+        self.assertIsNone(main)
+        self.assertEqual(tags["Furry"][0],"U")
+        self.assertIsNone(rules.combine(rules.suggest([scores()],self.row,True),["01","N"])[0])
+
+    def test_restricted_output(self):
+        self.assertEqual(rules.parse("插画 兽人"),["03","Y"])
+        self.assertEqual(rules.parse("插画，非兽人。"),["03","N"])
+        self.assertEqual(rules.parse_codes("C Y"),["03","Y"])
+        self.assertEqual(rules.parse_codes("UU"),["00","U"])
+        for invalid in ["YY","CY ABC","UNN",""]:
+            with self.assertRaises(ValueError):
+                rules.parse_codes(invalid)
+        with self.assertRaises(ValueError):
+            rules.parse("插画 兽人 任意文本")
+
+    def test_person_boundary_needs_agreement(self):
+        values=scores("03",4)
+        values[len(rules.CLASSES)+len(rules.FURRY)+len(rules.NEGATIVE)]=0
+        evidence=rules.suggest([values],self.row)
+        self.assertIn("人物与兽人需区分",evidence["reasons"])
+        for tag,want in (("Y","Y"),("N","U"),("U","U")):
+            main,tags,_=rules.combine(evidence,["03",tag])
+            self.assertEqual((main,tags["Furry"][0]),("03",want))
+
+    def test_constrained_retry_once(self):
+        model=models.Models.__new__(models.Models)
+        model.model=MagicMock()
+        model.processor=MagicMock()
+        model.format_retries=0
+        model.processor.batch_decode.side_effect=[["bad"],["CN"],["bad"],["invalid"]]
+        self.assertEqual(model.classify([None],"cpu",True),["03","N"])
+        with self.assertRaises(ValueError):
+            model.classify([None],"cpu",False)
+        self.assertEqual(model.format_retries,2)
+        self.assertEqual(model.model.generate.call_count,4)
+
+    def test_calibration(self):
+        groups,table=calibration.fit([(str(i),"tag:Furry",3.5,True) for i in range(100)])
+        self.assertNotIn(("main:01",3),table)
+        with self.assertRaises(ValueError):
+            calibration.evaluate((groups,table),[("1","tag:Furry",3.4,True)])
+        metrics=calibration.evaluate((groups,table),[("test","tag:Furry",3.1,True),
+                                                     ("other","main:01",3.2,True)])
+        self.assertEqual(metrics["tag:Furry"]["precision"],1)
+        self.assertIsNone(metrics["main:01"]["precision"])
+
+    def test_oom_reduction_and_cpu(self):
+        model=models.Models.__new__(models.Models)
+        model.devices=set()
+        model.peak=0
+        model.budget=5300
+        model.torch=Mock()
+        model.torch.cuda.mem_get_info.return_value=(6000*2**20,8000*2**20)
+        model.torch.cuda.memory_reserved.return_value=0
+        model.torch.cuda.OutOfMemoryError=MemoryError
+        model.release=Mock()
+        model.infer=Mock(side_effect=lambda ims,vl,device: ims if device=="cpu" else
+                         (_ for _ in ()).throw(MemoryError()))
+        self.assertEqual(model.predict([1,2,3]),[1,2,3])
+        self.assertEqual(model.devices,{"cpu"})
+
+
+class Integration(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name)
+        root=self.base/"samples"
+        root.mkdir()
+        self.path=root/"a.png"
+        im=Image.new("RGB",(32,32))
+        im.putpixel((2,2),(255,0,0))
+        im.save(self.path)
+        Image.new("RGB",(24,24)).save(root/"b.png")
+        self.folder=self.base/"db"
+        self.db=self.enterContext(storage.database(self.folder))
+        scan.run(self.db,scan.plan([root],[],self.base/"out",self.folder),progress=lambda _:None)
+        self.backup=repo.upgrade(self.db,self.folder)
+
+    def execute(self,model):
+        return engine.execute(self.db,1,model,progress=lambda _:None)
+
+    def test_upgrade_cache_and_routing(self):
+        backup=sqlite3.connect(self.backup)
+        self.addCleanup(backup.close)
+        self.assertEqual(backup.execute("PRAGMA user_version").fetchone()[0],1)
+        self.assertEqual(backup.execute("SELECT count(*) FROM files").fetchone()[0],2)
+        self.assertIsNone(repo.upgrade(self.db,self.folder))
+        model=fake()
+        self.assertEqual(self.execute(model)["处理情况"],{"pending":2})
+        self.assertEqual(model.predict.call_count,2)
+        self.assertEqual(self.execute(model)["处理情况"],{"cached":2})
+        self.assertEqual(model.predict.call_count,2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM features").fetchone()[0],2)
+        self.assertEqual(self.db.execute("SELECT count(confidence) FROM image_tags").fetchone()[0],0)
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+        output=report.write(self.db,1,self.folder).read_text(encoding="utf8")
+        self.assertIn("a.png",output)
+        self.assertIn("待确认",output)
+
+    def test_changed_file(self):
+        self.path.write_bytes(b"changed")
+        self.assertEqual(self.execute(fake())["处理情况"],{"failed":1,"pending":1})
+
+    def test_interrupt_then_resume(self):
+        def stop(_):
+            raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            engine.execute(self.db,1,fake(),batch_size=1,progress=stop)
+        self.assertEqual(self.db.execute("SELECT state FROM ai_runs").fetchone()[0],"interrupted")
+        self.assertEqual(self.execute(fake())["处理情况"],{"cached":1,"pending":1})
+
+    def test_raw_and_gif(self):
+        import shutil
+        from organizer.ai import frames
+        root=self.path.parent
+        shutil.copyfile(ROOT/"rawpy-main/test/RAW_CANON_5DMARK2_PREPROD.CR2",root/"raw.CR2")
+        ims=[Image.new("RGB",(16,16),(i*40,0,0)) for i in range(5)]
+        ims[0].save(root/"x.gif",save_all=True,append_images=ims[1:])
+        scan.run(self.db,scan.plan([root],[],self.base/"out",self.folder),progress=lambda _:None)
+        samples={r["format"]:r for r in repo.images(self.db,2)}
+        self.assertEqual([im.getpixel((0,0))[0] for im in frames.read(samples["GIF"])],[0,80,160])
+        self.assertLessEqual(max(frames.read(samples["RAW"])[0].size),448)
+
+    def test_retry_second(self):
+        model=fake()
+        model.predict.side_effect=[[(scores(),np.ones(3))]*2,ValueError("invalid")]
+        self.assertEqual(self.execute(model)["处理情况"]["review"],1)
+        retry=fake()
+        self.assertEqual(self.execute(retry)["处理情况"],{"cached":1,"pending":1})
+        self.assertEqual(retry.predict.call_count,1)
+
+    def test_retry_failed_only(self):
+        from organizer.web import jobs,review
+        review.upgrade(self.db,self.folder)
+        model=fake()
+        model.predict.side_effect=[[(scores(),np.ones(3))]*2,RuntimeError("interrupted")]
+        self.assertEqual(self.execute(model)["处理情况"],{"pending":1,"failed":1})
+        plan=jobs.ai_plan(self.db,1,1)
+        self.assertEqual(plan["count"],1)
+        with self.assertRaises(ValueError):
+            jobs.Jobs(self.folder).start_ai(self.db,dict(task=1,retry=1,plan={**plan,"count":2}))
+        result=engine.execute(self.db,1,fake(),retry=1,progress=lambda _:None)
+        self.assertEqual(result["处理情况"],{"pending":1})
+        with self.assertRaises(ValueError):
+            jobs.ai_plan(self.db,1,2)

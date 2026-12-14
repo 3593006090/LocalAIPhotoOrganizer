@@ -1,0 +1,70 @@
+"""Explicit installation only. Never contact a model host during inference."""
+import hashlib
+from functools import lru_cache
+import json
+import os
+from pathlib import Path
+import tempfile
+import urllib.request
+
+from .models import ENCODER, VLM, ROOT
+
+
+def verify(path,size,digest):
+    with path.open("rb") as source:
+        if path.stat().st_size!=size or hashlib.file_digest(source,"sha256").hexdigest()!=digest:
+            raise ValueError(f"校验失败，已停止，未覆盖文件 {path}")
+
+
+def fetch(path,url,size,digest):
+    if path.exists():
+        verify(path,size,digest)
+        return
+    print("下载",path.name,round(size/2**20,1),"MiB",flush=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as work:
+        tmp=Path(work)/"partial"
+        with urllib.request.urlopen(url,timeout=120) as source,tmp.open("xb") as dest:
+            if not source.geturl().startswith("https://"):
+                raise ValueError("下载地址必须使用 HTTPS")
+            while block:=source.read(1024*1024):
+                if dest.tell()+len(block)>size:
+                    raise ValueError("模型大小超出清单")
+                dest.write(block)
+        verify(tmp,size,digest)
+        # Windows rename refuses to replace an existing destination.
+        os.rename(tmp,path)
+
+
+@lru_cache(maxsize=64)
+def checked(path,size,digest,identity,mtime,ctime):
+    verify(path,size,digest)
+
+
+def install(offline=False,quiet=False):
+    from ..scan import local
+    entries=json.loads(Path(__file__).with_name("weights.json").read_text())
+    for model in ENCODER,VLM:
+        repo,revision=model.split("@")
+        owner=repo.split("/")[0]
+        if not quiet:
+            print("检查",model,flush=True)
+        files={key.split("/",1)[1]:value for key,value in entries.items() if key.startswith(owner+"/")}
+        if not {"model.safetensors","config.json","tokenizer.json"}<=files.keys():
+            raise ValueError("模型清单不完整")
+        for name,(size,digest) in files.items():
+            if Path(name).name!=name or ":" in name:
+                raise ValueError("模型清单路径异常")
+            path=local(ROOT/owner/name)
+            if offline:
+                if not path.is_file():
+                    raise ValueError(f"缺少模型文件 {path}，请运行 install.bat")
+                stat=path.stat()
+                if stat.st_size!=size:
+                    raise ValueError(f"模型文件大小异常 {path}")
+                checked(path,size,digest,stat.st_ino,stat.st_mtime_ns,stat.st_ctime_ns)
+            else:
+                path.parent.mkdir(exist_ok=True,parents=True)
+                fetch(path,f"https://huggingface.co/{repo}/resolve/{revision}/{name}",size,digest)
+    if not quiet:
+        print("模型文件全部通过校验")
+
