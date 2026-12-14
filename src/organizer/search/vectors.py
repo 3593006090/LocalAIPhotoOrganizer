@@ -53,7 +53,7 @@ def rank(db,where,args,query,source):
             WHERE f.encoder=? AND l.version=? AND l.status IN ('confirmed','pending')""",
             (ENCODER,source)).fetchone()
         if not record:
-            raise ValueError("参考图还没有可用向量，请先运行扫描与分析")
+            raise ValueError("参考图还没有可用向量，请先运行“AI 打标签”")
         target=unit(np.frombuffer(record[0],dtype="<f4"))
     else:
         if not db.execute(candidates+" LIMIT 1",params).fetchone():

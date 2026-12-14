@@ -3,6 +3,8 @@ import os
 import shutil
 import tempfile
 import threading
+import sqlite3
+from contextlib import closing
 import offline_check
 from pathlib import Path
 
@@ -42,10 +44,10 @@ def check():
                 page.set_viewport_size({"width":width,"height":height})
                 expect(target).to_be_in_viewport(ratio=0.99)
                 expect(page.get_by_role("button",name="选择目标目录")).to_be_in_viewport(ratio=0.99)
-            page.get_by_text("仅预览扫描",exact=True).click()
+            page.get_by_text("预览索引",exact=True).click()
             expect(roots).to_be_focused()
             roots.fill(str(samples))
-            page.get_by_text("预览扫描与分析",exact=True).click()
+            page.get_by_text("预览索引",exact=True).click()
             expect(target).to_be_focused()
             expect(page.locator("#directory-warning")).to_contain_text("整理目标目录")
             assert not server.jobs.status["busy"]
@@ -54,20 +56,37 @@ def check():
             expect(target).to_have_value(str(base/"output"))
             expect(page.locator("#directory-warning")).to_be_empty()
             ai=bool(os.getenv("REVIEW_AI"))
-            page.get_by_text("预览扫描与分析" if ai else "仅预览扫描").click()
+            mode=page.get_by_label("索引检查方式")
+            expect(mode).to_have_value("fast")
+            if not ai:
+                mode.select_option("deep")
+            page.get_by_text("预览索引",exact=True).click()
             expect(page.locator(".card")).to_have_count(2,timeout=150000)
+            expect(page.locator("#detail")).to_contain_text("尚未分析")
+            with closing(sqlite3.connect(base/"state"/"index.sqlite3")) as db:
+                assert db.execute("SELECT json_extract(plan,'$.deep') FROM tasks").fetchone()[0]==int(not ai)
+                for table in ("ai_runs","ai_predictions","features","image_tags"):
+                    assert db.execute("SELECT count(*) FROM "+table).fetchone()[0]==0
+            assert not list((base/"state").glob("AI*.html"))
             if ai:
+                page.locator("#ai").click()
+                expect(page.locator("#body")).to_contain_text("待处理 2 张")
+                page.get_by_text("预览打标签 #1",exact=True).click()
+                expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=150000)
                 expect(page.locator("#detail")).to_contain_text("普通动物")
                 assert len(list((base/"state").glob("AI*.html")))==1
                 page.goto("about:blank")
                 page.goto(server.origin+"/#"+server.token+":ai")
-                page.get_by_text("分析扫描任务 #1",exact=True).click()
+                expect(page.locator("#body")).to_contain_text("可复用 2 张")
+                page.get_by_text("预览打标签 #1",exact=True).click()
                 for _ in range(120):
                     if len(list((base/"state").glob("AI*.html")))==2 and not server.jobs.status["busy"]:
                         break
                     page.wait_for_timeout(250)
                 expect(page.locator("#reports")).not_to_have_attribute("inert","")
                 assert len(list((base/"state").glob("AI*.html")))==2
+                with closing(sqlite3.connect(base/"state"/"index.sqlite3")) as db:
+                    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0]==1
                 page.locator("#reports").click()
                 page.locator("dialog summary").filter(has_text="#2 ").first.click()
                 expect(page.locator("#body")).to_contain_text("复用结果 2")

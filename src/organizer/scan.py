@@ -72,11 +72,13 @@ def roots_ok(db, task, roots):
         db.execute("INSERT OR IGNORE INTO roots VALUES(?,?,?)",(task,str(root),ident))
 
 
-def enumerate_files(db, task, roots, excluded):
+def enumerate_files(db, task, roots, excluded,progress=None):
     permanent = set()
     if db.execute("PRAGMA user_version").fetchone()[0]>=3:
         permanent = {row[0] for row in db.execute("SELECT key FROM excluded_images")}
     pending = list(roots)
+    count=0
+    last=time.monotonic()
     visited = set()
     while pending:
         folder = pending.pop()
@@ -98,6 +100,10 @@ def enumerate_files(db, task, roots, excluded):
                         elif stat.S_ISREG(info.st_mode):
                             db.execute("INSERT OR IGNORE INTO work_items(task,key,path) VALUES(?,?,?)",
                                        (task,key(path),str(path)))
+                            count+=1
+                            if progress and time.monotonic()-last>=1:
+                                progress(f"正在读取目录 · 已发现 {count} 个文件")
+                                last=time.monotonic()
                     except OSError as exc:
                         storage.error(db, task, path, "enumeration", exc)
         except (OSError, ValueError) as exc:
@@ -117,11 +123,14 @@ def process(db, task, item, pool, deep, scope):
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream,"sha256").hexdigest()
     if same and old["sha256"] == digest:
+        fmt=db.execute("SELECT format FROM versions WHERE id=?",(old["version"],)).fetchone()[0]
+        if fmt=="HEIF":
+            pool.submit(metadata.read,path,True).result(timeout=90)
         if signature(path) != sig:
             raise OSError("校验期间发生变化")
         db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
         return "verified"
-    result = pool.submit(metadata.read,path).result(timeout=90)
+    result = pool.submit(metadata.read,path,deep).result(timeout=90)
     if signature(path) != sig or local(path) != path:
         raise OSError("读取期间发生变化")
     chosen, event = index.match_file(db, old, path, sig, digest, scope, local)
@@ -193,7 +202,7 @@ def run(db, config, resume=None, limit=None, progress=print):
         with db:
             roots_ok(db,task,roots)
             if current["state"]=="enumerating":
-                enumerate_files(db,task,roots,excluded)
+                enumerate_files(db,task,roots,excluded,progress)
                 db.execute("UPDATE tasks SET state='running' WHERE id=?",(task,))
             else:
                 recheck(db,task,config["deep"])
@@ -207,6 +216,7 @@ def run(db, config, resume=None, limit=None, progress=print):
         storage.state(db,task,"running")
         total = db.execute("SELECT count(*) FROM work_items WHERE task=?", (task,)).fetchone()[0]
         start = time.monotonic()
+        last_progress = start
         items = db.execute("SELECT * FROM work_items WHERE task=? AND state='pending'",(task,)).fetchall()
         for i,item in enumerate(items):
             if limit is not None and i>=limit:
@@ -229,8 +239,10 @@ def run(db, config, resume=None, limit=None, progress=print):
                     db.execute("UPDATE files SET state='failed',last_task=? WHERE key=? AND state!='missing'",
                                (task,item["key"]))
                 db.execute("UPDATE work_items SET state=? WHERE task=? AND key=?",(result,task,item["key"]))
-            if i%25==0 or i+1==len(items):
-                speed = (i+1)/max(time.monotonic()-start,0.001)
+            now = time.monotonic()
+            if i%25==0 or i+1==len(items) or now-last_progress>=1:
+                last_progress = now
+                speed = (i+1)/max(now-start,0.001)
                 left = len(items)-i-1
                 errors = db.execute("SELECT count(*) FROM errors WHERE task=?", (task,)).fetchone()[0]
                 progress(f"索引 {total-left}/{total} {speed:.1f}项/s ETA {left/speed:.0f}s "

@@ -8,16 +8,37 @@ from pathlib import Path
 APP_ID = 1280331599
 
 
-@contextmanager
-def database(folder):
-    import msvcrt
-    folder.mkdir(exist_ok=True)
+def _index_path(folder):
+    if folder.is_symlink() or folder.is_junction():
+        raise ValueError("索引目录不可为链接")
     path = folder / "index.sqlite3"
     for name in ("writer.lock", path.name, path.name+"-wal", path.name+"-shm", path.name+"-journal"):
         entry = folder / name
         if entry.is_symlink() or entry.is_junction() or (entry.exists() and
                 (not entry.is_file() or entry.stat().st_nlink != 1)):
             raise ValueError(f"不安全的内部文件 {entry}")
+    return path
+
+
+@contextmanager
+def reader(folder):
+    """Read committed WAL data without taking the exclusive application writer lock."""
+    path=_index_path(folder)
+    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+    try:
+        db.row_factory=sqlite3.Row
+        if db.execute("PRAGMA application_id").fetchone()[0]!=APP_ID or db.execute("PRAGMA user_version").fetchone()[0]!=5:
+            raise ValueError("图库数据库类型或版本不匹配")
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def database(folder):
+    import msvcrt
+    folder.mkdir(exist_ok=True)
+    path=_index_path(folder)
     with (folder / "writer.lock").open("a+b") as lock:
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         fresh = not path.exists()

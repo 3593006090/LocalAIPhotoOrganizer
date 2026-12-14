@@ -6,7 +6,7 @@ function updateSearchInfo(){
  if(filter.similar)notes.push('相似图片 · '+referenceName);
  if(filter.semantic||filter.similar)notes.push('按相似度排序，仅包含已分析的图片。分数不代表概率。');
  if(filter.fromDate||filter.toDate)notes.push((filter.fromDate||'不限')+' 至 '+(filter.toDate||'不限'));
- if((filter.semantic||filter.similar)&&!state.total)notes.push('请检查筛选条件或先运行扫描与分析。');
+ if((filter.semantic||filter.similar)&&!state.total)notes.push('请检查筛选条件或先运行“AI 打标签”。');
  $('queryInfo').textContent=notes.join('　');$('queryInfo').hidden=!notes.length;
 }
 async function searchNow(){
@@ -34,7 +34,7 @@ $('search').oninput=()=>{
  else if(!$('search').value){filter.semantic='';reset()}
 };
 function similarTo(row){
- if(!row.searchable)return toast('这张图还没有特征向量，请先运行扫描与分析。');
+ if(!row.searchable)return toast('这张图还没有特征向量，请先运行“AI 打标签”。');
  clearTimeout(searchTimer);$('search').value='';referenceName=row.name;
  Object.assign(filter,{q:'',semantic:'',similar:row.version});return reset();
 }
@@ -51,7 +51,7 @@ $('dates').onclick=()=>{
 
 async function startDuplicates(){
  if(!confirm('只读检查已索引的图片，跳过已忽略或排除的图片。将核对文件内容并计算视觉特征。不会移动或删除文件。是否继续？'))return;
- await api('duplicates/start');$('modal').close();window.checkingDuplicates=true;busy=true;poll();
+ await startTask('duplicates/start',{});
 }
 async function downloadDuplicates(kind){
  if(!confirm('清单包含文件名、完整本地路径和哈希，将由浏览器保存到本机。请勿公开分享。继续导出 '+kind.toUpperCase()+'？'))return;

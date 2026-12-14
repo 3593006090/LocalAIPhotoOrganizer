@@ -31,6 +31,34 @@ def fake():
 class RuleTests(unittest.TestCase):
     row=dict(width=120,height=100,model=None,make=None,capture_time=None)
 
+    def test_bounded_prefetch_order_and_close(self):
+        from threading import Event
+        from unittest.mock import patch
+        from organizer.ai import prefetch
+        ready=Event()
+        submitted=[]
+
+        def read(row):
+            if row==1:
+                ready.set()
+            return [row]
+
+        def source():
+            for i in range(100):
+                submitted.append(i)
+                yield i,None
+
+        with patch.object(prefetch.frames,"read",read):
+            groups=prefetch.batches(source(),1)
+            try:
+                first,=next(groups)
+                self.assertTrue(ready.wait(3))
+                self.assertEqual(first[2].result(),[0])
+                self.assertEqual(submitted,[0,1])
+            finally:
+                groups.close()
+            self.assertEqual(submitted,[0,1])
+
     def test_categories_and_furry(self):
         for code in rules.CLASSES:
             result=rules.suggest([scores(code,4)],self.row)
@@ -109,6 +137,35 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(model.predict([1,2,3]),[1,2,3])
         self.assertEqual(model.devices,{"cpu"})
 
+    def test_pair_oom_disables_pair_before_retry(self):
+        model=models.Models.__new__(models.Models)
+        model.budget=5300
+        model.torch=Mock()
+        cuda=model.torch.cuda
+        cuda.mem_get_info.return_value=(6000*2**20,8000*2**20)
+        cuda.memory_reserved.return_value=0
+        cuda.OutOfMemoryError=MemoryError
+        model.release=Mock()
+        model.infer=Mock(side_effect=MemoryError)
+        with self.assertRaisesRegex(ValueError,"切换单张"):
+            model.predict_group([([1],True),([2],False)])
+        self.assertTrue(model.group_disabled)
+        model.release.assert_called_once()
+
+    def test_separate_pair_prompts(self):
+        model=models.Models.__new__(models.Models)
+        model.model=MagicMock()
+        model.processor=MagicMock()
+        model.processor.batch_decode.return_value=["插画 兽人","照片 非兽人"]
+        model.load=Mock()
+        model.torch=MagicMock()
+        result=model.infer([([1],True),([2],False)],"group","cuda")
+        self.assertEqual(result,[["03","Y"],["01","N"]])
+        chats=model.processor.apply_chat_template.call_args.args[0]
+        self.assertEqual([chat[0]["content"][0]["image"] for chat in chats],[1,2])
+        self.assertIn(rules.BOUNDARY,chats[0][0]["content"][1]["text"])
+        self.assertNotIn(rules.BOUNDARY,chats[1][0]["content"][1]["text"])
+
 
 class Integration(unittest.TestCase):
     def setUp(self):
@@ -129,6 +186,29 @@ class Integration(unittest.TestCase):
 
     def execute(self,model):
         return engine.execute(self.db,1,model,progress=lambda _:None)
+
+    def test_index_batches_and_cached_versions(self):
+        from organizer.web import jobs,review
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+        with self.assertRaisesRegex(ValueError,"已分开"):
+            jobs.plan(self.folder,dict(analyse=True))
+        task,=repo.indexed_tasks(self.db)
+        self.assertEqual((task["task"],task["total"],task["pending"]),(1,2,2))
+        self.execute(fake())
+        self.assertEqual(repo.indexed_tasks(self.db)[0]["pending"],0)
+        Image.new("RGB",(32,24)).save(self.path.parent/"new.png")
+        scan.run(self.db,repo.select_task(self.db,1),progress=lambda _:None)
+        task,=repo.indexed_tasks(self.db)
+        self.assertEqual((task["task"],task["total"],task["pending"]),(2,3,1))
+        review.apply(self.db,self.folder,dict(action="ignore",ids=[1],revision=0))
+        review.apply(self.db,self.folder,dict(action="exclude",ids=[2],revision=1))
+        task,=repo.indexed_tasks(self.db)
+        self.assertEqual(task["total"],jobs.ai_plan(self.db,2)["count"])
+        self.assertEqual((task["total"],task["pending"]),(1,1))
+        with self.db:
+            self.db.execute("UPDATE tasks SET state='paused' WHERE id=2")
+        self.assertEqual(repo.indexed_tasks(self.db),[])
 
     def test_upgrade_cache_and_routing(self):
         backup=sqlite3.connect(self.backup)
@@ -151,6 +231,23 @@ class Integration(unittest.TestCase):
     def test_changed_file(self):
         self.path.write_bytes(b"changed")
         self.assertEqual(self.execute(fake())["处理情况"],{"failed":1,"pending":1})
+
+    def test_pair_failure_isolated_and_progress(self):
+        class PairModel:
+            budget=5300
+            last_device="GPU · test"
+            release=Mock()
+            predict_group=Mock(side_effect=ValueError("invalid"))
+            predict=Mock(side_effect=[[(scores(),np.ones(3))]*2,
+                                      ValueError("invalid"),["01","N"]])
+
+        Image.new("RGB",(32,32)).save(self.path)
+        scan.run(self.db,repo.select_task(self.db,1),progress=lambda _:None)
+        messages=[]
+        report=engine.execute(self.db,2,PairModel(),progress=messages.append)
+        PairModel.predict_group.assert_called_once()
+        self.assertEqual(report["处理情况"],{"review":1,"pending":1})
+        self.assertIn("单张 · GPU · test",messages[-1])
 
     def test_interrupt_then_resume(self):
         def stop(_):

@@ -44,7 +44,7 @@ def raw_preview(raw):
     return "libraw"
 
 
-def read(path):
+def read(path,full_heif=True):
     frames, preview, warning = [], None, None
     if path.suffix.lower() in RAW:
         with rawpy.imread(str(path)) as raw:
@@ -59,7 +59,10 @@ def read(path):
             fmt, (width, height) = im.format, im.size
             if fmt not in ("JPEG", "PNG", "WEBP", "GIF", "HEIF"):
                 raise ValueError(f"不支持的格式 {fmt}")
-            im.load()
+            # HEIF exposes dimensions and EXIF without decompressing the primary image.
+            # Pillow-Heif's verify() is a no-op, so full checks explicitly load pixels.
+            if fmt!="HEIF" or full_heif:
+                im.load()
             try:
                 fields = image_exif(im)
             except Exception as exc:

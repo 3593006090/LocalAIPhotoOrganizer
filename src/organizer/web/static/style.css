@@ -28,6 +28,37 @@
 .directory-form details{padding:8px 0;margin:8px 0}
 .directory-form summary{color:#506965}
 .directory-form details[open] summary{margin-bottom:10px}
+body{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+#layout{height:auto;min-height:0;min-width:0;overflow:auto}
+header{min-width:0}
+header #workspace{color:#12634f;background:#eef8f4}
+button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
+#activity{min-width:0;background:#fff;border-top:1px solid #cdded8}
+.task-bar{display:flex;gap:12px;align-items:center;padding:7px 18px;font-size:13px}
+.task-bar b,.task-bar button{white-space:nowrap}
+.task-bar button{font-size:12px;padding:4px 10px;border-radius:6px}
+#job{flex:1;max-width:none;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.working #job:before{color:#e79928}
+#pause{color:#86450b;border-color:#dfbc93;background:#fff8eb}
+#follow[aria-pressed=true]{color:#10664f;background:#edf7f3;border-color:#c9e3d9}
+#logLines{height:clamp(60px,12vh,136px);overflow:auto;overscroll-behavior:contain;background:#f7faf9;border-top:1px solid #e4ece8;padding:5px 18px;font-size:13px}
+.log-row{display:grid;grid-template-columns:68px 86px minmax(0,1fr);padding:3px 0;gap:8px;line-height:1.55;overflow-wrap:anywhere}
+.log-row time{font-variant-numeric:tabular-nums;color:#617373}
+.log-row b{color:#126b57;font-weight:500}
+.tasks-only #layout,.tasks-only #organize,.tasks-only #backups{display:none}
+.tasks-only #activity{display:flex;flex-direction:column;min-height:0}
+.tasks-only #logLines{flex:1;height:auto}
+.tasks-only .task-bar{padding:14px 22px}
+.tasks-only .log-row{border-bottom:1px solid #e4ece8;padding:8px 0}
+@media(max-width:800px){
+ #layout{overflow:auto}
+ header{max-height:30vh;overflow:auto;gap:5px}
+ header button{padding:5px 8px}
+ .task-bar,.tasks-only .task-bar{gap:5px;padding:6px}
+ .task-bar button{padding:4px 6px}
+ .log-row{grid-template-columns:54px 62px minmax(0,1fr);gap:4px;font-size:12px}
+ #logLines{padding:5px 8px}
+}
 @media(max-height:550px),(max-width:480px){
  dialog:has(.directory-form){padding:12px;max-height:96vh}
  dialog:has(.directory-form) .line{margin-bottom:5px}

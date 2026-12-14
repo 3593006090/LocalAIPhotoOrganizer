@@ -4,17 +4,21 @@ import logging
 import secrets
 import subprocess
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import storage
+from ..ai import repository
 from ..organize import plans,executor
 from ..search import exports
 from ..oc import service as characters
 from . import jobs,queries,review
 
 STATIC=Path(__file__).with_name("static")
+READ_ROUTES={"/list","/thumb","/detail","/reports","/report","/config"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+        "/activity.js":("activity.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
         "/search.js":("search.js","text/javascript"),
         "/style.css":("style.css","text/css"),"/organize.js":("organize.js","text/javascript")}
@@ -23,6 +27,7 @@ ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
 class Server(ThreadingHTTPServer):
     def __init__(self,folder):
         self.jobs=jobs.Jobs(folder)
+        self.decoders=threading.BoundedSemaphore(2)
         self.authorizations=plans.Authorizations()
         self.token=secrets.token_urlsafe(32)
         with storage.database(folder) as db:
@@ -71,10 +76,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求格式无效")
             jobs_state=self.server.jobs
             if self.path=="/status":
-                return self.send(200,jobs_state.status)
+                return self.send(200,jobs_state.activity.snapshot(data.get("after",0)))
             if self.path=="/pause":
-                jobs_state.pause.set()
+                jobs_state.request_pause()
                 return self.send(200,{"ok":True})
+            # Text-to-image search loads a GPU model, so it still uses the exclusive gate.
+            if self.path in READ_ROUTES and not (self.path=="/list" and data.get("semantic")):
+                if self.path=="/thumb":
+                    with self.server.decoders:
+                        result=self.read_only(jobs_state,data)
+                    return self.send(200,result,"image/jpeg")
+                return self.send(200,self.read_only(jobs_state,data))
             if jobs_state.status["busy"]:
                 raise ValueError("任务运行中，请稍后再试")
             if self.path=="/pick":
@@ -94,7 +106,18 @@ class Handler(BaseHTTPRequestHandler):
             logging.warning("审核请求失败 %s",exc)
             self.send(400,{"error":str(exc)})
 
+    def read_only(self,state,data):
+        with storage.reader(state.folder) as db:
+            review.views(db)
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            return self.route(db,data,state)
+
     def route(self,db,data,state):
+        if self.path=="/config":
+            return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
+        if self.path=="/ai/tasks":
+            return repository.indexed_tasks(db)
         if self.path=="/ai/preview":
             return jobs.ai_plan(db,data.get("task"),data.get("retry"))
         if self.path=="/report/write":

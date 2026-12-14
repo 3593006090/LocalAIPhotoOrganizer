@@ -3,20 +3,29 @@
 <title>拾光 · 本地图片审核</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
 <body>
 <header><strong><svg viewBox="0 0 40 40" width="36" height="36"><rect width="40" height="40" rx="12" fill="#157260"/><circle cx="26" cy="13" r="4" fill="#fad588"/><path d="M6 29L16 14L25 26L30 21L35 29Z" fill="white"/></svg>拾光 <small>本地图片审核</small></strong>
-<span id="job">本地运行</span><button hidden id="pause">暂停</button>
-<button id="organize">文件整理</button><button id="backups">备份恢复</button><button id="reports">任务报告</button><button id="settings">目录设置</button><button class="primary" id="begin">＋ 添加图片目录</button></header>
+<button id="workspace">任务中心 ↗</button>
+<button id="organize">文件整理</button><button id="backups">备份恢复</button><button id="reports">任务报告</button><button id="settings">建立索引</button><button class="primary" id="ai">AI 打标签</button></header>
 <div id="layout">
 <nav><label>审核进度</label><div id="statuses"></div><label>主分类</label><div id="categories"></div>
 <label>内容标签</label><select id="filter"></select><button id="manage">管理标签</button>
 <button id="characters">OC 角色分组</button>
 <button id="duplicates">检查重复图片</button>
 <footer>仅本机访问 · 离线可用<br>审核操作不改变原图</footer></nav>
-<main><div class="line"><h1 id="title">全部图片</h1><button id="resetFilters">清除筛选</button></div>
+<main><div class="line"><h1 id="title">全部图片</h1><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
 <form id="find"><select id="mode" aria-label="搜索方式"><option value="name">文件名</option><option value="text">中文找图</option></select><input id="search" maxlength="120" placeholder="搜索文件名" type="search"><button class="primary" type="submit">搜索</button><button id="dates" type="button">日期</button></form>
 <p id="queryInfo" hidden></p>
 <div class="line"><button id="select">全选本页</button><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
 <section id="grid"></section><div id="empty" hidden></div>
 <div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="clear">取消选择</button></div>
 </main><aside id="detail"></aside></div>
+<section id="activity" aria-label="后台任务">
+ <div class="task-bar">
+  <b>任务日志</b><span id="job">本地运行</span>
+  <button hidden id="pause">暂停</button>
+  <button id="follow" aria-pressed="true">自动滚动</button>
+  <button id="collapseLog" aria-expanded="true" aria-controls="logLines">收起</button>
+ </div>
+ <div id="logLines" role="log" aria-label="最近 300 条任务日志" tabindex="0" aria-live="off"></div>
+</section>
 <dialog id="modal"><div class="line"><h2 id="heading"></h2><button id="close">关闭</button></div><div id="body"></div></dialog>
-<div role="alert" id="notice" hidden></div><script defer src="/organize.js"></script><script defer src="/search.js"></script><script defer src="/characters.js"></script></body></html>
+<div role="alert" id="notice" hidden></div><script defer src="/organize.js"></script><script defer src="/search.js"></script><script defer src="/characters.js"></script><script defer src="/activity.js"></script></body></html>

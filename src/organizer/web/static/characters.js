@@ -27,8 +27,8 @@ function ocList(){
  line.append(mode,button('重新分组',openCharacters));
  d.append(line,el('p','Furry 图片 '+data.total+' 张 · 候选 '+data.candidates.length+' 组 · 已保存 '+data.groups.length+' 组'),
   el('small','根据画面相似度提出建议。候选不代表同一角色，只有你确认后才写入角色标签。'));
- if(data.unavailable)d.append(el('p',data.unavailable+' 张缺少特征，请先在目录设置中运行扫描与分析。'));
- if(!data.total)d.append(el('p','还没有符合条件的图片。请先运行扫描与分析，也可以在审核页给图片添加 Furry 标签。'));
+ if(data.unavailable)d.append(el('p',data.unavailable+' 张缺少特征，请先运行“AI 打标签”。'));
+ if(!data.total)d.append(el('p','还没有符合条件的图片。请先运行“AI 打标签”，也可以在审核页给图片添加 Furry 标签。'));
  const bar=el('div',null,'oc-controls');
  if(data.loose.length)bar.append(button('未分组 ('+data.loose.length+')',()=>ocMembers({ids:data.loose,name:'未分组'})));
  if(data.excluded.length)bar.append(button('已排除 ('+data.excluded.length+')',()=>ocMembers({ids:data.excluded,name:'已排除',excluded:true})));

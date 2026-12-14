@@ -38,18 +38,33 @@ def select_task(db, task):
     return json.loads(record["plan"])
 
 
+_SOURCES=""" FROM files f JOIN versions v ON f.version=v.id JOIN exif e ON e.version=v.id """
+_VISIBLE=""" AND NOT EXISTS(SELECT 1 FROM excluded_images x WHERE x.image=f.image)
+             AND NOT EXISTS(SELECT 1 FROM review_state h WHERE h.version=f.version AND h.ignored_task=f.last_task)"""
+
+
+def indexed_tasks(db):
+    """List eligible batches from SQLite only, including older independent roots."""
+    counts=db.execute("""WITH batches AS (SELECT f.last_task AS task,count(*) AS total,
+        sum(CASE WHEN p.version IS NULL OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
+                 THEN 1 ELSE 0 END) AS pending""" + _SOURCES + """
+        LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?
+        WHERE f.state='online'""" + _VISIBLE + """ GROUP BY f.last_task)
+        SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
+        WHERE t.state IN ('done','partial') ORDER BY b.task DESC""",(PIPELINE,))
+    return [dict(task=r["task"],total=r["total"],pending=r["pending"],started=r["started"],
+                 roots=json.loads(r["plan"])["roots"],state=r["state"]) for r in counts]
+
+
 def images(db, task, retry=None):
-    allowed = (" AND NOT EXISTS(SELECT 1 FROM excluded_images x WHERE x.image=f.image)"
-               " AND NOT EXISTS(SELECT 1 FROM review_state h WHERE h.version=f.version AND h.ignored_task=f.last_task)"
-               if db.execute("PRAGMA user_version").fetchone()[0]>=3 else "")
+    allowed = _VISIBLE if db.execute("PRAGMA user_version").fetchone()[0]>=3 else ""
     params=[task]
     if retry is not None:
         allowed+=""" AND f.version IN (SELECT i.version FROM ai_items i JOIN ai_runs r ON r.id=i.run
                    WHERE i.run=? AND r.task=? AND i.state='failed')"""
         params.extend([retry,task])
-    return db.execute("""SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time
-        FROM files f JOIN versions v ON f.version=v.id JOIN exif e ON e.version=v.id
-        WHERE f.last_task=? AND f.state='online'""" + allowed + " ORDER BY f.image",params)
+    return db.execute("SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time" +
+                      _SOURCES + "WHERE f.last_task=? AND f.state='online'" + allowed + " ORDER BY f.image",params)
 
 
 def mark(db, run, version, state, reason=None):

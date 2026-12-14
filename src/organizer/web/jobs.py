@@ -1,9 +1,10 @@
-"""Review service owns a single writer. A scan and inference run sequentially."""
+"""Independent indexing and tagging jobs share a single writer."""
 import json
 import logging
 import threading
 from .. import scan,storage
 from .review import backup
+from .activity import Activity
 from ..ai import repository
 
 
@@ -19,26 +20,43 @@ def ai_plan(db,task,retry=None):
 
 
 def plan(folder,data):
+    if data.get("analyse"):
+        raise ValueError("索引和 AI 打标签已分开，请刷新网页后分别启动。")
     roots=data.get("roots",[])
     if not roots or not data.get("target"):
         raise ValueError("请填写图片目录和整理目标目录")
-    return scan.plan(roots,data.get("exclude",[]),data["target"],folder)
+    return scan.plan(roots,data.get("exclude",[]),data["target"],folder,deep=data.get("deep") is True)
 
 
 class Jobs:
     def __init__(self,folder):
         self.folder=folder
-        self.status={"busy":False,"message":"本地运行"}
+        self.activity=Activity()
         self.pause=threading.Event()
         self.gate=threading.Lock()
         self.duplicate_result=None
 
-    def check_duplicates(self):
+    @property
+    def status(self):
+        return self.activity.status
+
+    def request_pause(self):
+        if self.status["busy"]:
+            self.pause.set()
+
+    def launch(self,kind,message,target,*args):
         self.pause.clear()
-        self.duplicate_result=None
-        self.status={"busy":True,"message":"正在准备重复检查"}
-        threading.Thread(target=self._duplicates,daemon=True).start()
+        self.activity.publish(message,kind=kind)
+        try:
+            threading.Thread(target=target,args=args,daemon=True).start()
+        except Exception:
+            self.activity.publish("任务未能启动",False)
+            raise
         return self.status
+
+    def check_duplicates(self):
+        self.duplicate_result=None
+        return self.launch("重复检查","正在准备重复检查",self._duplicates)
 
     def _duplicates(self):
         from . import review
@@ -54,12 +72,12 @@ class Jobs:
         except Exception as exc:
             logging.exception("重复检查失败")
             message=f"检查失败 {exc}"
-        self.status={"busy":False,"message":message}
+        self.activity.publish(message,False)
 
     def progress(self,msg):
-        self.status={"busy":True,"message":msg}
         if self.pause.is_set():
             raise KeyboardInterrupt
+        self.activity.publish(msg)
 
     def start(self,db,data):
         config=plan(self.folder,data)
@@ -71,11 +89,7 @@ class Jobs:
         backup(db,self.folder)
         with db:
             db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(config),))
-        self.pause.clear()
-        self.status={"busy":True,"message":"正在准备"}
-        threading.Thread(target=self.run,args=(config,active["id"] if active else None,
-                                                data.get("analyse") is True),daemon=True).start()
-        return self.status
+        return self.launch("索引","正在建立索引",self.run_index,config,active["id"] if active else None)
 
     def start_ai(self,db,data):
         preview=ai_plan(db,data.get("task"),data.get("retry"))
@@ -85,34 +99,39 @@ class Jobs:
         with db:
             db.execute("UPDATE review_settings SET revision=revision+1")
         self.duplicate_result=None
-        self.pause.clear()
-        self.status={"busy":True,"message":"正在准备分析"}
-        threading.Thread(target=self.run,args=(None,preview["task"],True,preview["retry"]),daemon=True).start()
-        return self.status
+        return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
+                           self.run_ai,preview["task"],preview["retry"])
 
-    def run(self,config,resume,analyse,retry=None):
+    def run_index(self,config,resume):
         try:
             with self.gate, storage.database(self.folder) as db:
-                if config is None:
-                    outcome=dict(task=resume,state="done",errors=[])
-                else:
-                    outcome=scan.run(db,config,resume=resume,progress=self.progress)
-                message="扫描完成"
+                outcome=scan.run(db,config,resume=resume,progress=self.progress)
                 if outcome["state"]=="paused":
-                    message="已暂停，可按原设置继续"
+                    message="索引已暂停，按原目录设置继续"
+                elif outcome["errors"]:
+                    message="索引有异常，请查看任务报告。未运行 AI"
                 else:
-                    if outcome["errors"]:
-                        message="扫描有异常，请查看报告"
-                    if analyse:
-                        from ..ai import engine,models
-                        from ..ai.report import write
-                        self.progress("加载本地模型")
-                        report=engine.execute(db,outcome["task"],models.Models(5300),progress=self.progress,retry=retry)
-                        write(db,report["任务"],self.folder)
-                        message="分析完成" if not report["异常"] and not outcome["errors"] else "部分异常，请查看报告"
+                    message=f"索引 #{outcome['task']} 已完成，可按需选择 AI 打标签"
         except KeyboardInterrupt:
-            message="已暂停，下次分析会复用已保存结果"
+            message="索引已暂停，按原目录设置继续"
         except Exception as exc:
-            logging.exception("任务中止")
-            message=f"任务中止 {exc}"
-        self.status={"busy":False,"message":message}
+            logging.exception("索引中止")
+            message=f"索引中止 {exc}"
+        self.activity.publish(message,False)
+
+    def run_ai(self,task,retry):
+        try:
+            from ..ai import engine,models
+            from ..ai.report import write
+            with self.gate, storage.database(self.folder) as db:
+                self.progress("AI 打标签 · 加载本地模型")
+                report=engine.execute(db,task,models.Models(5300),batch_size=8,
+                                      progress=self.progress,retry=retry)
+                write(db,report["任务"],self.folder)
+                message="AI 打标签完成" if not report["异常"] else "AI 打标签有异常，请查看任务报告"
+        except KeyboardInterrupt:
+            message="AI 已暂停，重新选择该索引即可继续"
+        except Exception as exc:
+            logging.exception("AI 打标签中止")
+            message=f"AI 打标签中止 {exc}"
+        self.activity.publish(message,False)

@@ -1,11 +1,37 @@
 """Decode only a hash-verified local snapshot of the indexed version."""
 import hashlib
 import io
+from collections import OrderedDict
+from threading import Lock
 
 import rawpy
 from PIL import Image, ImageOps
 
 from .. import scan
+
+# At most 64 RGB previews of 448 x 448 (under 37 MiB). Never store EXIF or full images.
+_heif_previews=OrderedDict()
+_cache_lock=Lock()
+
+
+def _heif_frame(stream,digest):
+    with _cache_lock:
+        saved=_heif_previews.get(digest)
+        if saved is not None:
+            _heif_previews.move_to_end(digest)
+    if saved is None:
+        with Image.open(stream,formats=["HEIF"]) as im:
+            # Decode the primary pixels even when an embedded thumbnail exists.
+            im.load()
+            ImageOps.exif_transpose(im,in_place=True)
+            frame=im if im.mode=="RGB" else im.convert("RGB")
+            frame.thumbnail((448,448))
+            saved=(frame.size,frame.tobytes())
+        with _cache_lock:
+            _heif_previews[digest]=saved
+            if len(_heif_previews)>64:
+                _heif_previews.popitem(last=False)
+    return Image.frombytes("RGB",*saved)
 
 
 def check(row):
@@ -26,6 +52,8 @@ def snapshot(row):
 
 def read(row):
     stream=io.BytesIO(snapshot(row))
+    if row["format"]=="HEIF":
+        return [_heif_frame(stream,row["sha256"])]
     if row["format"]=="RAW":
         with rawpy.imread(stream) as raw:
             if row["preview"]=="embedded-jpeg":

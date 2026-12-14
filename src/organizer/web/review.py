@@ -161,7 +161,11 @@ def change(db,version,action,data,batch):
     if action in ("class","confirm","add","remove"):
         if obj["status"] in ("ignored","excluded"):
             raise ValueError("请先恢复显示")
-        frames.snapshot(obj)
+        if obj["format"]=="HEIF" and action in ("class","confirm"):
+            # Fast indexing may not have decoded the pixels. Fail closed before approval.
+            frames.read(obj)
+        else:
+            frames.snapshot(obj)
     before=snapshot(db,version)
     db.execute("INSERT OR IGNORE INTO review_state(version) VALUES(?)",(version,))
     if action in ("class","confirm"):
