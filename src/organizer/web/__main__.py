@@ -2,6 +2,7 @@ import webbrowser
 from pathlib import Path
 from ..scan import local
 from .server import Server
+from .reopen import shortcut
 
 
 def main(page=None):
@@ -15,13 +16,14 @@ def main(page=None):
         url=server.origin+"/#"+server.token+(":"+page if page else "")
         print("若浏览器未打开，请使用此本机会话地址",url)
         print("结束前请等待任务完成或暂停，再按 Ctrl+C 退出。")
-        webbrowser.open(url)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            server.jobs.pause.set()
-            with server.jobs.gate:
-                pass
+        with shortcut(url):
+            webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                server.jobs.pause.set()
+                with server.jobs.gate:
+                    pass
 
 
 if __name__=="__main__":

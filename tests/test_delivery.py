@@ -2,12 +2,14 @@ import hashlib
 import io
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 from organizer import launcher,storage
 from organizer.ai import download,models
-from organizer.web import review,queries
+from organizer.web import review,queries,reopen
+from organizer.web.server import Server
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -17,6 +19,40 @@ class Delivery(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory(dir=ROOT)
         self.addCleanup(tmp.cleanup)
         self.home=Path(tmp.name)
+
+    def test_reopen_running_gallery(self):
+        path=self.home/reopen.NAME
+        with Server(self.home/"db") as server, patch.object(reopen,"ROOT",self.home):
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                url=server.origin+"/#"+server.token+":settings"
+                with patch("builtins.input",return_value=url) as prompt, patch.object(reopen.webbrowser,"open") as opened:
+                    reopen.main()
+                    reopen.main()
+                    prompt.assert_called_once()
+                    self.assertEqual(opened.call_count,2)
+                    opened.assert_called_with(url)
+                    self.assertEqual(reopen.read_link(path),url)
+                with reopen.shortcut(url,self.home):
+                    with reopen.shortcut(url.split("#")[0]+"#"+"A"*43,self.home):
+                        self.assertFalse(reopen.active(reopen.read_link(path)))
+                self.assertFalse(path.exists())
+                with reopen.shortcut(url,self.home):
+                    self.assertTrue(reopen.active(reopen.read_link(path)))
+                self.assertFalse(path.exists())
+            finally:
+                server.shutdown()
+
+    def test_reopen_rejects_unrelated_links(self):
+        path=self.home/reopen.NAME
+        url="http://127.0.0.1:12345/#"+"A"*43
+        for bad in ("https://example.org",url+"\r\nIconFile=x",url[:-1]):
+            with self.assertRaises(ValueError):
+                reopen.save_link(path,bad)
+        path.write_bytes(b"unrelated")
+        with reopen.shortcut(url,self.home):
+            self.assertEqual(path.read_bytes(),b"unrelated")
+        self.assertEqual(path.read_bytes(),b"unrelated")
 
     def test_initialize_twice(self):
         folder=self.home/"db"
