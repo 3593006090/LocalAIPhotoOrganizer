@@ -21,10 +21,10 @@ def _index_path(folder):
 
 
 @contextmanager
-def reader(folder):
+def reader(folder,*,shared=False):
     """Read committed WAL data without taking the exclusive application writer lock."""
     path=_index_path(folder)
-    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+    db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2,check_same_thread=not shared)
     try:
         db.row_factory=sqlite3.Row
         if db.execute("PRAGMA application_id").fetchone()[0]!=APP_ID or db.execute("PRAGMA user_version").fetchone()[0]!=5:
@@ -88,10 +88,15 @@ def save(db, task, path, key, signature, digest, result, old):
                            (str(path), path.name, digest)).lastrowid
         db.execute("INSERT INTO path_history VALUES(?,?,?,?)", (image, task, str(path), "new"))
     fmt, width, height, frames, preview = meta
-    version = db.execute("""INSERT INTO versions(image,task,sha256,format,width,height,frames,preview)
-                            VALUES(?,?,?,?,?,?,?,?)""",
-                         (image,task,digest,fmt,width,height,json.dumps(frames),preview)).lastrowid
-    db.execute("INSERT INTO exif VALUES(?,?,?,?,?,?,?,?)", (version,*fields))
+    # The identity matcher has already ruled out ambiguous moves. Keep all
+    # version-bound decisions and features when only the location changed.
+    if old and old["sha256"]==digest and (old["identity"],old["ctime_ns"])==(signature[0],signature[3]):
+        version=old["version"]
+    else:
+        version = db.execute("""INSERT INTO versions(image,task,sha256,format,width,height,frames,preview)
+                                VALUES(?,?,?,?,?,?,?,?)""",
+                             (image,task,digest,fmt,width,height,json.dumps(frames),preview)).lastrowid
+        db.execute("INSERT INTO exif VALUES(?,?,?,?,?,?,?,?)", (version,*fields))
     if warning is not None:
         error(db,task,path,"exif",ValueError(warning))
     db.execute("""INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)

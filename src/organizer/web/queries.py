@@ -1,11 +1,25 @@
 import io
 import json
+from collections import Counter
 from . import review
 from ..ai import frames
 from ..search import dates,vectors
 
 
-def library(db,data):
+def summary(db):
+    counts,statuses=Counter(),Counter()
+    for status,category,n in db.execute("""SELECT f.status,
+            coalesce(f.manual_category,p.candidate,'00'),count(*)
+            FROM gallery_files f LEFT JOIN current_ai p ON p.version=f.version
+            GROUP BY 1,2"""):
+        statuses[status]+=n
+        if status in ("pending","confirmed"):
+            counts[category]+=n
+    return dict(counts),dict(statuses)
+
+
+def library(db,data,stats=None):
+    counts,statuses=stats if stats is not None else summary(db)
     conditions=[]
     args=[]
     status=data.get("status","")
@@ -26,8 +40,21 @@ def library(db,data):
         conditions.append("version IN (SELECT version FROM effective_tags WHERE tag=?)")
         args.append(int(data["tag"]))
     dates.conditions(db,data,conditions,args)
-    where=" FROM library WHERE "+" AND ".join(conditions)
-    total=db.execute("SELECT count(*)"+where,args).fetchone()[0]
+    clause=" WHERE "+" AND ".join(conditions)
+    where=" FROM library"+clause
+    source="library" if data.get("category") or data.get("fromDate") or data.get("toDate") else "gallery_files"
+    visible=statuses.get("pending",0)+statuses.get("confirmed",0)
+    if not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
+        if data.get("category"):
+            total=counts.get(data["category"],0)
+        elif status=="hidden":
+            total=sum(statuses.values())-visible
+        elif status in ("pending","confirmed"):
+            total=statuses.get(status,0)
+        else:
+            total=visible
+    else:
+        total=db.execute("SELECT count(*) FROM "+source+clause,args).fetchone()[0]
     query=data.get("semantic","").strip()
     reference=int(data.get("similar") or 0)
     ranked=None
@@ -35,23 +62,30 @@ def library(db,data):
         ranked=vectors.rank(db,where,args,query,reference) if total else []
         total=len(ranked)
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//24))
-    columns="SELECT version,name,category,status,capture_time,ctime_ns,mtime_ns"
-    if ranked is None:
-        items=[dict(r) for r in db.execute(columns+where+" ORDER BY version DESC LIMIT 24 OFFSET ?",
-                                          (*args,page*24))]
+    columns="SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns"
+    if not total:
+        items=[]
+    elif ranked is None:
+        # Walk the version primary key in display order, joining only current files.
+        # Narrow searches are cheaper starting from matching files.
+        if data.get("q") or data.get("tag") or total<page*24+48:
+            ids="SELECT version FROM "+source+clause+" ORDER BY version DESC"
+        else:
+            ids=("SELECT f.version FROM versions v CROSS JOIN "+source+
+                 " f ON f.image=v.image AND f.version=v.id"+clause+" ORDER BY v.id DESC")
+        versions=db.execute(ids+" LIMIT 24 OFFSET ?",(*args,page*24))
+        items=[dict(db.execute(columns+review.BY_VERSION,(v,)).fetchone()) for v, in versions]
     else:
         items=[]
         for version,score in ranked[page*24:page*24+24]:
-            row=db.execute(columns+" FROM library WHERE version=?",(version,)).fetchone()
+            row=db.execute(columns+review.BY_VERSION,(version,)).fetchone()
             items.append(dict(row,score=round(score,5)))
     for obj in items:
         obj["day"],obj["dateSource"]=dates.date_info(obj.pop("capture_time"),obj.pop("ctime_ns"),obj.pop("mtime_ns"))
     settings=db.execute("SELECT * FROM review_settings").fetchone()
     return dict(items=items,tags=review.catalog(db),total=total,page=page,
                 config=json.loads(settings["config"] or "{}"),revision=settings["revision"],
-                counts=dict(db.execute("""SELECT coalesce(category,'00'),count(*) FROM library
-                    WHERE status IN ('pending','confirmed') GROUP BY category""")),
-                statuses=dict(db.execute("SELECT status,count(*) FROM library GROUP BY status")))
+                counts=counts,statuses=statuses)
 
 
 def detail(db,version):
@@ -67,11 +101,25 @@ def detail(db,version):
     return obj
 
 
-def thumb(db,version):
-    row=review.item(db,version)
-    if row["status"]=="excluded":
+def preview_source(db,version):
+    row=db.execute("""SELECT f.*,v.format,v.preview,x.image AS excluded
+        FROM versions v JOIN files f ON f.image=v.image AND f.version=v.id
+        LEFT JOIN excluded_images x ON x.image=f.image
+        WHERE v.id=? AND f.state='online'""",(version,)).fetchone()
+    if not row:
+        raise ValueError("图片版本已变化，请刷新")
+    if row["excluded"] is not None:
         raise ValueError("已排除，恢复后可预览")
-    im=frames.read(row)[0]
+    return dict(row)
+
+
+def thumb(db,version):
+    row=preview_source(db,version)
+    return render_preview(row,frames.snapshot(row))
+
+
+def render_preview(row,payload):
+    im=frames.decode(row,payload,first_only=True)[0]
     buf=io.BytesIO()
     im.save(buf,"JPEG",quality=87,exif=b"")
     return buf.getvalue()

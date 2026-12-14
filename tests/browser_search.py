@@ -2,6 +2,7 @@
 import shutil
 import tempfile
 import threading
+from time import perf_counter
 from pathlib import Path
 
 from PIL import Image
@@ -47,8 +48,10 @@ def check():
             expect(cards.first.locator(".match")).to_be_visible(timeout=60000)
             expect(cards.first).to_contain_text("astronaut.png")
             page.fill("#search","一只白色的狗")
+            start=perf_counter()
             page.locator("#find button").first.click()
             expect(cards.last).to_contain_text("astronaut.png")
+            print("Second text search ms",round((perf_counter()-start)*1000),flush=True)
             page.wait_for_timeout(500)
             page.screenshot(path=str(base/"search-check.png"))
             page.get_by_text("查找相似图片",exact=True).click()

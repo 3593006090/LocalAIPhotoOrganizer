@@ -1,0 +1,120 @@
+"""Regression checks for delayed navigation and version reuse after a restore."""
+import tempfile
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+from playwright.sync_api import sync_playwright, expect
+
+from organizer import scan, storage
+from organizer.organize import snapshots
+from organizer.web import review
+from organizer.web.server import Server
+from test_oc import ROOT, seed
+from test_ai import fake
+
+
+def check_page(page,server):
+    held=[]
+    page.route(server.origin+"/list",lambda route:held.append(route))
+    page.locator(".card input").first.check()
+    expect(page.locator("#bulk")).to_be_visible()
+    with page.expect_request(server.origin+"/list"):
+        page.click("#next")
+    try:
+        expect(page.locator(".card input").first).to_be_disabled()
+        expect(page.locator("#select")).to_be_disabled()
+        expect(page.locator("#organize")).to_be_disabled()
+        expect(page.locator("#bulk")).to_be_hidden()
+    finally:
+        held[0].continue_()
+    expect(page.locator(".card")).to_have_count(7)
+    expect(page.locator("#bulk")).to_be_hidden()
+    expect(page.locator(".card input:checked")).to_have_count(0)
+    expect(page.locator("#number")).to_have_text("已选 0 张")
+    expect(page.locator(".card input").first).to_be_enabled()
+    dialogs=[]
+    def dismiss(dialog):
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+    page.once("dialog",dismiss)
+    page.locator(".card input").first.check()
+    page.select_option("#operation","exclude")
+    page.click("#apply")
+    assert len(dialogs)==1 and page.locator(".card p").first.inner_text() in dialogs[0]
+
+
+def pixel(page):
+    card=page.locator(".card img").first
+    expect(card).to_have_attribute("alt","图片预览")
+    return card.evaluate("""async im=>{
+        await im.decode();
+        const ctx=document.createElement('canvas').getContext('2d');
+        ctx.drawImage(im,0,0);
+        return [...ctx.getImageData(1,1,1,1).data];
+    }""")
+
+
+def check_cancelled_task(page,folder,config):
+    with storage.database(folder) as db:
+        task=scan.run(db,config,limit=3,progress=lambda _:None)["task"]
+        storage.cancel(db,task)
+    page.once("dialog",lambda dialog:dialog.accept())
+    with patch("organizer.ai.models.Models",return_value=fake()):
+        page.click("#ai")
+        expect(page.locator("#body")).to_contain_text("已取消，仅已保存部分")
+        page.get_by_text(f"预览打标签 #{task}",exact=True).click()
+        expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
+    with storage.reader(folder) as db:
+        assert db.execute("SELECT count(*) FROM ai_items WHERE state='pending'").fetchone()[0]==3
+
+
+def check():
+    with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        base=Path(tmp)
+        folder=seed(base)
+        src=base/"pictures"
+        target=base/"target"
+        target.mkdir()
+        cfg=scan.plan([src],[],target,folder)
+        def index():
+            with storage.database(folder) as db:
+                scan.run(db,cfg,progress=lambda _:None)
+        for i in range(6,30):
+            Image.new("RGB",(22,30),"orange").save(src/f"added{i}.png")
+        index()
+        with storage.database(folder) as db:
+            backup=snapshots.save(db,folder,"before-extra")
+        Image.new("RGB",(22,30),"red").save(src/"extra.png")
+        index()
+        with Server(folder) as server,sync_playwright() as pw:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            browser=pw.chromium.launch(channel="msedge",headless=True)
+            try:
+                page=browser.new_page()
+                page.goto(server.origin+"/#"+server.token)
+                expect(page.locator(".card")).to_have_count(24)
+                first=page.locator(".card").first
+                old=first.get_attribute("data-id")
+                assert pixel(page)[0]>240
+                with storage.database(folder) as db:
+                    review.views(db)
+                    snapshots.restore(db,folder,snapshots.check(folder,backup.name))
+                Image.new("RGB",(22,30),"blue").save(src/"extra.png")
+                index()
+                with page.expect_response(server.origin+"/detail"):
+                    page.click("#reloadGallery")
+                assert old==first.get_attribute("data-id")
+                assert pixel(page)[2]>240
+                check_page(page,server)
+                page.unroute(server.origin+"/list")
+                check_cancelled_task(page,folder,cfg)
+                print("Edge restore + selection + cancelled index tagging (mock model) OK")
+            finally:
+                browser.close()
+                server.shutdown()
+
+
+if __name__=="__main__":
+    check()

@@ -135,6 +135,8 @@ def build(db,folder,data):
     action=data["action"]
     plan=dict(action=action,revision=db.execute("SELECT revision FROM review_settings").fetchone()[0])
     if action in ("copy","move"):
+        if data.get("revision",plan["revision"])!=plan["revision"]:
+            raise ValueError("图库已变化，请刷新后重新选择")
         plan.update(forward(db,folder,data.get("ids")))
     elif action in ("finish","undo","recheck"):
         plan["action"],item=reverse(db,action,data["id"])

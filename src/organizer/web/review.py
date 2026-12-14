@@ -4,13 +4,14 @@ import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
-from ..ai import frames, repository
+from ..ai import frames, repository, rules
 from ..ai.models import PIPELINE,PREVIOUS_PIPELINE
 
 CATEGORIES={"01":"照片","02":"截图","03":"插画","04":"学习资料","05":"其他"}
 ACTIONS={"class":"修改分类","confirm":"确认分类","pending":"标为待确认","ignore":"本次忽略",
          "exclude":"永久排除","restore":"恢复显示","add":"添加标签","remove":"移除标签",
-         "create":"新建标签","rename":"更名","merge":"合并标签","delete":"删除标签"}
+         "create":"新建标签","rename":"更名","merge":"合并标签","delete":"删除标签",
+         "custom":"自定义标签"}
 
 
 def backup(db, folder):
@@ -78,26 +79,39 @@ def views(db):
       SELECT * FROM base_tags UNION ALL
       SELECT m.version,g.tag,NULL,1 FROM oc_members m JOIN oc_groups g ON g.id=m.group_id
       JOIN furry_versions f ON f.version=m.version WHERE g.confirmed=1 AND g.tag IS NOT NULL;
-    CREATE TEMP VIEW IF NOT EXISTS library AS
-      SELECT f.*,v.width,v.height,v.format,v.preview,i.original_path,i.original_name,e.capture_time,
-        coalesce(h.category,p.candidate) category,p.candidate,p.confidence,p.description,p.evidence,p.second,p.pipeline,
+    CREATE TEMP VIEW IF NOT EXISTS gallery_files AS
+      SELECT f.*,h.category manual_category,
         CASE WHEN x.image IS NOT NULL THEN 'excluded' WHEN h.ignored_task=f.last_task THEN 'ignored'
         WHEN h.confirmed=1 THEN 'confirmed' ELSE 'pending' END status
-      FROM files f JOIN images i ON f.image=i.id JOIN versions v ON v.id=f.version
-      LEFT JOIN exif e ON e.version=v.id
+      FROM files f
       LEFT JOIN review_state h ON h.version=f.version
-      LEFT JOIN current_ai p ON p.version=f.version
-      LEFT JOIN excluded_images x ON x.image=f.image WHERE f.state='online';
+      LEFT JOIN excluded_images x ON x.image=f.image WHERE f.state='online' AND f.version IS NOT NULL;
+    CREATE TEMP VIEW IF NOT EXISTS library AS
+      SELECT f.*,v.width,v.height,v.format,v.preview,i.original_path,i.original_name,e.capture_time,
+        coalesce(f.manual_category,p.candidate) category,p.candidate,p.confidence,p.description,p.evidence,p.second,p.pipeline
+      FROM gallery_files f JOIN images i ON f.image=i.id JOIN versions v ON v.id=f.version
+      LEFT JOIN exif e ON e.version=v.id
+      LEFT JOIN current_ai p ON p.version=f.version;
     """ % tuple(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,PIPELINE)))
 
 
 def tags(db,version):
-    return [dict(r) for r in db.execute("""SELECT DISTINCT n.id,n.name,e.manual,e.confidence
-        FROM effective_tags e JOIN names n ON n.id=e.tag WHERE e.version=? ORDER BY n.name""",(version,))]
+    # Restrict both the Furry check and OC membership to this one image.
+    return [dict(r) for r in db.execute("""WITH local_tags AS (
+        SELECT DISTINCT n.id,n.name,e.manual,e.confidence
+        FROM base_tags e JOIN names n ON n.id=e.tag WHERE e.version=?)
+        SELECT * FROM local_tags UNION
+        SELECT n.id,n.name,1,NULL FROM oc_members m JOIN oc_groups g ON g.id=m.group_id
+        JOIN names n ON n.id=g.tag WHERE m.version=? AND g.confirmed=1
+        AND EXISTS(SELECT 1 FROM local_tags WHERE name='Furry' COLLATE NOCASE)
+        ORDER BY name""",(version,version))]
+
+
+BY_VERSION=" FROM library WHERE version=?1 AND image=(SELECT image FROM versions WHERE id=?1)"
 
 
 def item(db,version):
-    row=db.execute("SELECT * FROM library WHERE version=?",(version,)).fetchone()
+    row=db.execute("SELECT *"+BY_VERSION,(version,)).fetchone()
     if not row:
         raise ValueError("图片版本已变化，请刷新")
     return dict(row)
@@ -117,6 +131,13 @@ def catalog(db):
     return dict(db.execute("SELECT id,name FROM names ORDER BY name"))
 
 
+def tag_name(value):
+    name=value.strip() if isinstance(value,str) else ""
+    if not 1<=len(name)<=40 or any(ord(c)<32 for c in name):
+        raise ValueError("每个标签请填写 1 至 40 个字符，不能包含换行或控制字符")
+    return name
+
+
 def manage(db,action,data,batch):
     names=catalog(db)
     tag=data.get("tag")
@@ -125,12 +146,12 @@ def manage(db,action,data,batch):
         raise ValueError("角色标签请在角色分组中管理")
     if action!="create" and (names.get(tag,"").casefold()=="furry" or names.get(target,"").casefold()=="furry"):
         raise ValueError("Furry 是角色识别保留标签，请在图片上添加或移除")
-    name=str(data.get("name","")).strip()
     if action!="create" and tag not in names:
         raise ValueError("标签不存在")
     if action in ("create","rename"):
-        if not 1<=len(name)<=40 or name.casefold() in {n.casefold() for n in names.values()}:
-            raise ValueError("标签名重复或长度不合适")
+        name=tag_name(data.get("name"))
+        if name.casefold() in {n.casefold() for n in names.values()}:
+            raise ValueError("标签名重复")
         if name.casefold()=="furry":
             if action!="create":
                 raise ValueError("请直接创建 Furry 保留标签")
@@ -138,7 +159,9 @@ def manage(db,action,data,batch):
             if db.execute("SELECT 1 FROM tags WHERE name=?", (name,)).fetchone():
                 raise ValueError("已有 Furry 标签被重命名或合并，请检查历史标签设置")
         if action=="create":
-            key=name if name=="Furry" else "custom-"+uuid4().hex
+            # Reuse the model's stable key when manual tagging precedes the first AI run.
+            builtin=name in rules.TAGS or name in ("截图","Furry")
+            key=name if builtin and not db.execute("SELECT 1 FROM tags WHERE name=?",(name,)).fetchone() else "custom-"+uuid4().hex
             tag=db.execute("INSERT INTO tags(name) VALUES(?)",(key,)).lastrowid
         db.execute("INSERT OR REPLACE INTO tag_names(tag,name) VALUES(?,?)",(tag,name))
     else:
@@ -154,11 +177,34 @@ def manage(db,action,data,batch):
         db.execute("UPDATE tag_routes SET target=? WHERE target=?",(target,tag))
         db.execute("INSERT INTO tag_routes VALUES(?,?)",(tag,target))
     record(db,None,batch,action,names,catalog(db))
+    return tag
 
 
-def change(db,version,action,data,batch):
+def resolve_tags(db,values,batch):
+    if not isinstance(values,list) or not 1<=len(values)<=20:
+        raise ValueError("一次请添加 1 至 20 个标签")
+    names={}
+    for value in values:
+        name=tag_name(value)
+        names.setdefault(name.casefold(),name)
+    known={}
+    for tag,name in catalog(db).items():
+        known.setdefault(name.casefold(),[]).append(tag)
+    result=[]
+    for key,name in names.items():
+        matches=known.get(key,[])
+        if len(matches)>1:
+            raise ValueError(f"存在多个同名标签「{name}」，请先在管理标签中区分")
+        tag=matches[0] if matches else manage(db,"create",{"name":name},batch)
+        if db.execute("SELECT 1 FROM oc_groups WHERE tag=?",(tag,)).fetchone():
+            raise ValueError("请在角色分组中调整成员")
+        result.append(tag)
+    return result
+
+
+def change(db,version,action,data,batch,custom_tags=None):
     obj=item(db,version)
-    if action in ("class","confirm","add","remove"):
+    if action in ("class","confirm","add","remove","custom"):
         if obj["status"] in ("ignored","excluded"):
             raise ValueError("请先恢复显示")
         if obj["format"]=="HEIF" and action in ("class","confirm"):
@@ -180,7 +226,11 @@ def change(db,version,action,data,batch):
                    (obj["last_task"] if action=="ignore" else None,version))
         db.execute("DELETE FROM excluded_images WHERE image=?",(obj["image"],))
         if action=="exclude":
+            db.execute("UPDATE excluded_images SET key='image:'||image WHERE key=?",(obj["key"],))
             db.execute("INSERT INTO excluded_images VALUES(?,?)",(obj["image"],obj["key"]))
+    elif action=="custom":
+        db.executemany("INSERT OR REPLACE INTO manual_tags VALUES(?,?,1)",
+                       [(version,tag) for tag in custom_tags])
     else:
         tag=data.get("tag")
         if tag not in catalog(db):
@@ -201,14 +251,15 @@ def apply(db,folder,data):
     global_edit=action in ("create","rename","merge","delete")
     if not global_edit and (not ids or any(type(i)!=int for i in ids)):
         raise ValueError("请先选图")
-    if global_edit or len(ids)>1:
+    if global_edit or len(ids)>1 or action=="custom":
         backup(db,folder)
     batch=uuid4().hex
     with db:
         if global_edit:
             manage(db,action,data,batch)
         else:
+            custom=resolve_tags(db,data.get("names"),batch) if action=="custom" else None
             for version in dict.fromkeys(ids):
-                change(db,version,action,data,batch)
+                change(db,version,action,data,batch,custom)
         db.execute("UPDATE review_settings SET revision=revision+1")
     return {"ok":True}

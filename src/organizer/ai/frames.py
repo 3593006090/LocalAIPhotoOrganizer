@@ -51,7 +51,12 @@ def snapshot(row):
 
 
 def read(row):
-    stream=io.BytesIO(snapshot(row))
+    return decode(row,snapshot(row))
+
+
+def decode(row,payload,*,first_only=False):
+    """Decode an already verified snapshot. Gallery previews need only the first frame."""
+    stream=io.BytesIO(payload)
     if row["format"]=="HEIF":
         return [_heif_frame(stream,row["sha256"])]
     if row["format"]=="RAW":
@@ -63,7 +68,7 @@ def read(row):
                 im.thumbnail((448,448))
                 return [im]
     with Image.open(stream) as im:
-        indices=[0] if im.format!="GIF" else [0,im.n_frames//2,im.n_frames-1]
+        indices=[0] if first_only or im.format!="GIF" else [0,im.n_frames//2,im.n_frames-1]
         result=[]
         for i in indices:
             im.seek(i)

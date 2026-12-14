@@ -7,7 +7,7 @@
 <button id="organize">文件整理</button><button id="backups">备份恢复</button><button id="reports">任务报告</button><button id="settings">建立索引</button><button class="primary" id="ai">AI 打标签</button></header>
 <div id="layout">
 <nav><label>审核进度</label><div id="statuses"></div><label>主分类</label><div id="categories"></div>
-<label>内容标签</label><select id="filter"></select><button id="manage">管理标签</button>
+<label for="filter">内容标签</label><select id="filter"></select><button id="manage">自定义标签管理</button>
 <button id="characters">OC 角色分组</button>
 <button id="duplicates">检查重复图片</button>
 <footer>仅本机访问 · 离线可用<br>审核操作不改变原图</footer></nav>
@@ -18,6 +18,7 @@
 <section id="grid"></section><div id="empty" hidden></div>
 <div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="clear">取消选择</button></div>
 </main><aside id="detail"></aside></div>
+<script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">
  <div class="task-bar">
   <b>任务日志</b><span id="job">本地运行</span>

@@ -12,6 +12,10 @@ const warnings={
 };
 function summaryCounts(x){return x.files+' 个文件 · '+x.reviews+' 条审核记录 · '+x.operations+' 条操作记录'}
 async function previewAction(action,extra={}){
+ if(extra.ids){
+  if(!validSelection(extra.ids))return;
+  extra.revision=state.revision;
+ }
  const {token,plan}=await api('organize/preview',{action,...extra});
  const kind=plan.action,title=operations[kind],d=modal('操作预览 · '+title);
  d.append(el('p',warnings[kind]));

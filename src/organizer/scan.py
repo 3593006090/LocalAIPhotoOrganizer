@@ -38,12 +38,26 @@ def plan(roots, excluded, target, folder, deep=False):
     roots = list(dict.fromkeys(map(local, roots)))
     excluded = list(dict.fromkeys(map(local, excluded)))
     target, folder = local(target), local(folder)
-    if not roots or any(within(root,[*excluded,target,folder]) for root in roots):
+    if any(within(root,[target]) for root in roots):
+        raise ValueError("整理目标目录不能与图片目录相同，也不能包含图片目录")
+    if not roots or any(within(root,[*excluded,folder]) for root in roots):
         raise ValueError("扫描根不能为空或位于排除范围内")
     if within(folder,[*roots,target]) or within(target,[folder]):
         raise ValueError("内部数据目录须与图库及整理目标分离")
     return dict(roots=list(map(str,roots)),exclude=list(map(str,excluded)),
                 target=str(target),folder=str(folder),deep=deep)
+
+
+def validate_directories(config):
+    """Validate interactive scan settings without creating or writing any files."""
+    for label,paths in (("图片目录",config["roots"]),("整理目标目录",[config["target"]])):
+        for path in paths:
+            try:
+                with os.scandir(local(path)):
+                    pass
+            except OSError as exc:
+                raise ValueError(f"{label}不存在或无法访问，请先创建或重新选择：{path}") from exc
+    return config
 
 
 def identity(s):
@@ -73,9 +87,11 @@ def roots_ok(db, task, roots):
 
 
 def enumerate_files(db, task, roots, excluded,progress=None):
-    permanent = set()
+    permanent = {}
     if db.execute("PRAGMA user_version").fetchone()[0]>=3:
-        permanent = {row[0] for row in db.execute("SELECT key FROM excluded_images")}
+        permanent = {k:(ident,born) for k,ident,born in db.execute("""
+            SELECT f.key,f.identity,f.ctime_ns FROM files f JOIN excluded_images x ON x.image=f.image
+            WHERE f.state!='missing'""")}
     pending = list(roots)
     count=0
     last=time.monotonic()
@@ -89,7 +105,7 @@ def enumerate_files(db, task, roots, excluded,progress=None):
             with os.scandir(local(folder)) as entries:
                 for entry in entries:
                     path = Path(entry.path)
-                    if within(path, excluded) or key(path) in permanent:
+                    if within(path, excluded):
                         continue
                     try:
                         info = entry.stat(follow_symlinks=False)
@@ -98,6 +114,12 @@ def enumerate_files(db, task, roots, excluded,progress=None):
                         if stat.S_ISDIR(info.st_mode):
                             pending.append(path)
                         elif stat.S_ISREG(info.st_mode):
+                            prior=permanent.get(key(path))
+                            if prior:
+                                # Windows directory enumeration can omit the file ID.
+                                current=path.lstat()
+                                if prior==(identity(current),current.st_birthtime_ns):
+                                    continue
                             db.execute("INSERT OR IGNORE INTO work_items(task,key,path) VALUES(?,?,?)",
                                        (task,key(path),str(path)))
                             count+=1
@@ -137,6 +159,13 @@ def process(db, task, item, pool, deep, scope):
     if old and chosen != old:
         index.retire(db, task, old, "displaced")
     status = storage.save(db,task,path,item["key"],sig,digest,result,chosen)
+    if db.execute("PRAGMA user_version").fetchone()[0]>=3:
+        # A vacated path may now belong to another file. Retain exclusions by image ID.
+        db.execute("""UPDATE excluded_images SET key='image:'||image WHERE key=?
+                   AND image!=(SELECT image FROM files WHERE key=? AND state='online')""",
+                   (item["key"],item["key"]))
+        if chosen:
+            db.execute("UPDATE excluded_images SET key=? WHERE image=?",(item["key"],chosen["image"]))
     if event:
         db.execute("INSERT INTO path_history VALUES(?,?,?,?)", (chosen["image"],task,str(path),event))
     return event or status
@@ -191,6 +220,7 @@ def run(db, config, resume=None, limit=None, progress=print):
                 raise ValueError(f"存在未完成任务 {active[0]}，请先继续或取消")
             task = db.execute("INSERT INTO tasks(plan,state) VALUES(?,'enumerating')",
                               (json.dumps(config),)).lastrowid
+            roots_ok(db,task,roots)
             for kind, paths in (("user",config["exclude"]),("target",[config["target"]])):
                 db.executemany("INSERT INTO exclusions VALUES(?,?,?)",[(task,p,kind) for p in paths])
     current = db.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
@@ -201,7 +231,10 @@ def run(db, config, resume=None, limit=None, progress=print):
         progress(f"任务 {task} 检查扫描范围")
         with db:
             roots_ok(db,task,roots)
-            if current["state"]=="enumerating":
+            # Enumeration and queue insertion commit together. An early pause
+            # rolls both back, so resume must enumerate again, not skip the queue.
+            if current["state"]=="enumerating" or (current["state"]=="paused" and
+                    not db.execute("SELECT 1 FROM work_items WHERE task=? LIMIT 1",(task,)).fetchone()):
                 enumerate_files(db,task,roots,excluded,progress)
                 db.execute("UPDATE tasks SET state='running' WHERE id=?",(task,))
             else:
@@ -257,12 +290,15 @@ def run(db, config, resume=None, limit=None, progress=print):
     except KeyboardInterrupt:
         db.rollback()
         pool.kill_workers()
-        if db.execute("SELECT state FROM tasks WHERE id=?", (task,)).fetchone()[0]=="running":
+        if db.execute("SELECT state FROM tasks WHERE id=?", (task,)).fetchone()[0] in ("enumerating","running"):
             storage.state(db,task,"paused")
     except OSError as exc:
         db.rollback()
         with db:
             storage.error(db,task,";".join(config["roots"]),"scope",exc)
+            db.execute("""UPDATE tasks SET state='cancelled',updated=CURRENT_TIMESTAMP
+                          WHERE id=? AND state='enumerating'
+                          AND NOT EXISTS(SELECT 1 FROM work_items WHERE task=?)""",(task,task))
         raise
     finally:
         pool.shutdown()

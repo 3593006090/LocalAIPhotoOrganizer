@@ -55,6 +55,7 @@ def main():
         if not args.target or not args.root:
             parser.error("请指定 --root 和 --target，继续时也请提供原范围")
         config = scan.plan(args.root,args.exclude,args.target,folder,args.deep)
+        scan.validate_directories(config)
         print("只读扫描范围及排除配置，folder 为唯一内部写入目录")
         print(json.dumps(config,ensure_ascii=False,indent=2))
         print("继续任务" if args.resume is not None else "新建任务",args.resume or "")

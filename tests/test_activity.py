@@ -6,14 +6,54 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from organizer import storage
 from organizer.web.activity import Activity
 from organizer.web.server import Server
+from organizer.web import queries,review
 from test_oc import seed,ROOT
 
 
 class ActivityTests(unittest.TestCase):
+    def test_gallery_cache_tracks_other_commits(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            folder=seed(Path(tmp))
+            with Server(folder) as server,storage.database(folder) as writer:
+                review.views(writer)
+                read=server.gallery.read
+                with patch.object(queries,"summary",wraps=queries.summary) as summary:
+                    self.assertEqual(read({})["total"],6)
+                    self.assertEqual(read({"category":"00"})["total"],6)
+                    self.assertEqual(summary.call_count,1)
+                    writer.execute("INSERT INTO review_state(version,confirmed,category) VALUES(1,1,'01')")
+                    self.assertEqual(read({"status":"confirmed"})["total"],0)
+                    writer.commit()
+                    self.assertEqual(read({"status":"confirmed"})["total"],1)
+                    self.assertEqual(read({"category":"01"})["total"],1)
+                    self.assertEqual(summary.call_count,2)
+                    self.assertFalse(server.gallery.db.in_transaction)
+
+    def test_preview_rechecks_hash_and_exclusion(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            folder=seed(Path(tmp))
+            with Server(folder) as server,storage.database(folder) as writer:
+                review.views(writer)
+                get=server.previews.get
+                with patch.object(queries,"render_preview",wraps=queries.render_preview) as render:
+                    self.assertEqual(get(1),get(1))
+                    self.assertEqual(render.call_count,1)
+                    with self.assertRaisesRegex(ValueError,"图片内容已变更"):
+                        get(1,"wrong-digest")
+                    get(2)
+                    review.apply(writer,folder,dict(action="exclude",ids=[1],revision=0))
+                    with self.assertRaisesRegex(ValueError,"已排除"):
+                        get(1)
+                    with writer:
+                        writer.execute("UPDATE files SET sha256='invalid' WHERE version=2")
+                    with self.assertRaisesRegex(ValueError,"内容变化"):
+                        get(2)
+
     def test_log_cursor_and_limit(self):
         activity=Activity()
         for i in range(330):

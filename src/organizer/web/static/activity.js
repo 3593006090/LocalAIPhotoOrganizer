@@ -19,6 +19,7 @@ $('collapseLog').onclick=()=>{
  if(following&&!logLines.hidden)followLog(true);
 };
 function appendEntries(entries){
+ if(!entries.length)return;
  const fragment=document.createDocumentFragment();
  for(const entry of entries){
   if(entry.id<=cursor)continue;
@@ -36,8 +37,11 @@ function lockWrites(){
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];
  for(const node of document.querySelectorAll(selectors.join(','))){
-  node.disabled=busy||starting;
-  node.title=node.disabled?'后台任务进行中，完成后可用':'';
+  const blocked=busy||starting||loadingPage;
+  if(node.disabled!==blocked){
+   node.disabled=blocked;
+   node.title=blocked?(loadingPage?'图库加载中':'后台任务进行中，完成后可用'):'';
+  }
  }
  document.body.classList.toggle('working',busy);
 }
@@ -85,7 +89,8 @@ async function poll(){
  busy=status.busy;
  completed=status.finished;
  if(!busy)waitingForPause=false;
- $('job').textContent=waitingForPause?'正在等待当前步骤停止…':status.message;
+ const message=waitingForPause?'正在等待当前步骤停止…':status.message;
+ if($('job').textContent!==message)$('job').textContent=message;
  $('pause').hidden=!busy;
  $('pause').disabled=waitingForPause;
  $('pause').textContent=status.kind==='重复检查'?'停止检查':'暂停';

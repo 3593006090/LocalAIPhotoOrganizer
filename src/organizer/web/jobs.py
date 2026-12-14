@@ -23,9 +23,11 @@ def plan(folder,data):
     if data.get("analyse"):
         raise ValueError("索引和 AI 打标签已分开，请刷新网页后分别启动。")
     roots=data.get("roots",[])
-    if not roots or not data.get("target"):
+    if (not isinstance(roots,list) or not roots or any(not isinstance(r,str) or not r.strip() for r in roots)
+            or not isinstance(data.get("target"),str) or not data["target"].strip()):
         raise ValueError("请填写图片目录和整理目标目录")
-    return scan.plan(roots,data.get("exclude",[]),data["target"],folder,deep=data.get("deep") is True)
+    config=scan.plan(roots,data.get("exclude",[]),data["target"],folder,deep=data.get("deep") is True)
+    return scan.validate_directories(config)
 
 
 class Jobs:
@@ -45,6 +47,8 @@ class Jobs:
             self.pause.set()
 
     def launch(self,kind,message,target,*args):
+        from ..search.vectors import release_search
+        release_search()
         self.pause.clear()
         self.activity.publish(message,kind=kind)
         try:
@@ -84,10 +88,17 @@ class Jobs:
         if config!=data.get("plan"):
             raise ValueError("目录变化，请重新预览")
         active=db.execute("SELECT * FROM tasks WHERE state NOT IN ('cancelled','partial','done')").fetchone()
-        if active and json.loads(active["plan"])!=config:
+        # Older releases could leave an empty failed enumeration blocking a corrected path.
+        abandoned=active and active["state"]=="enumerating" and db.execute("""
+            SELECT 1 FROM errors WHERE task=? AND stage='scope'
+            AND NOT EXISTS(SELECT 1 FROM work_items WHERE task=?)""",(active["id"],active["id"])).fetchone()
+        if active and not abandoned and json.loads(active["plan"])!=config:
             raise ValueError("请先继续或结束上次未完成的扫描")
         backup(db,self.folder)
         with db:
+            if abandoned:
+                db.execute("UPDATE tasks SET state='cancelled',updated=CURRENT_TIMESTAMP WHERE id=?",(active["id"],))
+                active=None
             db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(config),))
         return self.launch("索引","正在建立索引",self.run_index,config,active["id"] if active else None)
 

@@ -27,6 +27,7 @@ class HeicTests(unittest.TestCase):
         fields[272]="Sample"
         fields[36867]="2024:05:06 01:02:03"
         Image.new("RGB",(128,96),"green").save(self.path,"HEIF",exif=fields)
+        (base/"out").mkdir()
         self.config=dict(roots=[str(src)],target=str(base/"out"))
         self.db=self.enterContext(storage.database(self.folder))
         review.upgrade(self.db,self.folder)

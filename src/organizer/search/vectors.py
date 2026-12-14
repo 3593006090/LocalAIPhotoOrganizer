@@ -1,6 +1,7 @@
 """Exact cosine retrieval over versioned SQLite features, bounded working batches."""
 from functools import lru_cache
 from itertools import batched
+import threading
 
 import numpy as np
 
@@ -15,22 +16,74 @@ def unit(values):
     return vector/norm
 
 
+class TextSearch:
+    """Keep one encoder warm across consecutive queries, with a short idle timeout."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.model=None
+        self.timer=None
+
+    def release(self):
+        with self.lock:
+            self._clear()
+
+    def _clear(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer=None
+        if self.model:
+            self.model.release()
+            self.model=None
+
+    def _expire(self):
+        with self.lock:
+            if self.timer is threading.current_thread():
+                self._clear()
+
+    def __call__(self,query):
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            try:
+                if self.model is None:
+                    self.model=Models(2048)
+                result=embed(self.model,query)
+            except BaseException:
+                self._clear()
+                raise
+            self.timer=threading.Timer(30,self._expire)
+            self.timer.daemon=True
+            self.timer.start()
+            return result
+
+
+def embed(model,query):
+    cuda=model.torch.cuda
+    if model.loaded:
+        device=model.loaded[1]
+    else:
+        device="cuda" if cuda.is_available() and cuda.mem_get_info()[0]>2048*2**20 else "cpu"
+    if device=="cuda":
+        try:
+            return encode(model,query,"cuda")
+        except model.torch.cuda.OutOfMemoryError:
+            pass
+        model.release()
+    return encode(model,query,"cpu")
+
+
+_search=TextSearch()
+
+
 @lru_cache(maxsize=32)
 def text_vector(query):
     if not 0<len(query)<=120:
         raise ValueError("请使用 1 至 120 个字符的简短描述")
-    model=Models(2048)
-    cuda=model.torch.cuda
-    try:
-        if cuda.is_available() and cuda.mem_get_info()[0]>2048*2**20:
-            try:
-                return encode(model,query,"cuda")
-            except model.torch.cuda.OutOfMemoryError:
-                pass
-            model.release()
-        return encode(model,query,"cpu")
-    finally:
-        model.release()
+    return _search(query)
+
+
+def release_search():
+    _search.release()
 
 
 def encode(model,query,device):

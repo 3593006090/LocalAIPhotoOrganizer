@@ -62,6 +62,31 @@ class TestReview(unittest.TestCase):
             finally:
                 check.close()
 
+    def test_custom_multi_create_reuse_and_filter(self):
+        self.edit("create",name="Trip")
+        self.edit("class",[1],category="01")
+        self.edit("custom",[1,2],names=[" trip ","TRIP","海边","人物"])
+        tags={name:key for key,name in review.catalog(self.db).items()}
+        self.assertEqual(set(tags),{"Trip","海边","人物"})
+        self.assertEqual(queries.library(self.db,dict(tag=tags["海边"]))["total"],2)
+        self.assertEqual(self.db.execute("SELECT id FROM tags WHERE name='人物'").fetchone()[0],tags["人物"])
+        self.assertEqual(review.snapshot(self.db,1)["category"],"01")
+        self.assertEqual(review.snapshot(self.db,1)["status"],"confirmed")
+        self.edit("remove",[1],tag=tags["Trip"])
+        self.assertNotIn("Trip",review.snapshot(self.db,1)["tags"])
+        self.assertIn("Trip",review.snapshot(self.db,2)["tags"])
+
+    def test_custom_atomic_validation(self):
+        for invalid in ([],["a"*41],["   "],[None],["a"]*21,"abc"):
+            with self.assertRaises(ValueError):
+                self.edit("custom",[1],names=invalid)
+        Path(review.item(self.db,2)["path"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.edit("custom",[1,2],names=["旅行","海边"])
+        self.assertEqual(review.catalog(self.db),{})
+        self.assertEqual(queries.detail(self.db,1)["history"],[])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM manual_tags").fetchone()[0],0)
+
     def test_custom_tags_merge(self):
         self.edit("create",name="标签甲")
         self.edit("create",name="标签乙")

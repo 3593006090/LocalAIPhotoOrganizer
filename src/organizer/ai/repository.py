@@ -33,7 +33,7 @@ def upgrade(db, folder):
 
 def select_task(db, task):
     record=db.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
-    if not record or record["state"] not in ("done","partial"):
+    if not record or record["state"] not in ("done","partial","cancelled"):
         raise ValueError("请指定已结束的扫描任务")
     return json.loads(record["plan"])
 
@@ -51,7 +51,7 @@ def indexed_tasks(db):
         LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?
         WHERE f.state='online'""" + _VISIBLE + """ GROUP BY f.last_task)
         SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
-        WHERE t.state IN ('done','partial') ORDER BY b.task DESC""",(PIPELINE,))
+        WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(PIPELINE,))
     return [dict(task=r["task"],total=r["total"],pending=r["pending"],started=r["started"],
                  roots=json.loads(r["plan"])["roots"],state=r["state"]) for r in counts]
 

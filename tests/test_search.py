@@ -17,6 +17,34 @@ from organizer.search import duplicates,exports,vectors,dates
 ROOT=Path(__file__).resolve().parents[1]
 
 
+class TextSearchTests(unittest.TestCase):
+    def test_reuse_and_release(self):
+        search=vectors.TextSearch()
+        self.addCleanup(search.release)
+        with patch.object(vectors,"Models") as models,patch.object(vectors,"embed") as embed:
+            search("花")
+            old=search.timer
+            search("草")
+            models.assert_called_once_with(2048)
+            self.assertEqual(embed.call_count,2)
+            with patch("threading.current_thread",return_value=old):
+                search._expire()
+            models.return_value.release.assert_not_called()
+            with patch("threading.current_thread",return_value=search.timer):
+                search._expire()
+            models.return_value.release.assert_called_once()
+            self.assertIsNone(search.model)
+            self.assertIsNone(search.timer)
+
+    def test_error_releases_search_model(self):
+        search=vectors.TextSearch()
+        with patch.object(vectors,"Models") as models,patch.object(vectors,"embed",side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                search("花")
+            models.return_value.release.assert_called_once()
+            self.assertIsNone(search.model)
+
+
 class SearchTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory(dir=ROOT)

@@ -64,3 +64,10 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
  dialog:has(.directory-form) .line{margin-bottom:5px}
  .directory-form details{margin:4px 0;padding:4px 0}
 }
+.tag-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:16px 0 8px}
+.tag-heading h3{margin:0}
+.quick-tags{background:#e1f2eb;color:#075143;border-color:#b5dacf;padding:6px 10px;font-weight:600}
+.tag-list{display:flex;gap:4px;flex-wrap:wrap;max-height:20vh;overflow:auto}
+.tag-list .chip,#detail .chip{overflow-wrap:anywhere}
+.tag-list+.tag-hint,.tag-hint{font-size:13px;color:#496660}
+#tagNames{margin-bottom:8px}

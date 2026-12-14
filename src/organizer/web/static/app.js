@@ -11,6 +11,7 @@ const actions={class:'修改并确认分类',confirm:'确认当前分类',pendin
 const filter={page:0,status:'',category:'',tag:'',q:''};
 let state,focus,serial=0,detailSerial=0,noticeTimer,searchTimer,busy=false;
 const selected=new Set(),photos=new Map();
+let loadingPage=false;
 function el(type,text,cls){
  const node=document.createElement(type);
  if(text!=null)node.textContent=text;
@@ -21,9 +22,10 @@ function button(label,fn,cls){
  const b=el('button',label,cls);b.onclick=fn;return b;
 }
 function options(select,items,first){
- select.replaceChildren();
- if(first)select.add(new Option(first,''));
- for(const [id,name] of Object.entries(items))select.add(new Option(name,id));
+ const fragment=document.createDocumentFragment();
+ if(first)fragment.append(new Option(first,''));
+ for(const [id,name] of Object.entries(items))fragment.append(new Option(name,id));
+ select.replaceChildren(fragment);
 }
 function toast(msg){
  if($('modal').open){alert(msg);return}
@@ -50,18 +52,27 @@ function drainPreviews(){
   const {id,resolve,request}=previewQueue.shift();
   if(photos.get(id)!==request){resolve(null);continue}
   loadingPreviews++;
-  api('thumb',{version:id}).then(blob=>resolve(URL.createObjectURL(blob))).catch(()=>resolve(null))
+  api('thumb',{version:id,sha256:request.digest}).then(blob=>resolve(URL.createObjectURL(blob))).catch(()=>resolve(null))
    .finally(()=>{loadingPreviews--;drainPreviews()});
  }
 }
-function photo(id){
- const img=el('img');img.alt='';img.setAttribute('aria-label','正在加载图片');
+function photo(id,priority=false){
+ const img=el('img');img.alt='';img.decoding='async';img.setAttribute('aria-label','正在加载图片');
  if(!photos.has(id)){
   let resolve;
   const request=new Promise(done=>{resolve=done});
-  photos.set(id,request);previewQueue.push({id,resolve,request});drainPreviews();
+  request.digest=state?.items?.find(row=>row.version===id)?.sha256;
+  photos.set(id,request);previewQueue.push({id,resolve,request});
  }
- photos.get(id).then(url=>{
+ if(priority){
+  const index=previewQueue.findIndex(job=>job.request===photos.get(id));
+  if(index>0)previewQueue.unshift(...previewQueue.splice(index,1));
+ }
+ drainPreviews();
+ const pending=photos.get(id);
+ pending.then(url=>{
+  if(photos.get(id)!==pending)return;
+  if(!url)photos.delete(id);
   img.removeAttribute('aria-label');
   if(url){img.src=url;img.alt='图片预览'}else img.alt='暂时无法预览';
  });
@@ -75,10 +86,36 @@ function nav(id,field,items){
  }
 }
 function reset(){filter.page=0;focus=null;selected.clear();return refresh()}
+// Keep one in-flight read and only the latest pending interaction per route.
+function latestRead(route){
+ let active=null;
+ return async(data,current)=>{
+  if(active)await active.catch(()=>{});
+  if(!current())return;
+  const request=active=api(route,data);
+  try{return await request}
+  catch(error){if(current())throw error}
+  finally{if(active===request)active=null}
+ };
+}
+const readPage=latestRead('list'),readDetail=latestRead('detail');
 async function refresh(){
  const ticket=++serial;
- const r=await api('list',filter);
+ loadingPage=true;
+ selected.clear();
+ for(const box of $('grid').querySelectorAll('input:checked')){
+  box.checked=false;box.closest('.card').classList.remove('picked');
+ }
+ $('bulk').hidden=true;
+ lockWrites();
+ let r;
+ try{
+  r=filter.semantic||filter.similar?await api('list',filter):await readPage({...filter},()=>ticket===serial);
+ }finally{
+  if(ticket===serial){loadingPage=false;lockWrites()}
+ }
  if(ticket!==serial)return;
+ selected.clear();
  state=r;filter.page=r.page;
  updateSearchInfo();
  const s=r.statuses,n=(s.pending||0)+(s.confirmed||0);
@@ -92,17 +129,22 @@ async function refresh(){
  $('settings').textContent=r.config.roots?'更新索引':'建立索引';
  const grid=$('grid');grid.replaceChildren();
  if(!r.items.some(x=>x.version===focus))focus=r.items[0]?.version;
- for(const [key,val] of photos)if(!r.items.some(x=>x.version===key&&x.status!=='excluded')){val.then(u=>u&&URL.revokeObjectURL(u));photos.delete(key)}
+ const visible=new Map(r.items.filter(x=>x.status!=='excluded').map(x=>[x.version,x.sha256]));
+ for(const [key,val] of photos)if(!visible.has(key)||visible.get(key)!==val.digest){
+  val.then(u=>u&&URL.revokeObjectURL(u));photos.delete(key);
+ }
+ const cards=document.createDocumentFragment();
  for(const row of r.items){
   const id=row.version,card=el('article',null,'card'),box=el('input');
   card.dataset.id=id;card.tabIndex=0;box.type='checkbox';box.setAttribute('aria-label','选择 '+row.name);
   box.onclick=e=>e.stopPropagation();
-  box.onchange=()=>{if(box.checked)selected.add(id);else selected.delete(id);bulk()};
+  box.onchange=()=>{if(loadingPage||state!==r)return;if(box.checked)selected.add(id);else selected.delete(id);bulk()};
   card.onclick=()=>show(id);card.onkeydown=e=>{if(e.key==='Enter')show(id)};
-  card.append(row.status==='excluded'?el('p','已排除'):photo(id),box,el('p',row.name),el('small',(classes[row.category]||'未分类')+' · '+statusNames[row.status]));grid.append(card);
+  card.append(row.status==='excluded'?el('p','已排除'):photo(id,id===focus),box,el('p',row.name),el('small',(classes[row.category]||'未分类')+' · '+statusNames[row.status]));cards.append(card);
   if(row.score!=null)card.append(el('small','相似度 '+row.score.toFixed(3),'match'));
   if(filter.fromDate||filter.toDate)card.append(el('small',row.day+' · '+row.dateSource));
  }
+ grid.append(cards);
  const empty=$('empty');empty.hidden=!!r.items.length;
  const start=!n&&!s.ignored&&!s.excluded;
  empty.replaceChildren(el('h2',start?'从一个图片目录开始':'没有符合条件的图片'),
@@ -128,15 +170,27 @@ async function show(id){
  for(const c of $('grid').children)c.classList.toggle('focus',Number(c.dataset.id)===id);
  const d=$('detail');d.replaceChildren(el('h2','图片详情'));
  if(!id){d.append(el('p','选择图片查看分类和审核记录','blank'));return}
- const row=await api('detail',{version:id});if(ticket!==detailSerial)return;
+ const item=state.items.find(x=>x.version===id);
+ const preview=item&&!['excluded','ignored'].includes(item.status)?photo(id,true):null;
+ if(preview)d.append(el('h3',item.name),preview);
+ const row=await readDetail({version:id},()=>ticket===detailSerial);if(ticket!==detailSerial)return;
+ if(!item||item.sha256!==row.sha256){
+  d.replaceChildren(el('p','图片已变更，请点击“刷新图库”重新选择。'));return;
+ }
  if(['excluded','ignored'].includes(row.status)){
+  d.replaceChildren(el('h2','图片详情'));
   d.append(el('h3',row.name),el('p',statusNames[row.status]),button('恢复显示',()=>edit('restore',[id]),'primary'));lockWrites();return;
  }
  const choice=el('select');options(choice,classes,'请选择主分类');choice.value=row.category||'';
- d.append(el('h3',row.name),photo(id),el('p',row.format+' · '+row.width+' × '+row.height+' · '+statusNames[row.status]),
+ if(!preview)d.append(el('h3',row.name),photo(id,true));
+ else d.querySelector('h3').textContent=row.name;
+ d.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+statusNames[row.status]),
  el('p',row.dateSource+' · '+(row.day||'未知')),button('查找相似图片',()=>similarTo(row),'similar'),
  el('h3','主分类'),choice,button('确认分类',()=>edit('class',[id],{category:choice.value}),'primary'),
- button('标为待确认',()=>edit('pending',[id])),el('h3','当前标签'));
+ button('标为待确认',()=>edit('pending',[id])));
+ const heading=el('div',null,'tag-heading');
+ heading.append(el('h3','当前标签'),button('＋ 自定义标签',()=>customTags([id]),'quick-tags'));
+ d.append(heading);
  for(const t of row.tags)d.append(button(t.name+' ×',()=>edit('remove',[id],{tag:t.id}),'chip'));
  const tag=el('select');options(tag,state.tags,'选择标签');
  d.append(tag,button('添加标签',()=>edit('add',[id],{tag:Number(tag.value)})),button('管理标签',manage));
@@ -155,18 +209,33 @@ async function show(id){
  const log=section(d,'修改记录 ('+row.history.length+')');for(const record of row.history)log.append(historyLine(record));
  lockWrites();
 }
+let bulkCatalog,bulkOperation;
 function bulk(){
  $('bulk').hidden=!selected.size;$('number').textContent='已选 '+selected.size+' 张';
  for(const c of $('grid').children){
   const yes=selected.has(+c.dataset.id);c.querySelector('input').checked=yes;c.classList.toggle('picked',yes);
  }
  $('select').textContent=selected.size&&state.items.length===selected.size?'取消全选':'全选本页';
- $('value').hidden=!['class','add','remove'].includes($('operation').value);
- options($('value'),$('operation').value==='class'?classes:state.tags,'请选择');
+ const operation=$('operation').value;
+ $('value').hidden=!['class','add','remove'].includes(operation);
+ if(bulkCatalog!==state.tags||bulkOperation!==operation){
+  bulkCatalog=state.tags;bulkOperation=operation;
+  if(!$('value').hidden)options($('value'),operation==='class'?classes:state.tags,'请选择');
+ }
+ if(!selected.size)$('value').value='';
+}
+function validSelection(ids){
+ if(loadingPage||!ids.length||new Set(ids).size!==ids.length||
+    !ids.every(id=>state.items.some(row=>row.version===id&&row.name?.trim()))){
+  toast('图片列表已变化或文件名缺失，请刷新后重新选择');return false;
+ }
+ return true;
 }
 async function edit(action,ids,extra={}){
+ if(loadingPage)return;
+ if(!['create','rename','merge','delete'].includes(action)&&!validSelection(ids))return;
  if((action==='class'&&!extra.category)||(['add','remove','rename','delete','merge'].includes(action)&&!extra.tag))return toast('请先选择分类或标签');
- const label=classes[extra.category]||state.tags[extra.tag]||'';
+ const label=extra.names?.join('、')||classes[extra.category]||state.tags[extra.tag]||'';
  const change=extra.name||state.tags[extra.target]||'';
  const text=actions[action]+' '+label+(change?' → '+change:'')+'\n'+(ids.length?ids.length+' 张：'+state.items.filter(r=>ids.includes(r.version)).map(r=>r.name).join('、'):'影响整个标签库')+'\n只修改索引，不改变原图。';
  if(!confirm(text))return;
@@ -217,7 +286,9 @@ function settings(){
   clearWarning();
   if(!data.roots.length)return missing(roots,'请选择或粘贴图片目录。');
   if(!data.target)return missing(target,'请选择整理目标目录，用于存放以后整理好的图片。');
-  const plan=await api('plan',data);
+  let plan;
+  try{plan=await api('plan',data)}
+  catch(error){return missing(error.message.includes('目标目录')?target:roots,error.message)}
   const summary='读取：'+plan.roots.join('、')+'\n排除：'+[...plan.exclude,plan.target].join('、')+'\n内部备份与索引：'+plan.folder+'\n只建立或更新索引，不运行 AI，不更改原图。';
   const mode=plan.deep?'深度检查会重新校验全部文件并解码 HEIC。':'快速索引仅读取 HEIC 文件信息。部分损坏可能在看图或打标签时才发现。';
   if(!confirm(summary+'\n'+mode))return;
@@ -257,10 +328,11 @@ $('ai').onclick=async()=>{
   d.append(el('p','还没有可打标签的图片。请先完成索引，或检查图片是否被忽略或排除。'),button('目录设置',settings));
   return;
  }
- d.append(el('p','选择已完成的索引。只读取该批次的图片，不重新扫描目录。已完成的结果会复用，人工修改会保留。'));
+ d.append(el('p','选择已保存的索引。已取消任务只包含取消前成功保存的图片。已有结果会复用，人工修改会保留。'));
  for(const row of tasks){
   const when=new Date(row.started.replace(' ','T')+'Z').toLocaleString();
-  d.append(el('h3','索引 #'+row.task+' · '+when+(row.state==='partial'?' · 部分异常':'')),
+  const suffix={partial:' · 部分异常',cancelled:' · 已取消，仅已保存部分'}[row.state]||'';
+  d.append(el('h3','索引 #'+row.task+' · '+when+suffix),
    el('pre',row.roots.join('\n')),el('p','共 '+row.total+' 张 · 待处理 '+row.pending+' 张 · 可复用 '+(row.total-row.pending)+' 张'),
    button('预览打标签 #'+row.task,()=>analyzeTask(row.task),row.pending?'primary':''));
  }

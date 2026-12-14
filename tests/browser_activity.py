@@ -33,8 +33,27 @@ def check():
                     jobs.activity.publish("加载本地模型",kind="AI 打标签")
                     for n in range(1,21):
                         jobs.progress(f"第一轮已检查 {n} 张")
+                    # Hold two slow previews so the last clicked image must jump the queue.
+                    held=[]
+                    requested=[]
+                    def slow_preview(route):
+                        requested.append(route.request.post_data_json["version"])
+                        if len(requested)<=2:
+                            held.append(route)
+                        else:
+                            route.continue_()
+                    page.route(server.origin+"/thumb",slow_preview)
                     page.goto(server.origin+"/#"+server.token)
                     expect(page.locator(".card")).to_have_count(24)
+                    expect(page.locator("#detail .quick-tags")).to_be_disabled()
+                    page.locator(".card").last.click()
+                    expect(page.locator("#detail h3").first).to_have_text(page.locator(".card p").last.inner_text())
+                    assert len(held)==2
+                    held[0].continue_()
+                    expect(page.locator("#detail img")).to_have_attribute("alt","图片预览")
+                    assert requested[2]==int(page.locator(".card").last.get_attribute("data-id"))
+                    held[1].continue_()
+                    page.unroute(server.origin+"/thumb",slow_preview)
                     expect(page.locator("#ai")).to_be_disabled()
                     expect(page.locator("#next")).to_be_enabled()
                     page.click("#next")
@@ -58,6 +77,26 @@ def check():
                     page.click("#resetFilters")
                     expect(page.locator(".card")).to_have_count(24)
                     expect(page.locator('.card img[alt="图片预览"]')).to_have_count(24,timeout=20000)
+                    expect(page.locator("#detail .quick-tags")).to_be_disabled()
+                    details=[]
+                    def record_detail(route):
+                        details.append(route.request.post_data_json["version"])
+                        route.continue_()
+                    page.route(server.origin+"/detail",record_detail)
+                    elapsed=page.evaluate("""async () => {
+                        const cards=[...document.querySelectorAll('.card')];
+                        const start=performance.now();
+                        for(const card of cards.slice(0,10))card.click();
+                        while(!document.querySelector('#detail .quick-tags')){
+                            if(performance.now()-start>5000)throw Error('detail timeout');
+                            await new Promise(requestAnimationFrame);
+                        }
+                        return performance.now()-start;
+                    }""")
+                    assert len(details)==2,details
+                    assert details[-1]==int(page.locator(".card").nth(9).get_attribute("data-id"))
+                    print("10 rapid selections, final detail ms",round(elapsed))
+                    page.unroute(server.origin+"/detail",record_detail)
                     if os.getenv("ACTIVITY_SCREENSHOT"):
                         page.screenshot(path=str(ROOT/"docs"/"任务日志示例.png"))
                     with page.context.expect_page() as new:

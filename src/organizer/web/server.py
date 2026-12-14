@@ -5,6 +5,7 @@ import secrets
 import subprocess
 import sys
 import threading
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -14,20 +15,52 @@ from ..organize import plans,executor
 from ..search import exports
 from ..oc import service as characters
 from . import jobs,queries,review
+from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/reports","/report","/config"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
+        "/tags.js":("tags.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
         "/search.js":("search.js","text/javascript"),
         "/style.css":("style.css","text/css"),"/organize.js":("organize.js","text/javascript")}
 
 
+class GalleryReader:
+    """Serialize only list reads. SQLite data_version is local to one connection."""
+    def __init__(self,folder):
+        self.folder=folder
+        self.lock=threading.Lock()
+        self.resources=ExitStack()
+        self.db=None
+        self.version=None
+
+    def read(self,data):
+        with self.lock:
+            if self.db is None:
+                db=self.resources.enter_context(storage.reader(self.folder,shared=True))
+                review.views(db)
+                db.execute("PRAGMA query_only=ON")
+                self.db=db
+            with self.db as db:
+                db.execute("BEGIN")
+                version=db.execute("PRAGMA data_version").fetchone()[0]
+                if self.version!=version:
+                    self.stats=queries.summary(db)
+                    self.version=version
+                return queries.library(db,data,self.stats)
+
+    def close(self):
+        with self.lock:
+            self.resources.close()
+
+
 class Server(ThreadingHTTPServer):
     def __init__(self,folder):
         self.jobs=jobs.Jobs(folder)
-        self.decoders=threading.BoundedSemaphore(2)
+        self.gallery=GalleryReader(folder)
+        self.previews=Previews(folder)
         self.authorizations=plans.Authorizations()
         self.token=secrets.token_urlsafe(32)
         with storage.database(folder) as db:
@@ -35,6 +68,12 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1",0),Handler)
         self.host=f"127.0.0.1:{self.server_port}"
         self.origin="http://"+self.host
+
+    def server_close(self):
+        from ..search.vectors import release_search
+        super().server_close()
+        self.gallery.close()
+        release_search()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,9 +121,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,{"ok":True})
             # Text-to-image search loads a GPU model, so it still uses the exclusive gate.
             if self.path in READ_ROUTES and not (self.path=="/list" and data.get("semantic")):
+                if self.path=="/list" and not data.get("similar"):
+                    return self.send(200,self.server.gallery.read(data))
                 if self.path=="/thumb":
-                    with self.server.decoders:
-                        result=self.read_only(jobs_state,data)
+                    result=self.server.previews.get(int(data["version"]),data.get("sha256"))
                     return self.send(200,result,"image/jpeg")
                 return self.send(200,self.read_only(jobs_state,data))
             if jobs_state.status["busy"]:
@@ -162,8 +202,6 @@ class Handler(BaseHTTPRequestHandler):
             return queries.library(db,data)
         if self.path=="/detail":
             return queries.detail(db,int(data["version"]))
-        if self.path=="/thumb":
-            return queries.thumb(db,int(data["version"]))
         if self.path=="/edit":
             return review.apply(db,state.folder,data)
         if self.path=="/reports":
