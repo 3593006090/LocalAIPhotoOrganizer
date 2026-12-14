@@ -98,7 +98,7 @@ function latestRead(route){
   finally{if(active===request)active=null}
  };
 }
-const readPage=latestRead('list'),readDetail=latestRead('detail');
+const readPage=latestRead('list'),readDetail=latestRead('detail'),readFeedback=latestRead('feedback');
 function releasePhotos(visible){
  for(const [key,val] of photos)if(!visible.has(key)||visible.get(key)!==val.digest){
   val.then(u=>u&&URL.revokeObjectURL(u));photos.delete(key);
@@ -223,9 +223,13 @@ async function show(id){
  for(const t of row.tags)d.append(button(t.name+' ×',()=>edit('remove',[id],{tag:t.id}),'chip'));
  const tag=el('select');options(tag,state.tags,'选择标签');
  d.append(tag,button('添加标签',()=>edit('add',[id],{tag:Number(tag.value)})),button('管理标签',manage));
+ const tips=el('div');
+ d.append(tips);
+ setTimeout(()=>showFeedback(tips,row,ticket),250);
  const evidence=JSON.parse(row.evidence||'null');
  d.append(el('h3','AI 建议'),el('p',row.description||'尚未分析'));
  if(evidence){
+  if(evidence.disputed?.length)d.append(el('p','不同帧的判断冲突，以下标签留待审核 · '+evidence.disputed.join('、')));
   d.append(el('p','主类置信度：'+confidence(row.confidence)));
   const why=section(d,'判断依据与各标签置信度');
   why.append(el('p',evidence.reasons.join('、')||'视觉候选分差较大'),el('p',evidence.device?'有设备信息':'无设备信息'));
@@ -236,6 +240,28 @@ async function show(id){
  for(const x of ['原文件名：'+row.original_name,'原路径：'+row.original_path,'当前路径：'+row.path,
  '拍摄时间：'+(e.capture_time||'未知'),'设备：'+([e.make,e.model,e.lens].filter(Boolean).join(' ')||'未知'),'方向：'+(e.orientation||'未知')])info.append(el('p',x));
  const log=section(d,'修改记录 ('+row.history.length+')');for(const record of row.history)log.append(historyLine(record));
+ lockWrites();
+}
+async function showFeedback(box,row,ticket){
+ if(ticket!==detailSerial||!box.isConnected)return;
+ const version=row.version,revision=state.revision;
+ let tips;
+ try{tips=await readFeedback({version,revision},()=>ticket===detailSerial&&box.isConnected)}
+ catch(error){
+  if(ticket===detailSerial)box.append(el('p','暂时无法读取纠正建议，请刷新图库。'));
+  return;
+ }
+ if(ticket!==detailSerial||!tips?.length||revision!==state.revision)return;
+ box.append(el('h3','根据人工审核推荐'),el('p','仅供参考，确认后才会保存到这张图。'));
+ for(const tip of tips){
+  const basis=tip.exact?'内容完全相同的副本':tip.count+' 张不同的相似图片';
+  const category=tip.action==='class';
+  const label=category?'采纳分类 · '+classes[tip.category]:actions[tip.action]+' · '+tip.name;
+  const extra=category?{category:tip.category}:{tag:tip.tag};
+  const conflict=category&&row.candidate&&row.candidate!==tip.category;
+  box.append(el('p',basis+(conflict?' · 与 AI 建议不同，请核对':'')),
+   button(label,()=>edit(tip.action,[version],extra)));
+ }
  lockWrites();
 }
 let bulkCatalog,bulkOperation;

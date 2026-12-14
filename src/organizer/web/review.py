@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..ai import frames, repository, rules
-from ..ai.models import PIPELINE,PREVIOUS_PIPELINE
+from ..ai.models import PIPELINE,PREVIOUS_PIPELINE,LEGACY_PIPELINE
 from ..organize import IN_TRASH
 
 CATEGORIES={"01":"照片","02":"截图","03":"插画","04":"学习资料","05":"其他"}
@@ -65,8 +65,9 @@ def views(db):
       WHERE r.source IS NULL;
     CREATE TEMP VIEW IF NOT EXISTS current_ai AS
       SELECT p.* FROM ai_predictions p WHERE p.pipeline='%s' OR
-      (p.pipeline='%s' AND NOT EXISTS(
-        SELECT 1 FROM ai_predictions newer WHERE newer.version=p.version AND newer.pipeline='%s'));
+      (p.pipeline IN ('%s','%s') AND NOT EXISTS(
+        SELECT 1 FROM ai_predictions newer WHERE newer.version=p.version AND
+        (newer.pipeline='%s' OR (p.pipeline='%s' AND newer.pipeline='%s'))));
     CREATE TEMP VIEW IF NOT EXISTS base_tags AS
       SELECT a.version,CASE WHEN r.source IS NULL THEN a.tag ELSE r.target END tag,
         a.confidence,0 manual FROM image_tags a LEFT JOIN tag_routes r ON r.source=a.tag
@@ -94,7 +95,8 @@ def views(db):
       FROM gallery_files f JOIN images i ON f.image=i.id JOIN versions v ON v.id=f.version
       LEFT JOIN exif e ON e.version=v.id
       LEFT JOIN current_ai p ON p.version=f.version;
-    """ % (*(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,PIPELINE)),IN_TRASH))
+    """ % (*(p.replace("'","''") for p in (PIPELINE,PREVIOUS_PIPELINE,LEGACY_PIPELINE,
+                                          PIPELINE,LEGACY_PIPELINE,PREVIOUS_PIPELINE)),IN_TRASH))
 
 
 def tags(db,version):

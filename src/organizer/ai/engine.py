@@ -66,7 +66,7 @@ def batch_status(stage,count,total,started):
 
 
 def first_pass(db, task, retry, run, model, size, progress, total, workers):
-    items=((row,row["cached_evidence"]) for row in repo.images(db,task,retry,cached=True))
+    items=((row,row["cached_evidence"] or row["old_evidence"]) for row in repo.images(db,task,retry,cached=True))
     count=0
     started=monotonic()
     with closing(prefetch.batches(items,size,workers)) as groups:
@@ -79,8 +79,12 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers):
                     images=future.result()
                     if prev:
                         frames.check(row)
-                        waiting=not row["reviewed"] and json.loads(prev)["reasons"]
+                        evidence=json.loads(prev)
+                        waiting=not (row["reviewed"] or row["old_second"]) and evidence["reasons"]
                         with db:
+                            if row["old_evidence"]:
+                                second=json.loads(row["old_second"]) if row["old_second"] else None
+                                repo.save(db,run,row["version"],evidence,second=second)
                             repo.mark(db,run,row["version"],"second" if waiting else "cached")
                     else:
                         batch.append((row,images))

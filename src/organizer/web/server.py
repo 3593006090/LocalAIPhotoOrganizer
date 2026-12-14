@@ -14,11 +14,11 @@ from ..ai import repository
 from ..organize import plans,executor
 from ..search import exports
 from ..oc import service as characters
-from . import jobs,queries,review
+from . import feedback,jobs,queries,review
 from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
-READ_ROUTES={"/list","/thumb","/detail","/reports","/report","/config"}
+READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config"}
 ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
@@ -254,6 +254,11 @@ class Handler(BaseHTTPRequestHandler):
             return result
         if self.path=="/detail":
             return queries.detail(db,int(data["version"]))
+        if self.path=="/feedback":
+            revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
+            if data.get("revision")!=revision:
+                return []
+            return feedback.recommendations(db,int(data["version"]))
         if self.path=="/edit":
             result=review.apply(db,state.folder,data)
             count=len(set(data.get("ids",[])))

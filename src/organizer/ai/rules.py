@@ -90,10 +90,16 @@ def suggest(frame_scores, row, low_detail=False):
         reasons.append("兽人边界")
         decision = "U"
     tags = {"Furry":[decision,furry]}
+    disputed = []
     for i,name in enumerate(TAGS):
         a,b = scores[end+i*2:end+i*2+2]
         threshold = 3 if name=="人物" else 1
         tags[name] = ["Y" if a-b>=threshold else "N" if a-b<=-1 else "U",a-b]
+        if len(frame_scores)>1:
+            margins=[frame[end+i*2]-frame[end+i*2+1] for frame in frame_scores]
+            if min(margins)<=-1 and max(margins)>=threshold:
+                tags[name][0]="U"
+                disputed.append(name)
     if candidate=="04" and classes["02"]>=peak-1:
         tags["截图"]=["Y",classes["02"]]
     if tags["普通动物"][0]=="Y" and decision=="Y":
@@ -102,7 +108,7 @@ def suggest(frame_scores, row, low_detail=False):
     elif tags["人物"][0]=="Y" and decision=="Y":
         reasons.append("人物与兽人需区分")
     return dict(primary=candidate, scores=classes, tags=tags, reasons=reasons,
-                device=device, aspect=round(aspect,3), raw=scores)
+                device=device, aspect=round(aspect,3), raw=scores, disputed=disputed)
 
 
 def combine(evidence, second=None):
@@ -120,7 +126,13 @@ def combine(evidence, second=None):
                 main="04"
                 tags["截图"]=["Y",evidence["scores"]["02"]]
             elif code!=main:
-                main = None
+                # Priority may have selected the runner-up. Only resolve this
+                # tie when both models independently support the same leader.
+                scores=evidence["scores"]
+                winner=max(scores,key=scores.get)
+                lead=scores[winner]-max(v for k,v in scores.items() if k!=winner)
+                main=code if (code==winner and 0<lead<=0.5 and scores[winner]>=-12
+                              and code!="05" and "多个主类接近" in evidence["reasons"]) else None
             if furry!=tags["Furry"][0]:
                 tags["Furry"][0]="U"
     if "存在无细节画面" in evidence["reasons"] or "动画帧冲突" in evidence["reasons"]:

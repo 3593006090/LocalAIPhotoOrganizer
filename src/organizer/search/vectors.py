@@ -135,7 +135,7 @@ def feature_blocks(db,where,args,cache):
         cache[key]=saved
 
 
-def rank(db,where,args,query,source,cache=None):
+def rank(db,where,args,query,source,cache=None,*,minimum=None):
     target=None
     if source:
         record=db.execute("""SELECT f.vector,f.dimensions FROM features f JOIN gallery_files l USING(version)
@@ -156,6 +156,8 @@ def rank(db,where,args,query,source,cache=None):
         with np.errstate(invalid="ignore",over="ignore",divide="ignore"):
             scores=np.einsum("ij,j->i",matrix,target,dtype=np.float64)/norms
         keep=(ids!=source)&np.isfinite(scores)&np.isfinite(norms)&(norms>0)
+        if minimum is not None:
+            keep &= scores>=minimum
         clipped=np.clip(scores[keep],-1,1)
         results.extend(zip(ids[keep].tolist(),clipped.tolist()))
     return sorted(results,key=lambda pair:(-pair[1],pair[0]))

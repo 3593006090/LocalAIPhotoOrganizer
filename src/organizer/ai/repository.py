@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from .models import ENCODER, PIPELINE
+from .models import ENCODER, PIPELINE, PREVIOUS_PIPELINE
 from .rules import combine
 from ..organize import IN_TRASH
 
@@ -87,6 +87,13 @@ def images(db,task,retry=None,*,cached=False,second_run=None):
         fields+=",p.evidence AS cached_evidence,p.second IS NOT NULL AS reviewed"
         source+=" LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?"
         params.insert(0,PIPELINE)
+        if second_run is None:
+            # Still images use identical first-pass evidence and prompts in
+            # rules 3 and 4. GIFs need fresh per-frame tag scores.
+            fields+=",old.evidence AS old_evidence,old.second AS old_second"
+            source+=""" LEFT JOIN ai_predictions old ON p.version IS NULL
+                AND old.version=f.version AND old.pipeline=? AND upper(v.format)!='GIF'"""
+            params.insert(1,PREVIOUS_PIPELINE)
     if second_run is not None:
         where+=" AND f.version IN (SELECT version FROM ai_items WHERE run=? AND state='second')"
         params.append(second_run)

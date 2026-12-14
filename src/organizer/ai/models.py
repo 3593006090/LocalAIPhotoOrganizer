@@ -9,8 +9,9 @@ from .rules import PROMPTS, QUESTION, BOUNDARY, RETRY, parse, parse_codes
 ROOT = Path(__file__).resolve().parents[3]/"weights"
 ENCODER="google/siglip2-base-patch16-224@75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
 VLM="Qwen/Qwen3-VL-2B-Instruct@89644892e4d85e24eaac8bacfd4f463576704203"
-PREVIOUS_PIPELINE=ENCODER+"+"+VLM+"/rules-2"
-PIPELINE=ENCODER+"+"+VLM+"/rules-3"
+LEGACY_PIPELINE=ENCODER+"+"+VLM+"/rules-2"
+PREVIOUS_PIPELINE=ENCODER+"+"+VLM+"/rules-3"
+PIPELINE=ENCODER+"+"+VLM+"/rules-4"
 
 
 class Models:

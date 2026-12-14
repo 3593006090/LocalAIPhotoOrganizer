@@ -12,7 +12,7 @@ from PIL import Image
 
 from organizer import scan,storage
 from organizer.ai import repository,rules
-from organizer.web import review,queries
+from organizer.web import review,queries,feedback
 from organizer.web.server import Server
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -101,6 +101,71 @@ class TestReview(unittest.TestCase):
         self.assertEqual(review.catalog(self.db),{})
         self.assertEqual(len(list(self.root.glob("*.png"))),2)
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_exact_feedback_live_independent_and_protected(self):
+        source=Path(review.item(self.db,1)["path"])
+        for name in ("copy","again"):
+            (self.root/(name+".png")).write_bytes(source.read_bytes())
+        self.run_scan()
+        self.edit("class",[1],category="03")
+        self.edit("custom",[1],names=["家人"])
+        tag=next(iter(review.catalog(self.db)))
+        def tips():
+            return feedback.recommendations(self.db,3)
+        self.assertEqual({t["action"] for t in tips()},{"class","add"})
+        self.assertTrue(all(t["exact"] for t in tips()))
+        self.assertEqual(review.snapshot(self.db,3)["status"],"pending")
+        self.edit("class",[4],category="04")
+        self.assertEqual([t["action"] for t in tips()],["add"])
+        self.edit("exclude",[4])
+        self.assertEqual(len(tips()),2)
+        self.edit("remove",[3],tag=tag)
+        self.assertEqual([t["category"] for t in tips()],["03"])
+        self.edit("pending",[1])
+        self.assertEqual(tips(),[])
+        self.edit("class",[3],category="02")
+        self.edit("class",[1],category="04")
+        self.assertEqual(tips(),[])
+
+    def test_visual_feedback_deduplicates_and_rejects_conflict(self):
+        from organizer.ai.models import ENCODER
+        for i in (20,21,22):
+            Image.new("RGB",(i,20)).save(self.root/f"{i}.png")
+        (self.root/"duplicate.png").write_bytes((self.root/"1.png").read_bytes())
+        self.run_scan()
+        with self.db:
+            for version in range(1,7):
+                self.db.execute("INSERT INTO features VALUES(?,?,2,?)",
+                                (version,ENCODER,np.array([1.,0.01*version],dtype="<f4").tobytes()))
+        def tips():
+            return feedback.recommendations(self.db,1)
+        self.edit("class",[2,3,6],category="02")
+        self.assertEqual(tips(),[])
+        self.edit("class",[4],category="02")
+        self.assertEqual(tips(),[dict(action="class",category="02",exact=False,count=3)])
+        self.edit("class",[5],category="03")
+        self.assertEqual(tips(),[])
+        self.edit("ignore",[5])
+        self.assertEqual(tips()[0]["count"],3)
+        self.db.execute("UPDATE features SET encoder='other' WHERE version=4")
+        self.assertEqual(tips(),[])
+
+    def test_feedback_removes_ai_tag_only_with_explicit_negative(self):
+        path=Path(review.item(self.db,1)["path"])
+        (self.root/"copy.png").write_bytes(path.read_bytes())
+        self.run_scan()
+        raw=[-15.]*len(rules.PROMPTS)
+        raw[1]=raw[5]=-4
+        ev=rules.suggest([raw],next(iter(repository.images(self.db,2))))
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(1,2,'{}','done',NULL,NULL)")
+            repository.save(self.db,1,3,ev,np.ones(3))
+        self.assertFalse(feedback.recommendations(self.db,3))
+        self.edit("remove",[1],tag=1)
+        tip,=feedback.recommendations(self.db,3)
+        self.assertEqual((tip["action"],tip["name"]),("remove","Furry"))
+        self.edit("add",[3],tag=1)
+        self.assertFalse(feedback.recommendations(self.db,3))
 
     def test_ignore_scope(self):
         self.edit("ignore",[1])

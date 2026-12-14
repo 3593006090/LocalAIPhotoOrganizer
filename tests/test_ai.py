@@ -81,6 +81,27 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(tags["Furry"][0],"U")
         self.assertIsNone(rules.combine(rules.suggest([scores()],self.row,True),["01","N"])[0])
 
+    def test_close_primary_needs_independent_support(self):
+        raw=scores("03")
+        raw[1]=-6.3
+        ev=rules.suggest([raw],self.row)
+        self.assertEqual(ev["primary"],"01")
+        self.assertEqual(rules.combine(ev,["03","N"])[0],"03")
+        self.assertIsNone(rules.combine(ev,["02","N"])[0])
+        raw[1]=-6
+        self.assertIsNone(rules.combine(rules.suggest([raw],self.row),["03","N"])[0])
+        raw[1],raw[3]=-13.3,-13
+        self.assertIsNone(rules.combine(rules.suggest([raw],self.row),["03","N"])[0])
+
+    def test_conflicting_frame_tag_does_not_inherit_majority(self):
+        a,b=scores(),scores()
+        i=len(a)-2*len(rules.TAGS)
+        a[i],b[i]=-4,-16
+        ev=rules.suggest([a,a,b],self.row)
+        self.assertEqual(ev["disputed"],["人物"])
+        main,tags,_=rules.combine(ev)
+        self.assertEqual((main,tags["人物"][0],tags["Furry"][0]),("01","U","N"))
+
     def test_restricted_output(self):
         self.assertEqual(rules.parse("插画 兽人"),["03","Y"])
         self.assertEqual(rules.parse("插画，非兽人。"),["03","N"])
@@ -187,6 +208,21 @@ class Integration(unittest.TestCase):
 
     def execute(self,model):
         return engine.execute(self.db,1,model,progress=lambda _:None)
+
+    def test_previous_stills_reuse_evidence_and_preserve_old_result(self):
+        raw=scores("03")
+        raw[1]=-6.3
+        ev=rules.suggest([raw],next(iter(repo.images(self.db,1))))
+        with self.db,patch.object(repo,"PIPELINE",models.PREVIOUS_PIPELINE):
+            self.db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
+            for version in (1,2):
+                repo.save(self.db,1,version,ev,np.ones(3),["03","N"])
+            self.db.execute("UPDATE ai_predictions SET candidate=NULL")
+        model=fake()
+        self.execute(model)
+        model.predict.assert_not_called()
+        rows=dict(self.db.execute("SELECT pipeline,candidate FROM ai_predictions WHERE version=1"))
+        self.assertEqual(rows,{models.PREVIOUS_PIPELINE:None,models.PIPELINE:"03"})
 
     def test_low_usage_profile_and_cached_file_verification(self):
         from organizer.web import jobs,review
