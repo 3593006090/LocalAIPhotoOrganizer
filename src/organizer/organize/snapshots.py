@@ -47,7 +47,12 @@ def metadata(folder,name):
         raise ValueError("不支持的备份名称")
     path=safe(folder/name)
     data=json.loads(safe(path.with_suffix(".json")).read_text(encoding="utf8"))
-    if data["name"]!=name or not path.is_file() or path.stat().st_nlink!=1:
+    if (not isinstance(data,dict) or data.get("name")!=name
+            or not all(isinstance(data.get(k),str) for k in ("created","reason","sha"))
+            or not re.fullmatch(r"[a-f0-9]{64}",data["sha"])
+            or not isinstance(data.get("counts"),dict)
+            or any(type(data["counts"].get(k))!=int for k in ("files","reviews","operations"))
+            or not path.is_file() or path.stat().st_nlink!=1):
         raise ValueError("备份文件异常")
     return data
 
@@ -67,6 +72,31 @@ def check(folder,name):
     if checksum(folder/name)!=data["sha"]:
         raise ValueError("备份摘要不符，禁止恢复")
     return data
+
+
+def live_file(db,row):
+    # Restoring an older database can reuse both integer IDs. Equal bytes
+    # alone cannot distinguish the reviewed file from an independent copy.
+    current=db.execute("SELECT * FROM files WHERE image=? AND version=? AND sha256=?",
+                       (row["image"],row["version"],row["sha256"])).fetchone()
+    if current is None:
+        return row
+    original=(row["identity"],row["ctime_ns"])
+    latest=(current["identity"],current["ctime_ns"])
+    if original==latest:
+        return current
+    # A verified move creates a new file identity, as does an undo. Follow
+    # only recorded transfers of this version, in execution order.
+    known={original}
+    for src,dst in db.execute("""SELECT src_sig,dst_sig FROM operations
+            WHERE version=? AND image=? AND digest=? AND kind IN ('move','trash','undo_move')
+              AND state IN ('registered','done','undone') ORDER BY rowid""",
+            (row["version"],row["image"],row["sha256"])):
+        source=json.loads(src)
+        if (source[0],source[3]) in known:
+            target=json.loads(dst)
+            known.add((target[0],target[3]))
+    return current if latest in known else row
 
 
 def restore(db,folder,data):
@@ -99,20 +129,23 @@ def restore(db,folder,data):
                              (db.execute("SELECT revision+1 FROM review_settings").fetchone()[0],))
                 dest.execute("UPDATE tasks SET state='cancelled' WHERE state IN ('running','enumerating','paused')")
                 dest.execute("UPDATE ai_runs SET state='interrupted' WHERE state='running'")
-                for row in dest.execute("SELECT * FROM files WHERE state='online'").fetchall():
-                    current=db.execute("SELECT * FROM files WHERE image=? AND version=? AND sha256=?",
-                                       (row["image"],row["version"],row["sha256"])).fetchone()
-                    live=current or row
+                # Release the old path keys together in the private copy. Two
+                # verified files may have exchanged names since the snapshot.
+                online=dest.execute("SELECT * FROM files WHERE state='online'").fetchall()
+                dest.execute("UPDATE files SET state='missing' WHERE state='online'")
+                for row in online:
+                    live=live_file(db,row)
                     sig=[live[k] for k in ("identity","size","mtime_ns","ctime_ns")]
                     try:
                         with locked(live["path"],sig,row["sha256"]):
                             pass
                     except (ValueError,OSError):
-                        dest.execute("UPDATE files SET state='missing' WHERE image=?",(row["image"],))
                         stale+=1
                         continue
-                    dest.execute("""UPDATE files SET key=?,path=?,name=?,identity=?,size=?,mtime_ns=?,ctime_ns=?
-                                    WHERE image=?""",(scan.key(live["path"]),live["path"],live["name"],*sig,row["image"]))
+                    key=scan.key(live["path"])
+                    dest.execute("UPDATE files SET state='missing' WHERE key=? AND state!='missing' AND state='failed'",(key,))
+                    dest.execute("""UPDATE files SET state='online',key=?,path=?,name=?,identity=?,size=?,mtime_ns=?,ctime_ns=?
+                                    WHERE image=?""",(key,live["path"],live["name"],*sig,row["image"]))
             verify(dest)
             dest.backup(db)
     finally:

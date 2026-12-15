@@ -234,6 +234,105 @@ class Safety(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_restore_after_names_swapped(self):
+        other=self.src/"另一张.png"
+        Image.new("RGB",(30,20),"orange").save(other)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        backup=snapshots.save(self.db,self.folder,"before-swap")
+        holding=self.pic.rename(self.root/"temp.png")
+        other.rename(self.pic)
+        holding.rename(other)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        self.choose("pending")
+        self.act("restore",name=backup.name)
+        self.assertEqual(review.item(self.db,1)["status"],"confirmed")
+        self.assertEqual(review.item(self.db,1)["path"],str(other))
+        self.assertEqual(review.item(self.db,2)["path"],str(self.pic))
+        self.assertEqual(other.read_bytes(),self.payload)
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_restore_reused_ids_and_identical_bytes_do_not_reassign_review(self):
+        backup=snapshots.save(self.db,self.folder,"original")
+        with storage.database(self.root/"empty") as empty:
+            review.upgrade(empty,self.root/"empty")
+            blank=snapshots.save(empty,self.folder,"empty")
+        self.act("restore",name=blank.name)
+        copy=self.src/"copy.png"
+        copy.write_bytes(self.payload)
+        original=self.pic.rename(self.root/"offline.png")
+        scan.run(self.db,self.config,progress=lambda _:None)
+        self.assertEqual(review.item(self.db,1)["path"],str(copy))
+        self.act("restore",name=backup.name)
+        self.assertEqual(self.db.execute("SELECT state FROM files").fetchone()[0],"missing")
+        original.rename(self.pic)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        self.assertEqual(review.item(self.db,1)["path"],str(self.pic))
+        self.assertEqual(review.item(self.db,2)["status"],"pending")
+
+    def test_restore_after_move_and_undo(self):
+        backup=snapshots.save(self.db,self.folder,"original")
+        self.act("move",ids=[1])
+        op=self.operation()["id"]
+        self.act("finish",id=op)
+        self.act("undo",id=op)
+        self.act("restore",name=backup.name)
+        self.assertEqual(review.item(self.db,1)["status"],"confirmed")
+        self.assertEqual(review.item(self.db,1)["path"],str(self.pic))
+
+    def test_unfinished_operation_does_not_block_reused_ids(self):
+        with storage.database(self.root/"empty") as empty:
+            review.upgrade(empty,self.root/"empty")
+            with empty:
+                empty.execute("UPDATE review_settings SET config=?",(json.dumps(self.config),))
+            blank=snapshots.save(empty,self.folder,"empty")
+        self.act("move",ids=[1])
+        self.act("restore",name=blank.name)
+        self.pic.rename(self.root/"away.png")
+        copy=self.src/"copy.png"
+        copy.write_bytes(self.payload)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        self.choose()
+        self.act("copy",ids=[1])
+        self.assertEqual((self.out.parent/copy.name).read_bytes(),self.payload)
+        self.assertEqual(self.out.read_bytes(),self.payload)
+
+    def test_broken_manifest_does_not_block_history(self):
+        good=snapshots.save(self.db,self.folder,"good")
+        bad=snapshots.save(self.db,self.folder,"broken")
+        bad.with_suffix(".json").write_text(json.dumps({"name":bad.name}),encoding="utf8")
+        names=[x["name"] for x in executor.history(self.db,self.folder)["backups"]]
+        self.assertIn(good.name,names)
+        self.assertNotIn(bad.name,names)
+        with self.assertRaises(ValueError):
+            self.preview("restore",name=bad.name)
+
+    def test_rescan_during_interrupted_trash_and_undo(self):
+        from organizer.web import queries
+        moved=self.dst/"待删除"/self.pic.name
+        def interrupt(action,**data):
+            with self.assertLogs(level="ERROR"),patch("organizer.organize.executor.dispose",side_effect=PermissionError("busy")):
+                result=self.commit(self.preview(action,**data))
+            self.assertTrue(result["errors"])
+            return self.db.execute("SELECT id FROM operations WHERE state='registered'").fetchone()[0]
+        def rescan(visible):
+            scan.run(self.db,self.config,progress=lambda _:None)
+            self.assertEqual(queries.library(self.db,{})["total"],visible)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM files").fetchone()[0],1)
+            self.assertEqual(self.pic.read_bytes(),moved.read_bytes())
+        op=interrupt("trash",ids=[1])
+        rescan(0)
+        self.act("recheck",id=op)
+        rescan(1)
+        self.act("finish",id=op)
+        reverse=interrupt("undo",id=op)
+        rescan(1)
+        self.act("recheck",id=reverse)
+        rescan(0)
+        self.act("finish",id=reverse)
+        self.assertFalse(moved.exists())
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        self.assertEqual(review.item(self.db,1)["status"],"confirmed")
+
     def test_corrupt_backup(self):
         path=snapshots.save(self.db,self.folder,"manual")
         token=self.preview("restore",name=path.name)

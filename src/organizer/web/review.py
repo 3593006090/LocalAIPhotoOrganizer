@@ -164,20 +164,27 @@ def manage(db,action,data,batch):
             name="Furry"
             if db.execute("SELECT 1 FROM tags WHERE name=?", (name,)).fetchone():
                 raise ValueError("已有 Furry 标签被重命名或合并，请检查历史标签设置")
+        unused_builtin=name in rules.BUILTIN_TAGS and not db.execute("SELECT 1 FROM tags WHERE name=?",(name,)).fetchone()
         if action=="create":
             # Reuse the model's stable key when manual tagging precedes the first AI run.
-            builtin=name in rules.TAGS or name in ("截图","Furry")
-            key=name if builtin and not db.execute("SELECT 1 FROM tags WHERE name=?",(name,)).fetchone() else "custom-"+uuid4().hex
+            key=name if unused_builtin else "custom-"+uuid4().hex
             tag=db.execute("INSERT INTO tags(name) VALUES(?)",(key,)).lastrowid
+        elif unused_builtin:
+            # Keep the original ID and route future model suggestions to it.
+            source=db.execute("INSERT INTO tags(name) VALUES(?)",(name,)).lastrowid
+            db.execute("INSERT INTO tag_routes VALUES(?,?)",(source,tag))
         db.execute("INSERT OR REPLACE INTO tag_names(tag,name) VALUES(?,?)",(tag,name))
     else:
         if action=="merge" and (target not in names or target==tag):
             raise ValueError("请指定不同的目标标签")
         target=target if action=="merge" else None
         if target:
-            # Carry over effective positives, including manual additions.
-            db.execute("""INSERT OR REPLACE INTO manual_tags(version,tag,present)
-                        SELECT DISTINCT version,?,1 FROM effective_tags WHERE tag=?""",(target,tag))
+            # Routes already carry model output. Only transfer explicit votes,
+            # retaining a manual addition if either synonym was added.
+            db.execute("""INSERT INTO manual_tags(version,tag,present)
+                        SELECT version,?,present FROM manual_tags WHERE tag=?
+                        ON CONFLICT(version,tag) DO UPDATE SET present=max(manual_tags.present,excluded.present)""",
+                       (target,tag))
         db.execute("DELETE FROM manual_tags WHERE tag=?",(tag,))
         db.execute("DELETE FROM tag_names WHERE tag=?",(tag,))
         db.execute("UPDATE tag_routes SET target=? WHERE target=?",(target,tag))

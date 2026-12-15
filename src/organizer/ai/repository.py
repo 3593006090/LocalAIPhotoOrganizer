@@ -131,12 +131,17 @@ def run_pipeline(db,run):
     return json.loads(row[0]).get("pipeline",PIPELINE)
 
 
+ITEM_ERROR="(i.state IN ('failed','review') OR i.reason IS NOT NULL)"
+
+
 def results(db, run):
     counts=dict(db.execute("SELECT state,count(*) FROM ai_items WHERE run=? GROUP BY state",(run,)))
     classes=dict(db.execute("""SELECT coalesce(c.label,'未确定'),count(*) FROM ai_items i
        LEFT JOIN ai_predictions p ON i.version=p.version AND p.pipeline=? AND p.run<=i.run
        LEFT JOIN categories c ON c.code=p.candidate
        WHERE i.run=? AND i.state!='failed' GROUP BY c.label""",(run_pipeline(db,run),run)))
-    problems=[dict(x) for x in db.execute("SELECT version,reason FROM ai_items WHERE run=? AND reason IS NOT NULL",(run,))]
+    problems=[dict(x) for x in db.execute(f"""SELECT version,
+        coalesce(nullif(reason,''),'未记录异常详情') reason FROM ai_items i
+        WHERE run=? AND {ITEM_ERROR} ORDER BY version""",(run,))]
     return {"任务":run,"处理情况":counts,"主类建议":classes,"异常":problems,
             "说明":"全部结果待人工审核，尚未校准，未自动确认。"}

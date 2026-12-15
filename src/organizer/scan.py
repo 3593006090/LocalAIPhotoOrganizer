@@ -86,9 +86,26 @@ def roots_ok(db, task, roots):
         db.execute("INSERT OR IGNORE INTO roots VALUES(?,?,?)",(task,str(root),ident))
 
 
+def pending_copies(db):
+    # An interrupted move may leave two files. Indexing the unregistered
+    # side as a new image would occupy the path needed by recheck/finish.
+    copies={}
+    for row in db.execute("""SELECT o.* FROM operations o JOIN files f
+            ON f.image=o.image AND f.version=o.version AND f.sha256=o.digest
+            WHERE (o.state='registered' AND f.path=o.dst AND f.identity=json_extract(o.dst_sig,'$[0]')
+                   AND f.ctime_ns=json_extract(o.dst_sig,'$[3]'))
+               OR (o.kind='undo_move' AND o.state='ready' AND f.path=o.src
+                   AND f.identity=json_extract(o.src_sig,'$[0]') AND f.ctime_ns=json_extract(o.src_sig,'$[3]'))"""):
+        side="src" if row["state"]=="registered" else "dst"
+        copies[key(row[side])]=tuple(json.loads(row[side+"_sig"]))
+    return copies
+
+
 def enumerate_files(db, task, roots, excluded,progress=None):
     permanent = {}
-    if db.execute("PRAGMA user_version").fetchone()[0]>=3:
+    schema=db.execute("PRAGMA user_version").fetchone()[0]
+    copies=pending_copies(db) if schema>=4 else {}
+    if schema>=3:
         permanent = {k:(ident,born) for k,ident,born in db.execute("""
             SELECT f.key,f.identity,f.ctime_ns FROM files f JOIN excluded_images x ON x.image=f.image
             WHERE f.state!='missing'""")}
@@ -114,14 +131,17 @@ def enumerate_files(db, task, roots, excluded,progress=None):
                         if stat.S_ISDIR(info.st_mode):
                             pending.append(path)
                         elif stat.S_ISREG(info.st_mode):
-                            prior=permanent.get(key(path))
+                            file_key=key(path)
+                            if file_key in copies and signature(path)==copies[file_key]:
+                                continue
+                            prior=permanent.get(file_key)
                             if prior:
                                 # Windows directory enumeration can omit the file ID.
                                 current=path.lstat()
                                 if prior==(identity(current),current.st_birthtime_ns):
                                     continue
                             db.execute("INSERT OR IGNORE INTO work_items(task,key,path) VALUES(?,?,?)",
-                                       (task,key(path),str(path)))
+                                       (task,file_key,str(path)))
                             count+=1
                             if progress and time.monotonic()-last>=1:
                                 progress(f"正在读取目录 · 已发现 {count} 个文件")

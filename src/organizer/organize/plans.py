@@ -32,6 +32,18 @@ def signature(row):
     return [row[k] for k in ("identity","size","mtime_ns","ctime_ns")]
 
 
+def matches_operation(file,op):
+    # Journal entries survive a database restore, integer IDs can be reused.
+    if not file or (file["image"],file["sha256"])!=(op["image"],op["digest"]):
+        return False
+    for field in ("src_sig","dst_sig"):
+        if op[field]:
+            sig=json.loads(op[field])
+            if (file["identity"],file["ctime_ns"])==(sig[0],sig[3]):
+                return True
+    return False
+
+
 def source(db,version):
     row=review.item(db,version)
     if row["status"]!="confirmed" or row["category"] not in review.CATEGORIES:
@@ -63,7 +75,8 @@ def forward(db,folder,ids,trash=False):
         src=safe(row["path"])
         if not scan.within(src,list(map(Path,config["roots"]))) or scan.within(src,[target,folder,*map(Path,config["exclude"])]):
             raise ValueError(f"图片不在当前可整理的来源中：{src}")
-        if db.execute("SELECT 1 FROM operations WHERE version=? AND state IN ('ready','registered','writing')",(version,)).fetchone():
+        pending=db.execute("SELECT * FROM operations WHERE version=? AND state IN ('ready','registered','writing')",(version,))
+        if any(matches_operation(row,op) for op in pending):
             raise ValueError("该图片仍有未结束的操作，请查看整理记录")
         with locked(src,signature(row),row["sha256"]):
             pass
@@ -96,6 +109,9 @@ def reverse(db,action,op_id):
     if row["state"]=="registered":
         if action!="recheck":
             raise ValueError("上次移动中断，需先重新核对")
+        current=db.execute("SELECT * FROM files WHERE image=? AND version=?",(row["image"],row["version"])).fetchone()
+        if not matches_operation(current,row):
+            raise ValueError("当前索引与移动记录不一致")
         if os.path.lexists(src):
             with locked(src,original,row["digest"]):
                 pass

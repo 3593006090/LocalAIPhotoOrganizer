@@ -71,6 +71,29 @@ class CharacterTests(unittest.TestCase):
         self.assertCountEqual(group["ids"],[1,2,3])
         self.assertEqual(panel["loose"],[4,5])
 
+    def test_invalid_features_are_not_manual_candidates(self):
+        with self.db:
+            self.db.execute("DELETE FROM features WHERE version=4")
+            self.db.execute("UPDATE features SET vector=zeroblob(8) WHERE version=5")
+        data=self.panel()
+        self.assertEqual((data["total"],data["unavailable"]),(5,2))
+        self.assertEqual(set(data["names"]),{1,2,3})
+        for version in (4,5):
+            with self.assertRaises(ValueError):
+                self.change("create",ids=[version],name="无效")
+        with self.assertRaises(ValueError):
+            self.change("create",ids=[1],name="风景",confirm=True)
+
+    def test_incompatible_feature_does_not_break_other_groups(self):
+        self.change("create",ids=[1,2],name="测试",confirm=True)
+        with self.db:
+            self.db.execute("UPDATE features SET dimensions=3,vector=? WHERE version=1",
+                            (np.ones(3,dtype="<f4").tobytes(),))
+        panel=self.panel()
+        self.assertEqual(panel["unavailable"],1)
+        self.assertEqual(panel["groups"][0]["ids"],[2])
+        self.assertEqual(panel["candidates"][0]["ids"],[4,5])
+
     def test_confirm_reference_and_hint(self):
         self.change("create",ids=[1,2],name="初始")
         self.assertNotIn("初始",review.snapshot(self.db,1)["tags"])

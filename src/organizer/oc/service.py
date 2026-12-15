@@ -1,10 +1,11 @@
 """Character proposals and explicit, versioned human decisions."""
+from collections import defaultdict
 import json
 from uuid import uuid4
 
 import numpy as np
 
-from ..ai import frames
+from ..ai import frames,rules
 from ..ai.models import ENCODER
 from ..search.vectors import unit
 from ..web import review
@@ -16,6 +17,24 @@ def eligible(db):
         JOIN furry_versions fv ON l.version=fv.version
         LEFT JOIN features f ON f.version=l.version AND f.encoder=?
         WHERE l.status IN ('pending','confirmed') ORDER BY l.version""",(ENCODER,))
+
+
+def usable_features(db,*,keep_vectors=False):
+    # A single encoder has one output size. A damaged row must not break
+    # clustering or allow selecting an image that the panel cannot display.
+    by_size=defaultdict(dict)
+    total=0
+    for row in eligible(db):
+        total+=1
+        blob=row["vector"]
+        if not isinstance(blob,bytes):
+            continue
+        try:
+            vector=unit(np.frombuffer(blob,dtype="<f4"))
+        except ValueError:
+            continue
+        by_size[len(vector)][row["version"]]=(row["name"],row["sha256"],vector) if keep_vectors else None
+    return total,max(by_size.values(),key=len,default={})
 
 
 def memberships(db):
@@ -33,21 +52,10 @@ def memberships(db):
 def panel(db,mode):
     if mode not in cluster.THRESHOLDS:
         raise ValueError("请选择有效的聚类范围")
-    vectors={}
-    names={}
-    hashes={}
-    unavailable=0
-    for row in eligible(db):
-        v=row["version"]
-        names[v]=row["name"]
-        hashes[v]=row["sha256"]
-        if row["vector"] is None:
-            unavailable+=1
-            continue
-        try:
-            vectors[v]=unit(np.frombuffer(row["vector"],dtype="<f4"))
-        except ValueError:
-            unavailable+=1
+    total,features=usable_features(db,keep_vectors=True)
+    names,hashes,vectors={},{},{}
+    for v,(name,digest,vector) in features.items():
+        names[v],hashes[v],vectors[v]=name,digest,vector
     excluded={r[0] for r in db.execute("SELECT version FROM oc_exclusions")}
     groups=memberships(db)
     assigned=set()
@@ -75,7 +83,7 @@ def panel(db,mode):
         rep=cluster.representative(ids,vectors)
         candidates.append(dict(ids=members,representative=rep,distinct=len(ids)))
     return dict(revision=db.execute("SELECT revision FROM review_settings").fetchone()[0],
-                total=len(names),unavailable=unavailable,names=names,groups=list(groups.values()),
+                total=total,unavailable=total-len(names),names=names,groups=list(groups.values()),
                 candidates=candidates,suggestions=suggestions,loose=sorted(free),
                 excluded=sorted(excluded.intersection(vectors)))
 
@@ -84,7 +92,7 @@ def validate_name(db,name,gid=None):
     if not isinstance(name,str) or not 1<=len(name.strip())<=40:
         raise ValueError("角色名应为 1～40 个字")
     name=name.strip()
-    if name.casefold()=="furry":
+    if name.casefold()=="furry" or name in rules.BUILTIN_TAGS:
         raise ValueError("请勿使用系统标签作为角色名")
     if db.execute("SELECT 1 FROM oc_groups WHERE name=? AND id IS NOT ?",(name,gid)).fetchone():
         raise ValueError("已有同名分组")
@@ -118,7 +126,7 @@ def update(db,folder,data):
     gid=data.get("group")
     current=before.get(gid)
     target=before.get(data.get("target"))
-    valid={r["version"] for r in eligible(db) if r["vector"]}
+    _,valid=usable_features(db)
     denied={r[0] for r in db.execute("SELECT version FROM oc_exclusions")}
     if action not in ("create","exclude","restore") and not current:
         raise ValueError("分组不存在")
@@ -132,7 +140,7 @@ def update(db,folder,data):
         ids=current["ids"]
         if not ids:
             raise ValueError("空分组不能确认或合并")
-    if not set(ids)<=valid or (action!="restore" and set(ids)&denied):
+    if not set(ids)<=valid.keys() or (action!="restore" and set(ids)&denied):
         raise ValueError("只能使用当前可见且已分析的 Furry 图片")
     for v in ids:
         frames.snapshot(review.item(db,v))

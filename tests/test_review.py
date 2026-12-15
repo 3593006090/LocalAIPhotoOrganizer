@@ -102,6 +102,37 @@ class TestReview(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob("*.png"))),2)
         self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def suggest_landscape(self):
+        raw=[-15.]*len(rules.PROMPTS)
+        raw[1]=raw[8]=-4
+        ev=rules.suggest([raw],next(iter(repository.images(self.db,1))))
+        ev["tags"]["风景"]=["Y",4.]
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
+            for version in (1,2):
+                repository.save(self.db,1,version,ev,np.ones(3))
+
+    def test_merge_preserves_removals_and_ai_provenance(self):
+        self.suggest_landscape()
+        self.edit("create",name="景色")
+        ids={n:t for t,n in review.catalog(self.db).items()}
+        self.edit("remove",[1],tag=ids["风景"])
+        self.edit("merge",tag=ids["风景"],target=ids["景色"])
+        self.assertNotIn("景色",review.snapshot(self.db,1)["tags"])
+        self.assertEqual(queries.library(self.db,dict(tag=ids["景色"]))["total"],1)
+        self.assertEqual([(t["name"],t["manual"]) for t in review.tags(self.db,2)],[("景色",0)])
+        votes=self.db.execute("SELECT version,tag,present FROM manual_tags").fetchall()
+        self.assertEqual(list(map(tuple,votes)),[(1,ids["景色"],0)])
+
+    def test_rename_before_ai_does_not_create_duplicate_tag(self):
+        self.edit("custom",[1],names=["景色"])
+        self.edit("rename",tag=1,name="风景")
+        self.suggest_landscape()
+        self.assertEqual(list(review.catalog(self.db).values()).count("风景"),1)
+        self.assertEqual(review.snapshot(self.db,1)["tags"],["风景"])
+        self.assertEqual(queries.library(self.db,dict(tag=1))["total"],2)
+        self.edit("custom",[2],names=["风景"])
+
     def test_exact_feedback_live_independent_and_protected(self):
         source=Path(review.item(self.db,1)["path"])
         for name in ("copy","again"):

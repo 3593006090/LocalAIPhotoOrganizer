@@ -24,6 +24,7 @@ TAGS = {
     "设定图": ("illustrated character design reference sheet", "not a character sheet"),
     "表情贴图": ("a cute reaction sticker", "not a sticker"),
 }
+BUILTIN_TAGS = frozenset(TAGS) | {"截图","Furry"}
 PROMPTS = [v[1] for v in CLASSES.values()] + FURRY + NEGATIVE + [
     p for pair in TAGS.values() for p in pair]
 QUESTION = """看图分类，禁止抄写图片中的文字。只返回两个词，用空格分隔，不要解释。

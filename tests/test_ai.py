@@ -311,6 +311,46 @@ class Integration(unittest.TestCase):
         legacy=report.write(self.db,1,self.folder).read_text(encoding="utf8")
         self.assertEqual(legacy.count("未记录异常详情"),2)
 
+    def test_mixed_report_after_retry_and_rescan(self):
+        from organizer.web import review,queries
+        review.upgrade(self.db,self.folder)
+        model=fake()
+        model.predict.side_effect=[[(scores(),np.ones(3))]*2,RuntimeError("error")]
+        self.assertEqual(self.execute(model)["处理情况"],{"pending":1,"failed":1})
+        engine.execute(self.db,1,fake(),retry=1,progress=lambda _:None)
+        self.assertEqual(self.execute(fake())["处理情况"],{"cached":2})
+        Image.new("RGB",(35,33)).save(self.path)
+        scan.run(self.db,repo.select_task(self.db,1),progress=lambda _:None)
+        with self.db:
+            self.db.execute("UPDATE ai_items SET reason=NULL WHERE run=1 AND state='failed'")
+        runs={r["id"]:r for r in queries.reports(self.db)["runs"]}
+        for run,total,errors,classes in [(1,2,1,{"照片":1}),(2,1,0,{"未确定":1}),
+                                         (3,2,0,{"照片":1,"未确定":1})]:
+            stats=queries.report(self.db,dict(id=run,type="ai"))
+            self.assertEqual((runs[run]["total"],runs[run]["errors"]),(total,errors))
+            self.assertEqual(len(stats["errors"]),errors)
+            self.assertEqual(stats["classes"],classes)
+            output=report.write(self.db,run,self.folder).read_text(encoding="utf8")
+            self.assertEqual(output.count("<tr><td>"),total)
+            self.assertIn(f"共 {total} 张 · 异常 {errors} 张",output)
+            if errors:
+                self.assertEqual(stats["errors"][0]["reason"],"未记录异常详情")
+                self.assertIn("旧版本",output)
+                self.assertIn("处理失败",output)
+
+    def test_file_change_during_second_pass_is_retryable_failure(self):
+        model=fake()
+        predict=model.predict.side_effect
+        def change(images,vl=False):
+            if vl:
+                (self.path.parent/"b.png").write_bytes(b"changed")
+            return predict(images,vl)
+        model.predict.side_effect=change
+        result=self.execute(model)
+        self.assertEqual(result["处理情况"],{"pending":1,"failed":1})
+        self.assertIn("重新扫描",result["异常"][0]["reason"])
+        self.assertEqual(repo.image_count(self.db,1,retry=1),1)
+
     def test_later_retry_does_not_rewrite_review(self):
         model=fake()
         # Force the non-flat sample into the second pass as well.

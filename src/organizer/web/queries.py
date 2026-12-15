@@ -3,7 +3,7 @@ import json
 from array import array
 from collections import Counter
 from . import review
-from ..ai import frames
+from ..ai import frames,repository
 from ..organize import IN_TRASH
 from ..search import dates,vectors
 
@@ -173,9 +173,9 @@ def reports(db):
                  (SELECT count(*) FROM work_items w WHERE w.task=t.id) total,
                  (SELECT count(*) FROM errors e WHERE e.task=t.id) errors
                  FROM tasks t ORDER BY t.id DESC LIMIT 50""")],
-        runs=[dict(r) for r in db.execute("""SELECT a.id,a.task,a.state,a.started,
+        runs=[dict(r) for r in db.execute(f"""SELECT a.id,a.task,a.state,a.started,
                (SELECT count(*) FROM ai_items i WHERE i.run=a.id) total,
-               (SELECT count(*) FROM ai_items i WHERE i.run=a.id AND i.reason IS NOT NULL) errors
+               (SELECT count(*) FROM ai_items i WHERE i.run=a.id AND {repository.ITEM_ERROR}) errors
                FROM ai_runs a ORDER BY a.id DESC LIMIT 50""")],
         edits=[dict(r) for r in db.execute("SELECT * FROM reviews ORDER BY id DESC LIMIT 50")])
 
@@ -185,6 +185,5 @@ def report(db,data):
     if data["type"]=="scan":
         from ..storage import report as scan_report
         return scan_report(db,identifier)
-    from ..ai.repository import results
-    result=results(db,identifier)
+    result=repository.results(db,identifier)
     return dict(counts=result["处理情况"],errors=result["异常"],classes=result["主类建议"])

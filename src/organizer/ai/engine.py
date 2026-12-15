@@ -113,11 +113,15 @@ def review_batch(db,run,model,batch):
     for i,(row,images,evidence,boundary) in enumerate(batch):
         try:
             second=grouped[i] if grouped else model.predict(images,vl="boundary" if boundary else True)
+        except Exception as exc:
+            failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
+            continue
+        try:
             frames.check(row)
             with db:
                 repo.save(db,run,row["version"],evidence,second=second)
         except Exception as exc:
-            failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
+            failure(db,run,row,exc)
     return grouped is not None
 
 
@@ -144,7 +148,7 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers):
                     boundary="人物与兽人需区分" in evidence["reasons"]
                     batch.append((row,future.result(),evidence,boundary))
                 except Exception as exc:
-                    failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
+                    failure(db,run,row,exc)
             grouped=review_batch(db,run,model,batch)
             count+=len(rows)
             mode=f"{len(batch)} 张并行" if grouped else "单张"

@@ -3,11 +3,14 @@ import html
 import json
 from uuid import uuid4
 
-from .repository import run_pipeline
+from .repository import results,run_pipeline
 
 
 def write(db, run, folder):
     pipeline=run_pipeline(db,run)
+    stats=results(db,run)
+    total=sum(stats["处理情况"].values())
+    classes="，".join(f"{name} {n} 张" for name,n in stats["主类建议"].items())
     path=folder/f"AI分析-{run}-{uuid4().hex[:8]}.html"
     rows=db.execute("""SELECT i.version,i.state,i.reason,m.original_name AS name,c.label,p.description,
                       p.evidence,t.decision,f.version AS current_version,f.state AS file_state
@@ -27,8 +30,10 @@ body{font:16px/1.65 'Microsoft YaHei',sans-serif;max-width:1100px;margin:5vh aut
 table{border-collapse:collapse;width:100%}td,th{padding:12px;text-align:left;border-bottom:1px solid #cedde4}
 th{background:#eff6f8}td{overflow-wrap:anywhere}small{color:#50626b}
 </style><h1>本地图片分析</h1>
-<p>所有建议均待人工审核。尚未校准置信度，没有移动或修改原图。</p>
-<table><thead><tr><th>原始文件名</th><th>版本与索引状态</th><th>主类建议</th><th>兽人建议</th><th>内容摘要</th><th>复判原因或异常</th></tr></thead><tbody>""")
+<p>所有建议均待人工审核。尚未校准置信度，没有移动或修改原图。</p>""")
+        out.write(f'<p>任务 #{run} · 共 {total} 张 · 异常 {len(stats["异常"])} 张</p>')
+        out.write("<p>主类建议（不含失败项） · "+html.escape(classes or "无")+"</p>")
+        out.write("""<table><thead><tr><th>原始文件名</th><th>版本与索引状态</th><th>主类建议</th><th>兽人建议</th><th>内容摘要</th><th>复判原因或异常</th></tr></thead><tbody>""")
         for row in rows:
             failed=row["state"]=="failed"
             reason=row["reason"]
