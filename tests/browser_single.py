@@ -228,7 +228,52 @@ def run(page,server,folder,src,target):
     print("Edge single review OK")
 
 
-def check():
+def check_manual_tenth(page,server,folder,src,target):
+    page.goto(server.origin+"/#"+server.token)
+    page.click("#singleStart")
+    count=page.locator("#singleCount")
+    pending=page.locator("#singlePending")
+    note=page.locator("#singleMessage")
+    expect(count).to_have_text("1 / 24")
+    for i in range(2,11):
+        page.keyboard.press("e")
+        expect(count).to_have_text(f"{i} / 24")
+    expect(pending).to_contain_text("9 / 10")
+    name=page.locator("#singleName").inner_text()
+    page.keyboard.press("e")
+    expect(pending).to_contain_text("9 / 10")
+    expect(note).to_contain_text("添加即确认")
+    page.select_option("#singleExisting",label="人物")
+    expect(count).to_have_text("11 / 24")
+    expect(pending).to_have_text("待保存 0 / 10 张")
+    with storage.reader(folder) as db:
+        review.views(db)
+        version=db.execute("SELECT version FROM files WHERE name=?",(name,)).fetchone()[0]
+        assert review.snapshot(db,version)==dict(category="01",status="pending",tags=["人物"])
+        assert tuple(db.execute("SELECT count(*),count(distinct batch) FROM reviews WHERE version IS NOT NULL").fetchone())==(10,1)
+    page.keyboard.press("ArrowLeft")
+    expect(page.locator("#singleOther")).to_contain_text("已确认")
+    page.keyboard.press("e")
+    expect(note).to_contain_text("已确认")
+    expect(pending).to_have_text("待保存 0 / 10 张")
+    page.locator("#singleAuto").uncheck()
+    expect(note).to_contain_text("已关闭")
+    page.keyboard.press("ArrowRight")
+    expect(count).to_have_text("11 / 24")
+    expect(page.locator("#singleTags")).to_contain_text("暂无 AI 标签")
+    page.fill("#singleCustom","自定义")
+    page.locator("#singleCustom").press("Enter")
+    expect(note).to_contain_text("已确认")
+    expect(count).to_have_text("11 / 24")
+    page.keyboard.press("e")
+    expect(note).to_contain_text("已确认")
+    expect(pending).to_have_text("待保存 1 / 10 张")
+    page.keyboard.press("Escape")
+    expect(page.locator("#single")).to_have_count(0)
+    print("Manual tenth OK")
+
+
+def check(scenario=run):
     with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as tmp:
         base=Path(tmp)
         folder,src,target=base/"state",base/"images",base/"target"
@@ -245,7 +290,7 @@ def check():
                 db.execute("INSERT INTO review_state(version,category) SELECT version,'01' FROM files WHERE name!='00.jpg'")
                 db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
                 for version,filename in db.execute("SELECT version,name FROM files"):
-                    if filename=="01.jpg":
+                    if (version in (14,15) if scenario==check_manual_tenth else filename=="01.jpg"):
                         continue
                     ev=dict(primary="01",scores={"01":1},tags={"人物":["Y",4],"风景":["Y",2],"Furry":["N",-2]},
                             reasons=["多个主类接近"] if filename=="00.jpg" else [],device=False)
@@ -254,11 +299,12 @@ def check():
             threading.Thread(target=server.serve_forever,daemon=True).start()
             browser=pw.chromium.launch(channel="msedge",headless=True)
             try:
-                run(browser.new_page(),server,folder,src,target)
+                scenario(browser.new_page(),server,folder,src,target)
             finally:
                 browser.close()
                 server.shutdown()
 
 
 if __name__=="__main__":
+    check(check_manual_tenth)
     check()

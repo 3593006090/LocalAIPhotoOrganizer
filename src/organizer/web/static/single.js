@@ -61,11 +61,11 @@ $('singleStart').onclick=async()=>{
   }
   if(!items.length)box.textContent='暂无 AI 标签，可在下方直接添加。';
   const extra=current.tags.filter(t=>!items.some(a=>a.id===t.id)).map(t=>t.name);
-  $('singleOther').textContent=extra.length?'其他标签 · '+extra.join('、'):'';
+  $('singleOther').textContent=extra.length?'手动标签 · 已确认 · '+extra.join('、'):'';
   const additions=$('singleAdded');
   additions.replaceChildren();
   for(const name of entry?.add||[]){
-   const chip=button(name+' ×',()=>{
+   const chip=button(name+' · 已确认 ×',()=>{
     entry.add=entry.add.filter(n=>n!==name);
     if(!stored.has(tagKey(name))&&![...pending.values()].some(e=>e.add?.includes(name))){
      known.delete(tagKey(name));
@@ -97,6 +97,9 @@ $('singleStart').onclick=async()=>{
    message('标签名称请填写 1 至 40 个字符',true);return;
   }
   if(roles.has(key)){message('角色标签请在角色分组中管理',true);return}
+  // Judge the empty state before inserting the first manual label. Leave
+  // images with outstanding AI suggestions in place for separate review.
+  const empty=!current.aiTags.length&&!current.tags.length&&!entry.add?.length;
   const suggested=current.aiTags.find(t=>tagKey(t.name)===key);
   if(suggested){
    const verdict=entry.votes[suggested.id]??suggested.present;
@@ -114,7 +117,7 @@ $('singleStart').onclick=async()=>{
    rememberTag(name);
   }
   custom.value='';custom.blur();
-  update(current,entry,false,'已加入「'+name+'」，可继续添加或按 → 切换图片');
+  update(current,entry,empty&&auto.checked,'已确认手动标签「'+name+'」');
  }
  existing.onchange=()=>{
   const name=existing.value;
@@ -291,7 +294,15 @@ $('singleStart').onclick=async()=>{
   const {version,sha256}=current;
   const entry=pending.get(version)||{version,sha256,votes:{}};
   if(entry.trash)return;
-  if(!selectedTags.size){message('请先选择要审核的 AI 标签',true);return}
+  if(!selectedTags.size){
+   if(yes&&(entry.add?.length||current.tags.some(t=>t.manual))){
+    message('手动标签已确认，无需重复提交');return;
+   }
+   if(!current.aiTags.length){
+    message('请在右侧选择已有标签或添加新标签，添加即确认');return;
+   }
+   message('请先选择要审核的 AI 标签',true);return;
+  }
   for(const id of selectedTags)entry.votes[id]=yes;
   update(current,entry,auto.checked,(yes?'确认':'否认')+' '+selectedTags.size+' 个标签');
  }
