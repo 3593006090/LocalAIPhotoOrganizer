@@ -12,7 +12,7 @@ CATEGORIES={"01":"照片","02":"截图","03":"插画","04":"学习资料","05":"
 ACTIONS={"class":"修改分类","confirm":"确认分类","pending":"标为待确认","ignore":"本次忽略",
          "exclude":"永久排除","restore":"恢复显示","add":"添加标签","remove":"移除标签",
          "create":"新建标签","rename":"更名","merge":"合并标签","delete":"删除标签",
-         "custom":"自定义标签"}
+         "custom":"自定义标签","reject":"否认分类"}
 
 
 def backup(db, folder):
@@ -217,14 +217,14 @@ def resolve_tags(db,values,batch):
 
 def change(db,version,action,data,batch,custom_tags=None):
     obj=item(db,version)
-    if action in ("class","confirm","add","remove","custom"):
+    if action in ("class","confirm","reject","add","remove","custom"):
         if obj["status"] in ("ignored","excluded"):
             raise ValueError("请先恢复显示")
         if obj["format"]=="HEIF" and action in ("class","confirm"):
             # Fast indexing may not have decoded the pixels. Fail closed before approval.
             frames.read(obj)
         else:
-            frames.snapshot(obj)
+            frames.verify(obj)
     before=snapshot(db,version)
     db.execute("INSERT OR IGNORE INTO review_state(version) VALUES(?)",(version,))
     if action in ("class","confirm"):
@@ -232,7 +232,7 @@ def change(db,version,action,data,batch,custom_tags=None):
         if category not in CATEGORIES:
             raise ValueError("有图片尚无分类，请先指定分类")
         db.execute("UPDATE review_state SET category=?,confirmed=1 WHERE version=?",(category,version))
-    elif action=="pending":
+    elif action in ("pending","reject"):
         db.execute("UPDATE review_state SET confirmed=0 WHERE version=?",(version,))
     elif action in ("ignore","exclude","restore"):
         db.execute("UPDATE review_state SET ignored_task=? WHERE version=?",
@@ -275,4 +275,4 @@ def apply(db,folder,data):
             for version in dict.fromkeys(ids):
                 change(db,version,action,data,batch,custom)
         db.execute("UPDATE review_settings SET revision=revision+1")
-    return {"ok":True}
+    return {"ok":True,"revision":db.execute("SELECT revision FROM review_settings").fetchone()[0]}

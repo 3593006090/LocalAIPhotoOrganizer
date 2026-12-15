@@ -105,7 +105,12 @@ class Jobs:
             if abandoned:
                 db.execute("UPDATE tasks SET state='cancelled',updated=CURRENT_TIMESTAMP WHERE id=?",(active["id"],))
                 active=None
-            db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(config),))
+            # Keep the review preference separate from the resumable scan plan.
+            saved=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
+            settings=dict(config)
+            if "reviewAutoNext" in saved:
+                settings["reviewAutoNext"]=saved["reviewAutoNext"]
+            db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(settings),))
         return self.launch("索引","正在建立索引",self.run_index,config,active["id"] if active else None)
 
     def start_ai(self,db,data):

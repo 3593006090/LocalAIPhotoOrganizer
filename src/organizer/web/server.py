@@ -23,6 +23,7 @@ ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢�
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+        "/single.js":("single.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
@@ -159,7 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                     reader=self.server.search if data.get("similar") else self.server.gallery
                     return self.send(200,reader.read(data))
                 if self.path=="/thumb":
-                    result=self.server.previews.get(int(data["version"]),data.get("sha256"))
+                    result=self.server.previews.get(int(data["version"]),data.get("sha256"),
+                                                    large=data.get("large") is True)
                     return self.send(200,result,"image/jpeg")
                 return self.send(200,self.read_only(jobs_state,data))
             if jobs_state.status["busy"]:
@@ -198,6 +200,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.route(db,data,state)
 
     def route(self,db,data,state):
+        if self.path=="/review/options":
+            if type(data.get("autoNext")) is not bool:
+                raise ValueError("无效的自动跳转设置")
+            with db:
+                config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
+                config["reviewAutoNext"]=data["autoNext"]
+                db.execute("UPDATE review_settings SET config=?",(json.dumps(config),))
+            return {"ok":True}
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
         if self.path=="/ai/tasks":
@@ -249,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
             label=ACTION_LABELS[plan["action"]]
             state.activity.note("文件整理",f"正在{label}")
             result=executor.execute(db,state.folder,plan)
+            if plan["action"]=="trash":
+                result["revision"]=db.execute("SELECT revision FROM review_settings").fetchone()[0]
             summary=result["message"] if "items" in plan else "操作结束，请查看结果"
             state.activity.note("文件整理",f"{label} · {summary}")
             return result

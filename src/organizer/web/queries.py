@@ -96,9 +96,24 @@ def library(db,data,stats=None,matches=None,features=None):
         total=len(filtered)
     else:
         total=db.execute("SELECT count(*) FROM "+source+clause,args).fetchone()[0]
+    if data.get("reviewQueue"):
+        # Freeze just the order. Decisions can remove items from a live filter.
+        if status=="hidden":
+            raise ValueError("请先恢复图片再审核")
+        if ranked is not None:
+            ids=[v for v,_ in ranked]
+        elif filtered is not None:
+            ids=filtered.tolist()
+        else:
+            ids=[v for v, in db.execute("SELECT version FROM "+source+clause+" ORDER BY version DESC",args)]
+        settings=db.execute("SELECT revision,config FROM review_settings").fetchone()
+        return dict(ids=ids,revision=settings["revision"],
+                    autoNext=bool(json.loads(settings["config"] or "{}").get("reviewAutoNext",True)))
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))
     offset=page*size
-    columns="SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns"
+    columns="""SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns,
+        status='pending' AND coalesce((SELECT action FROM reviews WHERE version=?1
+        AND action IN ('reject','confirm','class','pending') ORDER BY id DESC LIMIT 1)='reject',0) rejected"""
     if not total:
         items=[]
     elif filtered is not None:
@@ -161,8 +176,8 @@ def thumb(db,version):
     return render_preview(row,frames.snapshot(row))
 
 
-def render_preview(row,payload):
-    im=frames.decode(row,payload,first_only=True)[0]
+def render_preview(row,payload,edge=448):
+    im=frames.decode(row,payload,first_only=True,edge=edge)[0]
     buf=io.BytesIO()
     im.save(buf,"JPEG",quality=87,exif=b"")
     return buf.getvalue()

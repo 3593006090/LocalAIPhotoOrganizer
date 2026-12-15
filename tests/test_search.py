@@ -78,6 +78,19 @@ class SearchTests(unittest.TestCase):
         rev=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
         review.apply(self.db,self.folder,dict(action=action,ids=ids,revision=rev,**params))
 
+    def test_review_queue_preserves_filtered_similarity_order(self):
+        self.vector("dog.jpg",[1,0])
+        self.vector("copy.jpg",[1,0.1])
+        self.vector("scaled.jpg",[1,0.5])
+        self.vector("astronaut.png",[1,0.01])
+        request=dict(similar=self.ids["dog.jpg"],q="jpg")
+        reader=GalleryReader(self.folder)
+        self.addCleanup(reader.close)
+        items=reader.read(request)["items"]
+        ids=reader.read(dict(request,reviewQueue=True))["ids"]
+        self.assertEqual(ids,[self.ids["copy.jpg"],self.ids["scaled.jpg"]])
+        self.assertEqual(ids,[i["version"] for i in items])
+
     def test_exact_and_near(self):
         def hashes():
             return {p.name:hashlib.sha256(p.read_bytes()).digest() for p in self.src.iterdir()}

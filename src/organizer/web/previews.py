@@ -19,13 +19,16 @@ class Previews:
         self.cache=OrderedDict()
         self.cached_bytes=0
 
-    def get(self,version,expected=None):
+    def get(self,version,expected=None,*,large=False):
         with self.slots:
             with storage.reader(self.folder) as db:
                 row=queries.preview_source(db,version)
             if expected is not None and row["sha256"]!=expected:
                 raise ValueError("图片内容已变更，请刷新图库")
             payload=frames.snapshot(row)
+            if large:
+                # The review window holds only its neighbours, separate from thumbnails.
+                return queries.render_preview(row,payload,edge=1440)
             key=(row["sha256"],row["format"],row["preview"])
             with self.lock:
                 if key in self.cache:

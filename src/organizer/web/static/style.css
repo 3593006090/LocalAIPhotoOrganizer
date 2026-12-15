@@ -77,3 +77,36 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 .tag-list .chip,#detail .chip{overflow-wrap:anywhere}
 .tag-list+.tag-hint,.tag-hint{font-size:13px;color:#496660}
 #tagNames{margin-bottom:8px}
+#single{width:min(1320px,97vw);max-width:97vw;height:96dvh;max-height:96dvh;padding:0;background:#fafcfb}
+#single[open]{display:grid;grid-template-rows:auto minmax(120px,1fr) auto auto}
+#single::backdrop{background:#0e1b1bd9}
+.single-bar{display:flex;align-items:center;gap:12px;padding:12px 22px;flex-wrap:wrap}
+.single-bar b{font-size:17px}
+#single label{margin-left:auto;display:flex;align-items:center;gap:7px;color:#294742;cursor:pointer}
+#single input{width:17px;height:17px;margin:0;accent-color:#116c59}
+#single button,#single select{margin:0;min-height:40px}
+#single select{width:158px}
+#single kbd{font:600 13px system-ui;display:inline-block;border:1px solid #95a9a680;padding:0 5px;border-radius:4px;margin:0 3px}
+.single-stage{position:relative;overflow:hidden;background:#14201f;color:white}
+#singlePicture{position:absolute;inset:0;display:grid;place-items:center}
+#singlePicture img{position:absolute;width:100%;height:100%;object-fit:contain}
+.single-stage button{position:absolute;top:50%;transform:translateY(-50%);font:34px/1 sans-serif;color:white;border-color:#ffffff3d;background:#122220a8}
+.single-stage button:hover{background:#116c59}
+#singlePrev{left:14px}
+#singleNext{right:14px}
+.single-info{padding:12px 22px 0}
+.single-info>div:first-child{display:flex;align-items:center;gap:14px}
+#singleName,#singleTags{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#singleTags{color:#57706c;font-size:13px;display:block;min-height:21px}
+#singleStatus{color:#116c59;flex-shrink:0}
+#singleMessage{min-height:23px;color:#41685e}
+#singleMessage.error,#singleTrash{color:#a73a2c}
+.single-actions{padding-top:6px}
+#single #singleTrash{margin-left:auto;border-color:#eed4ce}
+@media(max-width:700px){
+ .single-bar{padding:8px;gap:6px}
+ .single-info{padding:8px 10px 0}
+ #single select{width:100%}
+ #single button{padding:6px}
+ #single label{font-size:12px}
+}

@@ -14,9 +14,9 @@ _heif_previews=OrderedDict()
 _cache_lock=Lock()
 
 
-def _heif_frame(stream,digest):
+def _heif_frame(stream,digest,edge=448):
     with _cache_lock:
-        saved=_heif_previews.get(digest)
+        saved=_heif_previews.get(digest) if edge==448 else None
         if saved is not None:
             _heif_previews.move_to_end(digest)
     if saved is None:
@@ -25,7 +25,9 @@ def _heif_frame(stream,digest):
             im.load()
             ImageOps.exif_transpose(im,in_place=True)
             frame=im if im.mode=="RGB" else im.convert("RGB")
-            frame.thumbnail((448,448))
+            frame.thumbnail((edge,edge))
+            if edge!=448:
+                return frame.copy()
             saved=(frame.size,frame.tobytes())
         with _cache_lock:
             _heif_previews[digest]=saved
@@ -62,30 +64,30 @@ def read(row):
     return decode(row,snapshot(row))
 
 
-def decode(row,payload,*,first_only=False):
+def decode(row,payload,*,first_only=False,edge=448):
     """Decode an already verified snapshot. Gallery previews need only the first frame."""
     stream=io.BytesIO(payload)
     if row["format"]=="HEIF":
-        return [_heif_frame(stream,row["sha256"])]
+        return [_heif_frame(stream,row["sha256"],edge)]
     if row["format"]=="RAW":
         with rawpy.imread(stream) as raw:
             if row["preview"]=="embedded-jpeg":
                 stream=io.BytesIO(raw.extract_thumb().data)
             else:
                 im=Image.fromarray(raw.postprocess(half_size=True))
-                im.thumbnail((448,448))
+                im.thumbnail((edge,edge))
                 return [im]
     with Image.open(stream) as im:
         if first_only and im.format=="JPEG":
             # Let Pillow request a scaled JPEG decode before loading or rotating pixels.
             # Keep full-resolution preprocessing unchanged for model inputs.
-            im.thumbnail((448,448))
+            im.thumbnail((edge,edge))
             return [ImageOps.exif_transpose(im).convert("RGB")]
         indices=[0] if first_only or im.format!="GIF" else [0,im.n_frames//2,im.n_frames-1]
         result=[]
         for i in indices:
             im.seek(i)
             frame=ImageOps.exif_transpose(im).convert("RGB")
-            frame.thumbnail((448,448))
+            frame.thumbnail((edge,edge))
             result.append(frame)
         return result

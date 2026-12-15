@@ -198,6 +198,39 @@ class TestReview(unittest.TestCase):
         self.edit("add",[3],tag=1)
         self.assertFalse(feedback.recommendations(self.db,3))
 
+    def test_reject_keeps_category_tags_and_records_pending_review(self):
+        self.edit("class",[1],category="04")
+        self.edit("custom",[1],names=["笔记"])
+        self.edit("reject",[1])
+        self.assertEqual(review.snapshot(self.db,1),dict(category="04",status="pending",tags=["笔记"]))
+        self.assertEqual(queries.detail(self.db,1)["history"][0]["action"],"reject")
+        self.edit("custom",[1],names=["练习"])
+        self.assertTrue(queries.library(self.db,{"category":"04"})["items"][0]["rejected"])
+        self.edit("confirm",[1])
+        self.assertFalse(queries.library(self.db,{"category":"04"})["items"][0]["rejected"])
+        self.edit("ignore",[1])
+        with self.assertRaises(ValueError):
+            self.edit("reject",[1])
+
+    def test_reject_changed_file_keeps_confirmed_decision(self):
+        self.edit("class",[1],category="01")
+        Path(review.item(self.db,1)["path"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.edit("reject",[1])
+        self.assertEqual(review.item(self.db,1)["status"],"confirmed")
+        self.assertEqual(len(queries.detail(self.db,1)["history"]),1)
+
+    def test_single_queue_stays_independent_of_subsequent_filter_changes(self):
+        request=dict(status="pending",reviewQueue=True)
+        queue=queries.library(self.db,request)
+        self.assertEqual(queue["ids"],[2,1])
+        self.assertTrue(queue["autoNext"])
+        self.edit("class",[2],category="01")
+        self.assertEqual(queries.library(self.db,request)["ids"],[1])
+        self.assertEqual(queue["ids"],[2,1])
+        with self.assertRaises(ValueError):
+            queries.library(self.db,dict(status="hidden",reviewQueue=True))
+
     def test_ignore_scope(self):
         self.edit("ignore",[1])
         self.edit("exclude",[2])

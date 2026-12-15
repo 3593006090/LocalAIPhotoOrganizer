@@ -8,6 +8,7 @@ history.replaceState({taskView},'','/');
 const classes={'01':'照片','02':'截图','03':'插画','04':'学习资料','05':'其他'};
 const statusNames={pending:'待确认',confirmed:'已确认',ignored:'本次忽略',excluded:'永久排除'};
 const actions={class:'修改并确认分类',confirm:'确认当前分类',pending:'标为待确认',ignore:'本次忽略',exclude:'永久排除',restore:'恢复显示',add:'添加标签',remove:'移除标签',create:'新建标签',rename:'更名',merge:'合并标签',delete:'删除标签'};
+actions.reject='否认分类';
 const filter={page:0,pageSize:20,status:'',category:'',tag:'',q:''};
 let state,focus,serial=0,detailSerial=0,noticeTimer,searchTimer,busy=false;
 const selected=new Set(),photos=new Map();
@@ -160,7 +161,7 @@ async function refresh(){
   box.onclick=e=>e.stopPropagation();
   box.onchange=()=>{if(loadingPage||state!==r)return;if(box.checked)selected.add(id);else selected.delete(id);bulk()};
   card.onclick=()=>show(id);card.onkeydown=e=>{if(e.key==='Enter')show(id)};
-  card.append(row.status==='excluded'?el('p','已排除'):photo(id,id===focus),box,el('p',row.name),el('small',(classes[row.category]||'未分类')+' · '+statusNames[row.status]));cards.append(card);
+  card.append(row.status==='excluded'?el('p','已排除'):photo(id,id===focus),box,el('p',row.name),el('small',(classes[row.category]||'未分类')+' · '+(row.rejected?'已否认 · 待复核':statusNames[row.status])));cards.append(card);
   if(row.score!=null)card.append(el('small','相似度 '+row.score.toFixed(3),'match'));
   if(filter.fromDate||filter.toDate)card.append(el('small',row.day+' · '+row.dateSource));
  }
@@ -181,6 +182,10 @@ function clearFilters(){
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}
+function reviewStatus(row){
+ const last=row.history.find(r=>['reject','class','confirm','pending'].includes(r.action));
+ return row.status==='pending'&&last?.action==='reject'?'已否认 · 待复核':statusNames[row.status];
+}
 function historyLine(r){
  const describe=s=>{const v=JSON.parse(s);return v.status?[classes[v.category]||'未分类',statusNames[v.status],...v.tags].join(' · '):Object.values(v).join('、')};
  return el('p',new Date(r.created.replace(' ','T')+'Z').toLocaleString()+' '+actions[r.action]+'：'+describe(r.before_json)+' → '+describe(r.after_json));
@@ -213,7 +218,7 @@ async function show(id){
  const choice=el('select');options(choice,classes,'请选择主分类');choice.value=row.category||'';
  if(!preview)d.append(el('h3',row.name),photo(id,true));
  else d.querySelector('h3').textContent=row.name;
- d.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+statusNames[row.status]),
+ d.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+reviewStatus(row)),
  el('p',row.dateSource+' · '+(row.day||'未知')),button('查找相似图片',()=>similarTo(row),'similar'),
  el('h3','主分类'),choice,button('确认分类',()=>edit('class',[id],{category:choice.value}),'primary'),
  button('标为待确认',()=>edit('pending',[id])));

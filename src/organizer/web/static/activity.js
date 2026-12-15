@@ -70,6 +70,7 @@ function appendEntries(entries){
  else scrollLatest(prior>0);
 }
 function lockWrites(){
+ $('singleStart').disabled=busy||starting||loadingPage||!state?.items?.length||filter.status==='hidden';
  const selectors=['#ai','#organize','#backups','#settings','#manage','#characters','#duplicates',
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];

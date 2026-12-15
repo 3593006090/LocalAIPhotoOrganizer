@@ -11,13 +11,39 @@
 <button id="characters">OC 角色分组</button>
 <button id="duplicates">检查重复图片</button>
 <footer>仅本机访问 · 离线可用<br>审核操作不改变原图</footer></nav>
-<main><div class="line"><h1 id="title">全部图片</h1><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
+<main><div class="line"><h1 id="title">全部图片</h1><button id="singleStart" disabled class="primary">逐张审核</button><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
 <form id="find"><select id="mode" aria-label="搜索方式"><option value="name">文件名</option><option value="text">中文找图</option></select><input id="search" maxlength="120" placeholder="搜索文件名" type="search"><button class="primary" type="submit">搜索</button><button id="dates" type="button">日期</button></form>
 <p id="queryInfo" hidden></p>
 <div class="line"><button id="select">全选本页</button><select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
 <section id="grid"></section><div id="empty" hidden></div>
 <div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
 </main><aside id="detail"></aside></div>
+<template id="singleTemplate">
+ <dialog id="single" aria-label="逐张审核">
+  <div class="single-bar">
+   <b>逐张审核</b><span id="singleCount"></span>
+   <label><input type="checkbox" id="singleAuto">P / Q 后自动下一张</label>
+   <button id="singleClose">退出 <kbd>Esc</kbd></button>
+  </div>
+  <div class="single-stage">
+   <div id="singlePicture">正在准备图片…</div>
+   <button id="singlePrev" aria-label="上一张" title="上一张 ←">‹</button>
+   <button id="singleNext" aria-label="下一张" title="下一张 →">›</button>
+  </div>
+  <div class="single-info">
+   <div><b id="singleName"></b><span id="singleStatus"></span></div>
+   <span id="singleTags"></span>
+   <div id="singleMessage" role="status"></div>
+  </div>
+  <div class="single-bar single-actions">
+   <select id="singleClass" aria-label="当前主分类"></select>
+   <button id="singleYes" class="primary" aria-keyshortcuts="P"><kbd>P</kbd> 确认</button>
+   <button id="singleNo" aria-keyshortcuts="Q" title="否认当前分类，保留图片待复核"><kbd>Q</kbd> 否认</button>
+   <button id="singleTrash" aria-keyshortcuts="Delete"><kbd>Delete</kbd> 移至待删除</button>
+  </div>
+ </dialog>
+</template>
+<script defer src="/single.js"></script>
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">
  <div class="task-bar">
