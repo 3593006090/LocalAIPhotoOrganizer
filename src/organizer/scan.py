@@ -10,6 +10,7 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import psutil
+from PIL import UnidentifiedImageError
 
 from . import index, metadata, storage
 
@@ -163,6 +164,10 @@ def process(db, task, item, pool, deep, scope):
         db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
         return "unchanged"
     with path.open("rb") as stream:
+        if not old and path.suffix.lower() == ".mp4" and stream.peek(12)[4:12] in (
+            b"ftypisom", b"ftypmp41", b"ftypmp42", b"ftypavc1"
+        ):
+            return "video"
         digest = hashlib.file_digest(stream,"sha256").hexdigest()
     if same and old["sha256"] == digest:
         fmt=db.execute("SELECT format FROM versions WHERE id=?",(old["version"],)).fetchone()[0]
@@ -172,7 +177,18 @@ def process(db, task, item, pool, deep, scope):
             raise OSError("校验期间发生变化")
         db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
         return "verified"
-    result = pool.submit(metadata.read,path,deep).result(timeout=90)
+    try:
+        result = pool.submit(metadata.read,path,deep).result(timeout=90)
+    except UnidentifiedImageError as exc:
+        # Preserve valid images with unusual names and surface changes to indexed files.
+        if not old:
+            if path.name.lower() in {".ds_store", ".nomedia", ".database_uuid", "thumbs.db", "desktop.ini"}:
+                return "system_file"
+            if path.suffix.lower() == ".mp4":
+                return "video"
+            if any(part.lower() in {".gs_fs0", ".gs_fs6"} for part in path.parts):
+                return "unreadable_cache"
+        raise ValueError("无法识别图片，请检查文件是否完整或格式是否受支持") from exc
     if signature(path) != sig or local(path) != path:
         raise OSError("读取期间发生变化")
     chosen, event = index.match_file(db, old, path, sig, digest, scope, local)

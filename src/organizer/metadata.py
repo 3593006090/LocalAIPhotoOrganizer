@@ -67,7 +67,7 @@ def read(path,full_heif=True):
     else:
         with Image.open(path) as im:
             fmt, (width, height) = im.format, im.size
-            if fmt not in ("JPEG", "PNG", "WEBP", "GIF", "HEIF"):
+            if fmt not in ("JPEG", "MPO", "BMP", "PNG", "WEBP", "GIF", "HEIF"):
                 raise ValueError(f"不支持的格式 {fmt}")
             # HEIF exposes dimensions and EXIF without decompressing the primary image.
             # Pillow-Heif's verify() is a no-op, so full checks explicitly load pixels.

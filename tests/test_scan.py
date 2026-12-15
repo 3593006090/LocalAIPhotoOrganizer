@@ -145,6 +145,31 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT sha256 FROM files WHERE name='test.CR2'")[0][0],before)
         self.assertEqual(self.rows("PRAGMA foreign_key_check"),[])
 
+    def test_phone_folder(self):
+        from organizer.ai.frames import decode
+
+        cache = self.a/".gs_fs6"/"0"
+        cache.mkdir(parents=True)
+        for path in (cache/"0.jpg", self.a/".nomedia", self.a/".DS_Store", self.a/"broken.jpg"):
+            path.write_bytes(b"invalid")
+        (self.a/"clip.MP4").write_bytes(b"\x00\x00\x00\x18ftypisom")
+        image = Image.new("RGB", (24, 16), "red")
+        image.save(cache/"valid.jpg")
+        image.save(self.a/"renamed.mp4", "PNG")
+        image.save(self.a/"sample.bmp")
+        image.save(self.a/"multi.jpeg", "MPO", save_all=True,
+                   append_images=[Image.new("RGB", image.size, "blue")])
+        report = self.execute_scan()
+        self.assertEqual(report["counts"], {"new":4, "failed":1, "video":1,
+                         "system_file":2, "unreadable_cache":1}, report)
+        self.assertEqual(len(report["errors"]), 1)
+        for name, fmt in (("multi.jpeg", "MPO"), ("sample.bmp", "BMP")):
+            self.assertEqual(report["indexed_formats"][fmt], 1)
+            for preview in (True, False):
+                frames = decode({"format":fmt}, (self.a/name).read_bytes(), first_only=preview)
+                self.assertEqual(len(frames), 1)
+                self.assertGreater(frames[0].getpixel((0, 0))[0], 240)
+
     def test_incremental(self):
         one=self.sub/"a.png"
         two=self.b/"b.png"

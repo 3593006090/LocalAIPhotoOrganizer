@@ -425,7 +425,8 @@ async function reports(){
    more.ontoggle=async()=>{
     if(!more.open||more.children.length>1)return;
     const data=await api('report',{type,id:row.id});
-    const labels={new:'新增',unchanged:'无变化',updated:'更新',failed:'失败',pending:'待处理或待审核',cached:'复用结果',review:'需复核',moved:'位置变化',verified:'已校验',restored:'重新找到'};
+    const labels={new:'新增',unchanged:'无变化',updated:'更新',failed:'失败',pending:'待处理或待审核',cached:'复用结果',review:'需复核',moved:'位置变化',verified:'已校验',restored:'重新找到',
+      video:'跳过视频',system_file:'跳过系统文件',unreadable_cache:'跳过无法识别的缓存文件'};
     more.append(el('pre',Object.entries(data.counts).map(([k,v])=>(labels[k]||k)+' '+v).join('，')||'暂无统计'));
     if(type==='ai')more.append(el('p','主类建议 · '+Object.entries(data.classes).map(([k,v])=>k+' '+v).join('，')));
     if(type==='ai'&&data.counts.failed)more.append(button('仅重试失败图片',()=>analyzeTask(row.task,row.id),'write-action'));
