@@ -415,6 +415,30 @@ async function analyzeTask(task,retry=null){
  if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+(plan.lowUsage?'低占用模式':'标准模式')+'\n'+plan.roots.join('\n')+'\n复用已有结果并保存本地报告。不重新扫描目录，不修改原图。'))return;
  await startTask('ai/start',{...request,plan});
 }
+function reportErrors(parent,errors,labels){
+ if(!errors.length)return;
+ const pageSize=20, pages=Math.ceil(errors.length/pageSize);
+ const list=el('div'), counter=el('span');
+ let page=0;
+ const previous=button('上一页异常',()=>showPage(page-1));
+ const next=button('下一页异常',()=>showPage(page+1));
+ function showPage(index){
+  page=index;
+  previous.disabled=page===0;
+  next.disabled=page===pages-1;
+  counter.textContent=' '+(page+1)+' / '+pages+' ';
+  const start=page*pageSize;
+  list.replaceChildren();
+  for(const error of errors.slice(start,start+pageSize)){
+   const state=labels[error.state]||'其他异常';
+   const source=error.path||state+' · 版本 '+error.version;
+   list.append(el('p',source+' · '+error.reason));
+  }
+ }
+ if(pages>1)parent.append(previous,counter,next);
+ parent.append(list);
+ showPage(0);
+}
 async function reports(){
  const r=await api('reports'),d=modal('任务报告');
  for(const [type,title,items] of [['scan','扫描任务',r.tasks],['ai','本地 AI 分析',r.runs]]){
@@ -435,7 +459,7 @@ async function reports(){
      const result=await api('report/write',{id:row.id});
      more.append(el('pre','已保存 '+result.path));
     },'write-action'));
-    for(const e of data.errors)more.append(el('p',(e.path||'版本 '+e.version)+' · '+e.reason));
+    reportErrors(more,data.errors,labels);
     if(type==='scan'&&['running','paused','enumerating'].includes(row.state))more.append(button('结束未完成扫描',async()=>{if(confirm('保留已提交记录，取消剩余工作？')){await api('cancel',{id:row.id});reports()}},'write-action'));
     lockWrites();
    };

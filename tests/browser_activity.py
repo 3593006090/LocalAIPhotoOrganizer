@@ -19,7 +19,10 @@ def check():
         for i in range(6,32):
             Image.new("RGB",(64,64),(i*6,135,155)).save(src/f"item{i}.png")
         with storage.database(folder) as db:
-            scan.run(db,scan.plan([src],[],base/"target",folder),progress=lambda _:None)
+            result=scan.run(db,scan.plan([src],[],base/"target",folder),progress=lambda _:None)
+            with db:
+                db.executemany("INSERT INTO errors(task,path,stage,kind,reason) VALUES(?,?,'read','ValueError','无法识别')",
+                               [(result["task"],f"sample-{i}.jpg") for i in range(21)])
         with Server(folder) as server,sync_playwright() as pw:
             threading.Thread(target=server.serve_forever,daemon=True).start()
             browser=pw.chromium.launch(channel="msedge",headless=True)
@@ -64,6 +67,15 @@ def check():
                     expect(page.locator("#detail img")).to_have_attribute("alt","图片预览")
                     page.click("#reports")
                     expect(page.locator("#body")).to_contain_text("扫描任务")
+                    page.locator("dialog summary").filter(has_text="21 条异常").click()
+                    next_errors=page.get_by_role("button",name="下一页异常")
+                    expect(page.locator("#body")).to_contain_text("sample-0.jpg")
+                    expect(page.locator("#body")).not_to_contain_text("sample-20.jpg")
+                    next_errors.click()
+                    expect(next_errors).to_be_disabled()
+                    expect(page.locator("#body")).to_contain_text("sample-20.jpg")
+                    page.get_by_role("button",name="上一页异常").click()
+                    expect(page.locator("#body")).to_contain_text("sample-0.jpg")
                     page.click("#close")
                     expect(page.locator("#elapsed")).to_contain_text("已用")
                     bottom="() => {const e=document.getElementById('logLines'); return e.scrollHeight-e.clientHeight-e.scrollTop<2}"

@@ -14,6 +14,15 @@ from PIL import UnidentifiedImageError
 
 from . import index, metadata, storage
 
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".3gp", ".3g2"}
+SYSTEM_FILES = {".ds_store", ".nomedia", ".database_uuid", "thumbs.db", "desktop.ini"}
+
+
+def video_header(header):
+    if header[4:8] == b"ftyp":
+        return header[8:12] in {b"isom", b"mp41", b"mp42", b"avc1", b"qt  ", b"M4V "} or header[8:11] == b"3gp"
+    return (header.startswith(b"RIFF") and header[8:12] == b"AVI ") or header.startswith(b"\x1a\x45\xdf\xa3")
+
 
 def key(path):
     return os.path.normcase(str(path))
@@ -164,9 +173,7 @@ def process(db, task, item, pool, deep, scope):
         db.execute("UPDATE files SET last_task=? WHERE image=?", (task,old["image"]))
         return "unchanged"
     with path.open("rb") as stream:
-        if not old and path.suffix.lower() == ".mp4" and stream.peek(12)[4:12] in (
-            b"ftypisom", b"ftypmp41", b"ftypmp42", b"ftypavc1"
-        ):
+        if not old and path.suffix.lower() in VIDEO_SUFFIXES and video_header(stream.peek(12)[:12]):
             return "video"
         digest = hashlib.file_digest(stream,"sha256").hexdigest()
     if same and old["sha256"] == digest:
@@ -182,11 +189,11 @@ def process(db, task, item, pool, deep, scope):
     except UnidentifiedImageError as exc:
         # Preserve valid images with unusual names and surface changes to indexed files.
         if not old:
-            if path.name.lower() in {".ds_store", ".nomedia", ".database_uuid", "thumbs.db", "desktop.ini"}:
+            if path.name.lower() in SYSTEM_FILES:
                 return "system_file"
-            if path.suffix.lower() == ".mp4":
+            if path.suffix.lower() in VIDEO_SUFFIXES:
                 return "video"
-            if any(part.lower() in {".gs_fs0", ".gs_fs6"} for part in path.parts):
+            if path.suffix.lower() == ".jpg" and any(part.lower() in {".gs_fs0", ".gs_fs6"} for part in path.parts):
                 return "unreadable_cache"
         raise ValueError("无法识别图片，请检查文件是否完整或格式是否受支持") from exc
     if signature(path) != sig or local(path) != path:

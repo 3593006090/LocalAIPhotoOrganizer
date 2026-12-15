@@ -140,7 +140,7 @@ def results(db, run):
        LEFT JOIN ai_predictions p ON i.version=p.version AND p.pipeline=? AND p.run<=i.run
        LEFT JOIN categories c ON c.code=p.candidate
        WHERE i.run=? AND i.state!='failed' GROUP BY c.label""",(run_pipeline(db,run),run)))
-    problems=[dict(x) for x in db.execute(f"""SELECT version,
+    problems=[dict(x) for x in db.execute(f"""SELECT version,state,
         coalesce(nullif(reason,''),'未记录异常详情') reason FROM ai_items i
         WHERE run=? AND {ITEM_ERROR} ORDER BY version""",(run,))]
     return {"任务":run,"处理情况":counts,"主类建议":classes,"异常":problems,

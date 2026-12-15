@@ -170,6 +170,21 @@ class ScanTests(unittest.TestCase):
                 self.assertEqual(len(frames), 1)
                 self.assertGreater(frames[0].getpixel((0, 0))[0], 240)
 
+    def test_video_and_cache_rescan(self):
+        cache = self.a/".gs_fs0"
+        cache.mkdir()
+        (cache/"corrupt.png").write_bytes(b"bad")
+        (cache/"1.JPG").write_bytes(b"bad")
+        (self.a/"clip.MOV").write_bytes(b"\x00\x00\x00\x14ftypqt  ")
+        video = self.a/"renamed.avi"
+        Image.new("RGB", (16,16)).save(video, "WEBP")
+        counts = {"failed":1, "unreadable_cache":1, "video":1}
+        self.assertEqual(self.execute_scan()["counts"], dict(counts, new=1))
+        self.assertEqual(self.execute_scan()["counts"], dict(counts, unchanged=1))
+        video.write_bytes(b"RIFF1234AVI ")
+        self.assertEqual(self.execute_scan()["counts"], dict(counts, failed=2))
+        self.assertEqual(self.rows("SELECT state FROM files")[0][0], "failed")
+
     def test_incremental(self):
         one=self.sub/"a.png"
         two=self.b/"b.png"

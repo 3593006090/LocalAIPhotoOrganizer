@@ -157,7 +157,15 @@ class Jobs:
                 self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
                                       f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")
                 write(db,report["任务"],self.folder)
-                message="AI 打标签完成" if not report["异常"] else "AI 打标签有异常，请查看任务报告"
+                message="AI 打标签完成"
+                if report["异常"]:
+                    failed=counts.get("failed",0)
+                    review_count=counts.get("review",0)
+                    other=len(report["异常"])-failed-review_count
+                    message+=f" · 失败 {failed} 张 · 需复核 {review_count} 张"
+                    if other:
+                        message+=f" · 其他异常 {other} 张"
+                    message+=" · 请查看任务报告"
         except KeyboardInterrupt:
             message="AI 已暂停，重新选择该索引即可继续"
         except Exception as exc:

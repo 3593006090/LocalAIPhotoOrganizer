@@ -362,6 +362,7 @@ class Integration(unittest.TestCase):
             self.assertIn(f"共 {total} 张 · 异常 {errors} 张",output)
             if errors:
                 self.assertEqual(stats["errors"][0]["reason"],"未记录异常详情")
+                self.assertEqual(stats["errors"][0]["state"],"failed")
                 self.assertIn("旧版本",output)
                 self.assertIn("处理失败",output)
 
