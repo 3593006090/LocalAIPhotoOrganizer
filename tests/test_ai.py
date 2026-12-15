@@ -14,6 +14,21 @@ from organizer.ai import calibration,engine,models,repository as repo,rules,repo
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def preview_dng():
+    """Classic TIFF/DNG with a JPEG preview in a SubIFD, no decodable sensor data."""
+    import io
+    import struct
+    jpeg=io.BytesIO()
+    Image.new("RGB",(640,480),"red").save(jpeg,"JPEG")
+    data=jpeg.getvalue()
+    def directory(entries):
+        return (struct.pack("<H",len(entries))+
+                b"".join(struct.pack("<HHII",*e) for e in entries)+bytes(4))
+    return (b"II*\0\x08\0\0\0"+
+            directory([(330,4,1,38),(50706,1,4,0x0401)])+
+            directory([(259,3,1,7),(273,4,1,80),(279,4,1,len(data))])+data)
+
+
 def scores(label="01",furry=-5):
     values=[-14.]*len(rules.PROMPTS)
     values[list(rules.CLASSES).index(label)]=-6.
@@ -31,6 +46,18 @@ def fake():
 
 class RuleTests(unittest.TestCase):
     row=dict(width=120,height=100,model=None,make=None,capture_time=None)
+
+    def test_dng_retry_and_invalid_preview(self):
+        import io
+        from organizer.ai import frames
+        row=dict(path="old.dng",format="RAW",preview="libraw")
+        data=preview_dng()
+        self.assertEqual(frames.decode(row,data,edge=160)[0].size,(160,120))
+        with self.assertRaisesRegex(ValueError,"DNG"):
+            frames.decode(row,data[:-100])
+        rgb=io.BytesIO()
+        Image.new("RGB",(120,90),"green").save(rgb,"TIFF",tiffinfo={254:1,50706:b"\1\4\0\0"})
+        self.assertEqual(frames.decode(row,rgb.getvalue())[0].getpixel((0,0)),(0,128,0))
 
     def test_bounded_prefetch_order_and_close(self):
         from threading import Event
@@ -392,6 +419,25 @@ class Integration(unittest.TestCase):
             engine.execute(self.db,1,fake(),batch_size=1,progress=stop)
         self.assertEqual(self.db.execute("SELECT state FROM ai_runs").fetchone()[0],"interrupted")
         self.assertEqual(self.execute(fake())["处理情况"],{"cached":1,"pending":1})
+
+    def test_dng_subifd_tagging(self):
+        from organizer.ai import frames
+        from organizer.web.queries import render_preview
+        root=self.path.parent
+        path=root/"测试.DNG"
+        data=preview_dng()
+        path.write_bytes(data)
+        scan.run(self.db,scan.plan([root],[],self.base/"out",self.folder),progress=lambda _:None)
+        rows=[r for r in repo.images(self.db,2) if r["name"]==path.name]
+        self.assertEqual(len(rows),1)
+        row=rows[0]
+        self.assertEqual(row["format"],"RAW")
+        self.assertEqual(frames.read(row)[0].size,(448,336))
+        self.assertTrue(render_preview(row,data).startswith(b"\xff\xd8"))
+        engine.execute(self.db,2,fake(),progress=lambda _:None)
+        self.assertTrue(self.db.execute("SELECT 1 FROM image_tags WHERE version=?",
+                                        (row["version"],)).fetchone())
+        self.assertEqual(path.read_bytes(),data)
 
     def test_raw_and_gif(self):
         import shutil

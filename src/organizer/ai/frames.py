@@ -7,7 +7,7 @@ from threading import Lock
 import rawpy
 from PIL import Image, ImageOps
 
-from .. import scan
+from .. import dng, scan
 
 # At most 64 RGB previews of 448 x 448 (under 37 MiB). Never store EXIF or full images.
 _heif_previews=OrderedDict()
@@ -70,13 +70,21 @@ def decode(row,payload,*,first_only=False,edge=448):
     if row["format"]=="HEIF":
         return [_heif_frame(stream,row["sha256"],edge)]
     if row["format"]=="RAW":
-        with rawpy.imread(stream) as raw:
-            if row["preview"]=="embedded-jpeg":
-                stream=io.BytesIO(raw.extract_thumb().data)
-            else:
-                im=Image.fromarray(raw.postprocess(half_size=True))
+        if row["preview"]=="dng-jpeg":
+            return [dng.preview(stream,edge)]
+        try:
+            with rawpy.imread(stream) as raw:
+                if row["preview"]=="embedded-jpeg":
+                    with Image.open(io.BytesIO(raw.extract_thumb().data)) as thumb:
+                        im=ImageOps.exif_transpose(thumb).convert("RGB")
+                else:
+                    im=Image.fromarray(raw.postprocess(half_size=True))
                 im.thumbnail((edge,edge))
                 return [im]
+        except (rawpy.LibRawError,OSError,ValueError):
+            if not row["path"].lower().endswith(".dng"):
+                raise
+            return [dng.preview(stream,edge)]
     with Image.open(stream) as im:
         if first_only and im.format=="JPEG":
             # Let Pillow request a scaled JPEG decode before loading or rotating pixels.

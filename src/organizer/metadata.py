@@ -7,6 +7,8 @@ import pillow_heif
 import rawpy
 from PIL import Image
 
+from . import dng
+
 pillow_heif.register_heif_opener()
 RAW = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw"}
 warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -47,9 +49,17 @@ def raw_preview(raw):
 def read(path,full_heif=True):
     frames, preview, warning = [], None, None
     if path.suffix.lower() in RAW:
-        with rawpy.imread(str(path)) as raw:
-            fmt, width, height = "RAW", raw.sizes.width, raw.sizes.height
-            preview = raw_preview(raw)
+        fmt = "RAW"
+        try:
+            with rawpy.imread(str(path)) as raw:
+                width, height = raw.sizes.width, raw.sizes.height
+                preview = raw_preview(raw)
+        except (rawpy.LibRawError, OSError, ValueError):
+            if path.suffix.lower() != ".dng":
+                raise
+            with path.open("rb") as stream, dng.preview(stream) as im:
+                width, height = im.size
+                preview = "dng-jpeg"
         try:
             fields = raw_exif(path)
         except Exception as exc:
