@@ -9,6 +9,7 @@ const classes={'01':'照片','02':'截图','03':'插画','04':'学习资料','05
 const statusNames={pending:'待确认',confirmed:'已确认',ignored:'本次忽略',excluded:'永久排除'};
 const actions={class:'修改并确认分类',confirm:'确认当前分类',pending:'标为待确认',ignore:'本次忽略',exclude:'永久排除',restore:'恢复显示',add:'添加标签',remove:'移除标签',create:'新建标签',rename:'更名',merge:'合并标签',delete:'删除标签'};
 actions.reject='否认分类';
+actions.judgeTags='审核 AI 标签';
 const filter={page:0,pageSize:20,status:'',category:'',tag:'',q:''};
 let state,focus,serial=0,detailSerial=0,noticeTimer,searchTimer,busy=false;
 const selected=new Set(),photos=new Map();
@@ -188,7 +189,9 @@ function reviewStatus(row){
 }
 function historyLine(r){
  const describe=s=>{const v=JSON.parse(s);return v.status?[classes[v.category]||'未分类',statusNames[v.status],...v.tags].join(' · '):Object.values(v).join('、')};
- return el('p',new Date(r.created.replace(' ','T')+'Z').toLocaleString()+' '+actions[r.action]+'：'+describe(r.before_json)+' → '+describe(r.after_json));
+ const judgments=JSON.parse(r.after_json).judgments||[];
+ return el('p',new Date(r.created.replace(' ','T')+'Z').toLocaleString()+' '+actions[r.action]+'：'+describe(r.before_json)+' → '+describe(r.after_json)+
+  judgments.map(([name,value])=>' · '+(value?'确认':'否认')+'「'+name+'」').join(''));
 }
 function section(parent,name){
  const d=el('details');d.append(el('summary',name));parent.append(d);return d;

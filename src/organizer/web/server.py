@@ -96,6 +96,7 @@ class Server(ThreadingHTTPServer):
         self.search=GalleryReader(folder)
         self.previews=Previews(folder)
         self.authorizations=plans.Authorizations()
+        self.review_session=None
         self.token=secrets.token_urlsafe(32)
         with storage.database(folder) as db:
             review.upgrade(db,folder)
@@ -200,12 +201,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.route(db,data,state)
 
     def route(self,db,data,state):
+        if self.path=="/review/tags":
+            # One pre-review snapshot for a continuous session. An intervening
+            # writer or another session requires a fresh one.
+            continuing=self.server.review_session==(data.get("session"),data.get("revision"))
+            result=review.apply_tag_reviews(db,state.folder,data,continuing=continuing)
+            result["session"]=secrets.token_urlsafe(24)
+            self.server.review_session=(result["session"],result["revision"])
+            state.duplicate_result=None
+            state.activity.note("人工审核",f"已保存 {result['count']} 张图片的标签判定")
+            return result
         if self.path=="/review/options":
             if type(data.get("autoNext")) is not bool:
                 raise ValueError("无效的自动跳转设置")
+            size=data.get("batchSize")
+            if "batchSize" in data and (type(size)!=int or not 1<=size<=100):
+                raise ValueError("保存间隔请填写 1 至 100 的整数")
             with db:
                 config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
                 config["reviewAutoNext"]=data["autoNext"]
+                if size is not None:
+                    config["reviewBatchSize"]=size
                 db.execute("UPDATE review_settings SET config=?",(json.dumps(config),))
             return {"ok":True}
         if self.path=="/config":
@@ -261,6 +277,10 @@ class Handler(BaseHTTPRequestHandler):
             result=executor.execute(db,state.folder,plan)
             if plan["action"]=="trash":
                 result["revision"]=db.execute("SELECT revision FROM review_settings").fetchone()[0]
+                if result["errors"]:
+                    result["hiddenVersions"]=[v for v, in db.execute(
+                        "SELECT version FROM operations WHERE batch=? AND state IN ('done','registered')",
+                        (result["batch"],))]
             summary=result["message"] if "items" in plan else "操作结束，请查看结果"
             state.activity.note("文件整理",f"{label} · {summary}")
             return result

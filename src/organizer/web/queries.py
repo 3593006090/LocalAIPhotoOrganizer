@@ -107,8 +107,9 @@ def library(db,data,stats=None,matches=None,features=None):
         else:
             ids=[v for v, in db.execute("SELECT version FROM "+source+clause+" ORDER BY version DESC",args)]
         settings=db.execute("SELECT revision,config FROM review_settings").fetchone()
-        return dict(ids=ids,revision=settings["revision"],
-                    autoNext=bool(json.loads(settings["config"] or "{}").get("reviewAutoNext",True)))
+        config=json.loads(settings["config"] or "{}")
+        return dict(ids=ids,revision=settings["revision"],batchSize=config.get("reviewBatchSize",10),
+                    autoNext=bool(config.get("reviewAutoNext",True)))
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))
     offset=page*size
     columns="""SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns,
@@ -147,6 +148,7 @@ def library(db,data,stats=None,matches=None,features=None):
 def detail(db,version):
     obj=review.item(db,version)
     obj["tags"]=review.tags(db,version)
+    obj["aiTags"]=review.suggested_tags(db,version)
     obj["exif"]=dict(db.execute("SELECT * FROM exif WHERE version=?",(version,)).fetchone())
     obj["day"],obj["dateSource"]=dates.date_info(obj["capture_time"],obj["ctime_ns"],obj["mtime_ns"])
     obj["searchable"]=bool(db.execute("SELECT 1 FROM features WHERE version=? AND encoder=?",

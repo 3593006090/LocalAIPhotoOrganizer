@@ -133,6 +133,58 @@ def record(db,version,batch,action,before,after):
                (version,batch,action,json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
 
 
+def suggested_tags(db,version):
+    """Only positive AI suggestions, mapped to live names even after a human veto."""
+    return [dict(r) for r in db.execute("""
+        SELECT DISTINCT n.id,n.name,m.present FROM current_ai p
+        JOIN image_tags a ON a.version=p.version AND a.pipeline=p.pipeline
+        LEFT JOIN tag_routes r ON r.source=a.tag
+        JOIN names n ON n.id=coalesce(r.target,a.tag)
+        LEFT JOIN manual_tags m ON m.version=a.version AND m.tag=n.id
+        WHERE p.version=? AND a.decision='Y'
+          AND NOT EXISTS (SELECT 1 FROM oc_groups g WHERE g.tag=n.id)
+        ORDER BY n.name""",(version,))]
+
+
+def apply_tag_reviews(db,folder,data,*,continuing=False):
+    entries=data.get("entries")
+    if not isinstance(entries,list) or not 1<=len(entries)<=100:
+        raise ValueError("每次请保存 1 至 100 张图片")
+    revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
+    if data.get("revision")!=revision:
+        raise ValueError("图库已更新，请退出并刷新后重新审核")
+    checked={}
+    for entry in entries:
+        if not isinstance(entry,dict) or type(entry.get("version"))!=int:
+            raise ValueError("图片编号无效")
+        version=entry["version"]
+        row=item(db,version)
+        if version in checked or row["status"] not in ("confirmed","pending") or row["sha256"]!=entry.get("sha256"):
+            raise ValueError("图片重复、隐藏或内容已变化")
+        votes=entry.get("votes")
+        allowed={str(t["id"]):t for t in suggested_tags(db,version)}
+        if not isinstance(votes,dict) or not votes or any(
+                k not in allowed or type(v)!=bool for k,v in votes.items()):
+            raise ValueError("只能审核当前图片的 AI 标签")
+        frames.verify(row)
+        checked[version]=(row,[(allowed[k],v) for k,v in votes.items()])
+    if not continuing:
+        backup(db,folder)
+    batch=uuid4().hex
+    with db:
+        if not db.execute("UPDATE review_settings SET revision=revision+1 WHERE revision=?",(revision,)).rowcount:
+            raise ValueError("审核记录已变化")
+        for version,(row,choices) in checked.items():
+            frames.check(row)
+            before=snapshot(db,version)
+            db.executemany("INSERT OR REPLACE INTO manual_tags(version,tag,present) VALUES(?,?,?)",
+                           [(version,t["id"],value) for t,value in choices])
+            after=snapshot(db,version)
+            after["judgments"]=[[t["name"],value] for t,value in choices]
+            record(db,version,batch,"judgeTags",before,after)
+    return {"revision":revision+1,"count":len(checked)}
+
+
 def catalog(db):
     return dict(db.execute("SELECT id,name FROM names ORDER BY name"))
 

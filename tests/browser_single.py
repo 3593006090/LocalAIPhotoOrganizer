@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from statistics import median
+from unittest.mock import patch
 import tempfile
 import threading
 
@@ -9,6 +10,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright,expect
 
 from organizer import scan,storage
+from organizer.ai import repository
 from organizer.web import review
 from organizer.web.server import Server
 
@@ -37,48 +39,50 @@ def run(page,server,folder,src,target):
         assert page.locator("#single").evaluate(
             "d=>d.scrollWidth<=d.clientWidth&&d.scrollHeight<=d.clientHeight")
     assert page.locator("#singleTrash").bounding_box()["x"]>800
+    tags=page.locator("#singleTags")
+    count=page.locator("#singleCount")
+    pending=page.locator("#singlePending")
+    size=page.locator("#singleBatch")
+    expect(page.locator("#singleClass")).to_contain_text("照片")
+    expect(tags).to_contain_text("人物")
+    expect(tags).to_contain_text("风景")
+    expect(size).to_have_value("10")
+    def saved():
+        with storage.reader(folder) as db:
+            return db.execute("SELECT count(*) FROM reviews WHERE action='judgeTags'").fetchone()[0]
+    tags.get_by_text("风景",exact=False).click()
     page.keyboard.press("q")
     expect(name).to_have_text(names[9])
-    page.keyboard.press("p")
-    expect(page.locator("#singleCount")).to_have_text("11 / 24")
+    page.keyboard.press("e")
+    expect(count).to_have_text("11 / 24")
     page.keyboard.press("ArrowLeft")
-    expect(status).to_have_text("已确认")
+    expect(tags).to_contain_text("已确认")
     page.keyboard.press("ArrowLeft")
-    expect(status).to_contain_text("已否认")
+    expect(tags).to_contain_text("已否认")
+    expect(status).to_contain_text("待确认")
+    expect(pending).to_contain_text("2 / 10")
+    assert saved()==0
     auto.uncheck()
     expect(note).to_contain_text("已关闭")
-    page.select_option("#singleClass","03")
     page.keyboard.press("p")
-    expect(status).to_have_text("已确认")
+    expect(tags).to_contain_text("已确认")
     expect(name).to_have_text(names[8])
+    expect(pending).to_contain_text("2 / 10")
     page.keyboard.press("Escape")
     expect(page.locator("#single")).to_have_count(0)
-    expect(page.locator("#total")).to_have_text("共 22 张")
+    assert saved()==2
+    with storage.reader(folder) as db:
+        review.views(db)
+        v=db.execute("SELECT version FROM files WHERE name=?",(names[8],)).fetchone()[0]
+        assert review.snapshot(db,v)==dict(category="01",status="pending",tags=["风景"])
     page.reload()
     page.click("#singleStart")
     expect(page.locator("#singleYes")).to_be_enabled()
     expect(auto).not_to_be_checked()
     auto.check()
     expect(note).to_contain_text("已开启")
-    first=name.inner_text()
-    page.route("**/edit",lambda r:r.fulfill(status=400,json={"error":"模拟保存失败"}),times=1)
-    page.keyboard.press("p")
-    expect(note).to_have_text("模拟保存失败")
-    expect(name).to_have_text(first)
     held=[]
-    page.route("**/edit",lambda r:held.append(r),times=1)
-    with page.expect_request("**/edit"):
-        page.keyboard.down("q")
-    page.keyboard.down("q")
-    page.keyboard.press("p")
-    page.keyboard.up("q")
-    page.keyboard.press("Escape")
-    expect(name).to_have_text(first)
-    held[0].continue_()
-    expect(page.locator("#singleCount")).to_have_text("2 / 24")
-    with storage.reader(folder) as db:
-        assert db.execute("SELECT count(*) FROM reviews").fetchone()[0]==4
-    # Measure within the browser, from real keydown to replacement of the decoded picture.
+    page.route("**/review/tags",lambda r:held.append(r),times=1)
     page.evaluate("""()=>{
       window.latencies=[];
       let start;
@@ -86,34 +90,64 @@ def run(page,server,folder,src,target):
       new MutationObserver(()=>{if(start){latencies.push(performance.now()-start);start=null}})
         .observe(document.getElementById('singlePicture'),{childList:true});
     }""")
-    for i in range(3,13):
+    for i in range(1,11):
+        if i in (9,10):
+            page.click("#singleAll")
         page.keyboard.press("p")
-        expect(page.locator("#singleCount")).to_have_text(f"{i} / 24")
+        expect(count).to_have_text(f"{i+1} / 24")
+        if i==9:
+            assert not held and saved()==2
+    assert len(held)==1 and len(held[0].request.post_data_json["entries"])==10
     timings=page.evaluate("latencies")
     assert len(timings)==10
     print("P to decoded preview ms median",round(median(timings),1),"max",round(max(timings),1),flush=True)
+    page.keyboard.down("q")
+    page.keyboard.down("q")
+    page.keyboard.up("q")
+    expect(count).to_have_text("12 / 24")
+    held[0].continue_()
+    expect(pending).to_have_text("待保存 1 / 10 张")
+    assert saved()==12
+    size.fill("2")
+    size.press("Tab")
+    expect(note).to_contain_text("每 2 张保存")
+    page.route("**/review/tags",lambda r:r.fulfill(status=400,json={"error":"模拟保存失败"}),times=1)
+    page.keyboard.press("e")
+    expect(pending).to_contain_text("模拟保存失败")
+    assert saved()==12
+    page.click("#singleSave")
+    expect(pending).to_have_text("待保存 0 / 2 张")
+    assert saved()==14
     current=name.inner_text()
     path=src/current
     moved=target/"待删除"/current
     content=path.read_bytes()
-    page.once("dialog",lambda dialog:dialog.dismiss())
     page.keyboard.press("Delete")
-    expect(note).to_have_text("已取消移动")
+    expect(pending).to_have_text("待保存 1 / 2 张")
     assert path.exists() and not moved.exists()
-    page.once("dialog",lambda dialog:dialog.accept())
+    page.click("#singleSave")
+    page.get_by_text("取消移动",exact=True).click()
+    expect(pending).to_have_text("待保存 0 / 2 张")
+    assert path.exists() and not moved.exists()
+    page.keyboard.press("ArrowLeft")
+    expect(name).to_have_text(current)
     page.keyboard.press("Delete")
-    expect(note).to_contain_text("可在文件整理记录中撤销")
+    expect(count).to_have_text("14 / 24")
+    page.keyboard.press("p")
+    page.get_by_text("确认移动",exact=True).click()
+    expect(pending).to_have_text("待保存 0 / 2 张")
     assert moved.read_bytes()==content and not path.exists()
     expect(name).not_to_have_text(current)
-    # An external review must never be overwritten by this session.
     with storage.database(folder) as db:
         review.views(db)
         rev=db.execute("SELECT revision FROM review_settings").fetchone()[0]
         version=db.execute("SELECT version FROM files WHERE name=?",(name.inner_text(),)).fetchone()[0]
         review.apply(db,folder,dict(revision=rev,action="class",ids=[version],category="04"))
     page.keyboard.press("q")
-    expect(note).to_contain_text("内容已更新")
     page.click("#singleClose")
+    expect(pending).to_contain_text("图库已更新")
+    page.once("dialog",lambda d:d.accept())
+    page.click("#singleDiscard")
     expect(page.locator("#total")).to_have_text("共 23 张")
     page.click("#organize")
     page.locator("dialog summary").filter(has_text=current).first.click()
@@ -128,14 +162,28 @@ def run(page,server,folder,src,target):
     page.click("#singleStart")
     expect(name).to_have_text("00.jpg")
     expect(auto).to_be_checked()
-    page.keyboard.press("p")
-    expect(note).to_contain_text("请先选择主分类")
+    expect(size).to_have_value("2")
+    expect(page.locator("#singleClass")).to_contain_text("未分类")
     page.keyboard.press("q")
     expect(note).to_contain_text("最后一张")
     expect(name).to_have_text("00.jpg")
     expect(page.locator("#singleNext")).to_be_disabled()
     page.keyboard.press("Escape")
-    expect(cards).to_contain_text("已否认")
+    expect(page.locator("#single")).to_have_count(0)
+    expect(cards).to_contain_text("未分类 · 待确认")
+    page.click("#singleStart")
+    expect(page.locator("#singleTrash")).to_be_enabled()
+    with patch("organizer.organize.executor.execute_one",side_effect=PermissionError("test busy")):
+        page.keyboard.press("Delete")
+        page.click("#singleSave")
+        page.get_by_text("确认移动",exact=True).click()
+        expect(pending).to_contain_text("成功 0 项")
+    expect(name).to_have_text("00.jpg")
+    expect(count).to_have_text("1 / 1")
+    assert (src/"00.jpg").exists()
+    page.once("dialog",lambda d:d.accept())
+    page.click("#singleClose")
+    expect(page.locator("#single")).to_have_count(0)
     page.fill("#search","pq")
     page.keyboard.press("Delete")
     expect(page.locator("#single")).to_have_count(0)
@@ -158,6 +206,11 @@ def check():
             with db:
                 db.execute("UPDATE review_settings SET config=?",(json.dumps(plan),))
                 db.execute("INSERT INTO review_state(version,category) SELECT version,'01' FROM files WHERE name!='00.jpg'")
+                db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
+                for version,filename in db.execute("SELECT version,name FROM files"):
+                    ev=dict(primary="01",scores={"01":1},tags={"人物":["Y",4],"风景":["Y",2],"Furry":["N",-2]},
+                            reasons=["多个主类接近"] if filename=="00.jpg" else [],device=False)
+                    repository.save(db,1,version,ev)
         with Server(folder) as server,sync_playwright() as pw:
             threading.Thread(target=server.serve_forever,daemon=True).start()
             browser=pw.chromium.launch(channel="msedge",headless=True)

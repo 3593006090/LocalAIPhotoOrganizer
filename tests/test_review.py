@@ -41,6 +41,55 @@ class TestReview(unittest.TestCase):
         revision=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
         return review.apply(self.db,self.folder,dict(revision=revision,action=action,ids=ids or [],**kw))
 
+    def tag_batch(self):
+        entries=[]
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
+            for v in (1,2):
+                repository.save(self.db,1,v,dict(primary="01",scores={"01":2},reasons=[],
+                    tags={"人物":["Y",2],"风景":["Y",2],"漫画":["N",-2]}))
+                entries.append(dict(version=v,sha256=review.item(self.db,v)["sha256"],votes={"1":v==1}))
+        return dict(entries=entries,revision=0)
+
+    def test_tag_batch_independent_of_class_and_original_ai(self):
+        data=self.tag_batch()
+        self.edit("class",[1],category="04")
+        self.edit("custom",[2],names=["收藏"])
+        data["revision"]=2
+        result=review.apply_tag_reviews(self.db,self.folder,data)
+        self.assertEqual(result,dict(count=2,revision=3))
+        first,second=(queries.detail(self.db,v) for v in (1,2))
+        self.assertEqual((first["category"],first["status"]),("04","confirmed"))
+        self.assertEqual((second["category"],second["status"]),("01","pending"))
+        self.assertEqual({t["name"] for t in second["tags"]},{"风景","收藏"})
+        self.assertEqual({t["name"]:t["present"] for t in second["aiTags"]},{"人物":0,"风景":None})
+        self.assertEqual(first["history"][0]["batch"],second["history"][0]["batch"])
+        self.assertEqual(json.loads(second["history"][0]["after_json"])["judgments"],[["人物",False]])
+        with self.assertRaises(ValueError):
+            review.apply_tag_reviews(self.db,self.folder,data)
+
+    def test_bad_tag_batch_rejects_all(self):
+        data=self.tag_batch()
+        second=data["entries"][1]
+        for bad in (dict(votes={"3":True}),dict(votes={"2":1}),dict(votes={}),
+                    dict(sha256="wrong"),data["entries"][0]):
+            with self.assertRaises(ValueError):
+                review.apply_tag_reviews(self.db,self.folder,dict(revision=0,entries=[data["entries"][0],second|bad]))
+        Path(review.item(self.db,2)["path"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            review.apply_tag_reviews(self.db,self.folder,data)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM manual_tags").fetchone()[0],0)
+
+    def test_tag_batch_rollback_after_first_write(self):
+        data=self.tag_batch()
+        self.db.execute("""CREATE TEMP TRIGGER simulate_error BEFORE INSERT ON manual_tags
+            WHEN new.version=2 BEGIN SELECT RAISE(ABORT,'test'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            review.apply_tag_reviews(self.db,self.folder,data)
+        for table in ("manual_tags","reviews"):
+            self.assertEqual(self.db.execute("SELECT count(*) FROM "+table).fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT revision FROM review_settings").fetchone()[0],0)
+
     def test_batch_atomic_revision_and_backup(self):
         self.edit("class",[1],category="01")
         with self.assertRaises(ValueError):
