@@ -104,6 +104,12 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 .tag-tools{justify-content:space-between;margin-bottom:2px}
 #single .tag-tools button,#singleTags button{min-height:32px;padding:4px 9px;overflow-wrap:anywhere}
 #singleTags button[aria-pressed=true]{background:#e1f5ed;border-color:#14816a;color:#075143}
+#singleAdd{border-top:1px solid #dae5e1;margin-top:12px;padding-top:10px}
+#singleAdd>div{display:flex;gap:6px;align-items:center}
+#single #singleExisting,#single #singleCustom{width:100%;margin:6px 0 0;height:36px;min-height:36px;padding:5px 8px}
+#single #singleAddButton{flex:none;margin-top:6px;min-height:36px;padding:4px 12px}
+#singleAdded{flex-wrap:wrap;margin-top:6px}
+#singleAdded button.chip{min-height:30px;margin:0;overflow-wrap:anywhere}
 #singlePending{margin-top:14px;border-top:1px solid #dae5e1;padding-top:10px;color:#116c59;font-weight:600}
 #singlePending.error{color:#a73a2c}
 #singleMessage{min-height:23px;color:#41685e}

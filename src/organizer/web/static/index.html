@@ -40,6 +40,15 @@
    <span>点选要判定的标签，未选的保持原样。</span>
    <div id="singleTags"></div>
    <div id="singleOther"></div>
+   <div id="singleAdd">
+    <b>添加标签</b>
+    <select id="singleExisting" aria-label="选择已有标签"></select>
+    <div>
+     <input type="text" id="singleCustom" aria-label="自定义标签" placeholder="输入新标签名称" autocomplete="off">
+     <button id="singleAddButton" class="primary">添加</button>
+    </div>
+    <div id="singleAdded"></div>
+   </div>
    <div id="singlePending" role="status"></div>
    <button id="singleDiscard" hidden>放弃未保存的判定</button>
    <div id="singleMessage" role="status"></div>

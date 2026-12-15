@@ -162,27 +162,43 @@ def apply_tag_reviews(db,folder,data,*,continuing=False):
         if version in checked or row["status"] not in ("confirmed","pending") or row["sha256"]!=entry.get("sha256"):
             raise ValueError("图片重复、隐藏或内容已变化")
         votes=entry.get("votes")
+        names=entry.get("add",[])
+        if not isinstance(names,list) or len(names)>20:
+            raise ValueError("每张图一次最多补充 20 个标签")
+        names=[tag_name(name) for name in names]
         allowed={str(t["id"]):t for t in suggested_tags(db,version)}
-        if not isinstance(votes,dict) or not votes or any(
+        if not isinstance(votes,dict) or not (votes or names) or any(
                 k not in allowed or type(v)!=bool for k,v in votes.items()):
             raise ValueError("只能审核当前图片的 AI 标签")
         frames.verify(row)
-        checked[version]=(row,[(allowed[k],v) for k,v in votes.items()])
+        checked[version]=(row,[(allowed[k],v) for k,v in votes.items()],names)
     if not continuing:
         backup(db,folder)
     batch=uuid4().hex
+    added={}
     with db:
         if not db.execute("UPDATE review_settings SET revision=revision+1 WHERE revision=?",(revision,)).rowcount:
             raise ValueError("审核记录已变化")
-        for version,(row,choices) in checked.items():
+        for version,(row,choices,names) in checked.items():
             frames.check(row)
             before=snapshot(db,version)
+            if names:
+                ids=resolve_tags(db,names,batch)
+                if any(t["id"] in ids for t in suggested_tags(db,version)):
+                    raise ValueError("已有 AI 建议的标签请直接勾选并确认")
+                db.executemany("INSERT OR REPLACE INTO manual_tags(version,tag,present) VALUES(?,?,1)",
+                               [(version,tag) for tag in ids])
+                labels=catalog(db)
+                added[version]=[dict(id=tag,name=labels[tag],manual=1) for tag in ids]
             db.executemany("INSERT OR REPLACE INTO manual_tags(version,tag,present) VALUES(?,?,?)",
                            [(version,t["id"],value) for t,value in choices])
             after=snapshot(db,version)
             after["judgments"]=[[t["name"],value] for t,value in choices]
-            record(db,version,batch,"judgeTags",before,after)
-    return {"revision":revision+1,"count":len(checked)}
+            record(db,version,batch,"judgeTags" if choices else "custom",before,after)
+    result={"revision":revision+1,"count":len(checked)}
+    if added:
+        result["added"]=added
+    return result
 
 
 def catalog(db):

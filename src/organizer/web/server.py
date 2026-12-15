@@ -144,7 +144,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,{"error":"会话失效，请从启动窗口重新打开"})
         try:
             length=int(self.headers.get("Content-Length","0"))
-            if not 0<length<=65536:
+            # Up to 100 images with 20 additional Unicode tag names each.
+            if not 0<length<=(524288 if self.path=="/review/tags" else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):

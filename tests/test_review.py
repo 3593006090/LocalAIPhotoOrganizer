@@ -90,6 +90,29 @@ class TestReview(unittest.TestCase):
             self.assertEqual(self.db.execute("SELECT count(*) FROM "+table).fetchone()[0],0)
         self.assertEqual(self.db.execute("SELECT revision FROM review_settings").fetchone()[0],0)
 
+    def test_single_add_without_ai_and_reuse_in_batch(self):
+        self.edit("create",name="旅行")
+        entries=[dict(version=v,sha256=review.item(self.db,v)["sha256"],votes={},
+                      add=["旅行"," Beach ","beach"] if v==1 else ["BEACH"]) for v in (1,2)]
+        saved=review.apply_tag_reviews(self.db,self.folder,dict(entries=entries,revision=1))
+        self.assertEqual(len(saved["added"][1]),2)
+        self.assertEqual(set(review.catalog(self.db).values()),{"旅行","Beach"})
+        self.assertEqual(set(review.snapshot(self.db,1)["tags"]),{"旅行","Beach"})
+        self.assertEqual(review.snapshot(self.db,2),dict(category=None,status="pending",tags=["Beach"]))
+
+    def test_single_mixed_vote_and_custom_tag_rollback(self):
+        data=self.tag_batch()
+        data["entries"][0]["add"]=["新建"]
+        data["entries"][1]["add"]=["人物"]
+        with self.assertRaises(ValueError):
+            review.apply_tag_reviews(self.db,self.folder,data)
+        self.assertNotIn("新建",review.catalog(self.db).values())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM manual_tags").fetchone()[0],0)
+        data["entries"][1]["add"]=[]
+        review.apply_tag_reviews(self.db,self.folder,data)
+        self.assertIn("新建",review.snapshot(self.db,1)["tags"])
+        self.assertNotIn("人物",review.snapshot(self.db,2)["tags"])
+
     def test_batch_atomic_revision_and_backup(self):
         self.edit("class",[1],category="01")
         with self.assertRaises(ValueError):
