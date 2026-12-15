@@ -7,7 +7,7 @@ from time import monotonic
 
 import numpy as np
 
-from . import frames, prefetch, repository as repo, rules
+from . import frames, prefetch, repository as repo, tagging
 from .models import PIPELINE
 
 
@@ -20,7 +20,7 @@ def failure(db, run, row, exc, state="failed"):
         repo.mark(db,run,row["version"],state,reason[:300])
 
 
-def encode(db,run,model,batch):
+def encode(db,run,model,batch,selection):
     try:
         results=model.predict([frame for _,images in batch for frame in images])
         if len(results)!=sum(len(images) for _,images in batch):
@@ -28,7 +28,7 @@ def encode(db,run,model,batch):
     except Exception as exc:
         if len(batch)>1:
             for item in batch:
-                encode(db,run,model,[item])
+                encode(db,run,model,[item],selection)
         else:
             failure(db,run,batch[0][0],exc)
         return
@@ -39,7 +39,7 @@ def encode(db,run,model,batch):
         try:
             scores,vectors=zip(*subset)
             flat=any(max(hi-lo for lo,hi in im.getextrema())<4 for im in images)
-            evidence=rules.suggest(scores,row,flat)
+            evidence=selection.suggest(scores,row,flat)
             vector=np.mean(vectors,axis=0)
             norm=np.linalg.norm(vector)
             if not np.isfinite(norm) or norm<=0:
@@ -65,14 +65,16 @@ def batch_status(stage,count,total,started):
     return f"{stage}已检查 {count}/{total} 张 · {speed:.1f} 张/秒{eta}"
 
 
-def first_pass(db, task, retry, run, model, size, progress, total, workers):
-    items=((row,row["cached_evidence"] or row["old_evidence"]) for row in repo.images(db,task,retry,cached=True))
+def first_pass(db, task, retry, run, model, size, progress, total, workers,selection,force):
+    source=repo.images(db,task,retry,cached=not force,tag_key=selection.key)
+    items=((row,None if force else row["cached_evidence"] or row["old_evidence"]) for row in source)
     count=0
     started=monotonic()
     with closing(prefetch.batches(items,size,workers)) as groups:
         for rows in groups:
             if total is not None:
-                progress(f"正在读取图片并核验缓存 · 本批第 {count+1}–{count+len(rows)} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
+                action="正在读取图片并强制重新识别" if force else "正在读取图片并核验缓存"
+                progress(f"{action} · 本批第 {count+1}–{count+len(rows)} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
             batch=[]
             for row,prev,future in rows:
                 try:
@@ -80,7 +82,7 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers):
                     if prev:
                         frames.check(row)
                         evidence=json.loads(prev)
-                        waiting=not (row["reviewed"] or row["old_second"]) and evidence["reasons"]
+                        waiting=evidence.get("needsTags") or (not (row["reviewed"] or row["old_second"]) and evidence["reasons"])
                         with db:
                             if row["old_evidence"]:
                                 second=json.loads(row["old_second"]) if row["old_second"] else None
@@ -93,15 +95,15 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers):
             if batch:
                 if total is not None:
                     progress(f"正在用本地模型分类并生成标签 · 本批 {len(batch)} 张 · 首张 {batch[0][0]['name']}")
-                encode(db,run,model,batch)
+                encode(db,run,model,batch,selection)
             count+=len(rows)
             detail=device_info(model) if batch else " · 核验缓存或跳过"
             progress(batch_status("第一轮",count,total,started)+detail)
 
 
-def review_batch(db,run,model,batch):
+def review_batch(db,run,model,batch,selection):
     grouped=None
-    if (len(batch)>1 and all(len(images)==1 for _,images,_,_ in batch)
+    if (len(batch)>1 and all(len(images)==1 and ev["reasons"] for _,images,ev,_ in batch)
             and not getattr(model,"group_disabled",False)
             and callable(getattr(model,"predict_group",None))):
         try:
@@ -112,7 +114,11 @@ def review_batch(db,run,model,batch):
             logging.info("转为逐张复判 %s",exc)
     for i,(row,images,evidence,boundary) in enumerate(batch):
         try:
-            second=grouped[i] if grouped else model.predict(images,vl="boundary" if boundary else True)
+            second=None
+            if evidence["reasons"]:
+                second=grouped[i] if grouped else model.predict(images,vl="boundary" if boundary else True)
+            if evidence.get("needsTags"):
+                selection.refine(model,images,evidence)
         except Exception as exc:
             failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
             continue
@@ -125,7 +131,7 @@ def review_batch(db,run,model,batch):
     return grouped is not None
 
 
-def second_pass(db,task,retry,run,model,size,progress,show_steps,workers):
+def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selection):
     total=None
     if show_steps:
         total=db.execute("SELECT count(*) FROM ai_items WHERE run=? AND state='second'",(run,)).fetchone()[0]
@@ -136,11 +142,13 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers):
     started=monotonic()
     items=((row,None) for row in repo.images(db,task,retry,cached=True,second_run=run))
     count=0
-    review_size=1 if workers==1 else (4 if size>=8 else min(size,2))
+    review_size=1 if workers==1 or selection.model=="qwen" else (4 if size>=8 else min(size,2))
     with closing(prefetch.batches(items,review_size,workers)) as groups:
         for rows in groups:
             if show_steps:
-                progress(f"正在复判第 {count+1}–{count+len(rows)} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
+                action="Qwen 正在看图选标签 · " if selection.model=="qwen" else "正在复判"
+                position=str(count+1) if len(rows)==1 else f"{count+1}–{count+len(rows)}"
+                progress(f"{action}第 {position} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
             batch=[]
             for row,_,future in rows:
                 try:
@@ -149,24 +157,28 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers):
                     batch.append((row,future.result(),evidence,boundary))
                 except Exception as exc:
                     failure(db,run,row,exc)
-            grouped=review_batch(db,run,model,batch)
+            grouped=review_batch(db,run,model,batch,selection)
             count+=len(rows)
             mode=f"{len(batch)} 张并行" if grouped else "单张"
             detail=mode+device_info(model) if batch else "读取失败"
             progress(batch_status("复判",count,total,started)+" · "+detail)
 
 
-def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False):
+def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False,
+            *,tag_model="siglip",use_custom=True,force=False):
     repo.select_task(db,task)
-    config=json.dumps(dict(pipeline=PIPELINE,batch=batch_size,budget=model.budget,retry=retry,low_usage=low_usage))
+    selection=tagging.snapshot(db,tag_model,use_custom)
+    model.extra_prompts=selection.prompts()
+    config=json.dumps(dict(pipeline=PIPELINE,batch=batch_size,budget=model.budget,retry=retry,low_usage=low_usage,
+                           tagModel=tag_model,customCount=len(selection.custom),useCustom=use_custom,force=force))
     with db:
         db.execute("UPDATE ai_runs SET state='interrupted' WHERE state='running'")
         run=db.execute("INSERT INTO ai_runs(task,config,state) VALUES(?,?,'running')",
                        (task,config)).lastrowid
     try:
         workers=1 if low_usage else 2
-        first_pass(db,task,retry,run,model,batch_size,progress,total,workers)
-        second_pass(db,task,retry,run,model,batch_size,progress,total is not None,workers)
+        first_pass(db,task,retry,run,model,batch_size,progress,total,workers,selection,force)
+        second_pass(db,task,retry,run,model,batch_size,progress,total is not None,workers,selection)
         report=repo.results(db,run)
         state="partial" if report["异常"] else "done"
     except BaseException:

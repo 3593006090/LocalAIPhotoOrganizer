@@ -112,20 +112,33 @@ def check_cancelled_task(page,folder,config):
         task=scan.run(db,config,limit=3,progress=lambda _:None)["task"]
         storage.cancel(db,task)
     page.once("dialog",lambda dialog:dialog.accept())
-    with patch("organizer.ai.models.Models",return_value=fake()) as create:
+    model=fake()
+    model.predict_tags.return_value=set()
+    with patch("organizer.ai.models.Models",return_value=model) as create:
         page.click("#ai")
+        expect(page.locator("#tagModel")).to_have_value("siglip")
+        page.select_option("#tagModel","qwen")
+        page.check("#forceTags")
         expect(page.locator("#tagProfile")).to_have_value("standard")
         page.select_option("#tagProfile","light")
         expect(page.locator("#body")).to_contain_text("已取消，仅已保存部分")
         page.get_by_text(f"预览打标签 #{task}",exact=True).click()
         expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
         create.assert_called_once_with(4608,cpu_threads=2)
+        assert model.predict_tags.call_count==3
         for message in ("低占用模式","正在读取图片","第一轮已检查 3/3","正在生成本地审核报告"):
             expect(page.locator("#logLines")).to_contain_text(message)
     with storage.reader(folder) as db:
         assert db.execute("SELECT count(*) FROM ai_items WHERE state='pending'").fetchone()[0]==3
         config=json.loads(db.execute("SELECT config FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()[0])
-        assert config["low_usage"] and config["batch"]==2
+        assert config["low_usage"] and config["batch"]==2 and config["force"]
+        assert config["tagModel"]=="qwen"
+    page.click("#ai")
+    expect(page.locator("#tagModel")).to_have_value("qwen")
+    expect(page.locator("#forceTags")).not_to_be_checked()
+    expect(page.locator("#body")).to_contain_text("可复用 3 张")
+    page.check("#forceTags")
+    expect(page.locator("#body")).not_to_contain_text("可复用 3 张")
 
 
 def check():

@@ -10,7 +10,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import storage
-from ..ai import repository
 from ..organize import plans,executor
 from ..search import exports
 from ..oc import service as characters
@@ -228,9 +227,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
         if self.path=="/ai/tasks":
-            return repository.indexed_tasks(db)
+            return jobs.ai_tasks(db,data)
         if self.path=="/ai/preview":
-            return jobs.ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False))
+            return jobs.preview_ai(db,data)
         if self.path=="/report/write":
             from ..ai.report import write
             run=data.get("id")

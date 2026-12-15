@@ -125,3 +125,5 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
  #single button{padding:6px}
  #single label{font-size:12px}
 }
+dialog .tag-option{display:flex;align-items:center;gap:8px;color:#1d3434;font-size:14px;margin:12px 0 4px;cursor:pointer}
+dialog .tag-option input{width:17px;height:17px;margin:0;accent-color:#116c59}

@@ -240,6 +240,7 @@ async function show(id){
   if(evidence.disputed?.length)d.append(el('p','不同帧的判断冲突，以下标签留待审核 · '+evidence.disputed.join('、')));
   d.append(el('p','主类置信度：'+confidence(row.confidence)));
   const why=section(d,'判断依据与各标签置信度');
+  why.append(el('p','标签模型 · '+(evidence.needsTags?'Qwen 尚未完成，暂显示 SigLIP 2 建议':tagModels[evidence.tagModel]||'SigLIP 2')));
   why.append(el('p',evidence.reasons.join('、')||'视觉候选分差较大'),el('p',evidence.device?'有设备信息':'无设备信息'));
   if(row.second){const [code,f]=JSON.parse(row.second);why.append(el('p','复判：'+(classes[code]||'未知')+' · 兽人'+({Y:'是',N:'否',U:'未知'}[f])))}
   for(const t of row.predictions)why.append(el('p',t.name+' · '+({Y:'是',N:'否',U:'未知'}[t.decision])+' · '+confidence(t.confidence)));
@@ -387,32 +388,70 @@ function settings(){
 }
 $('settings').onclick=settings;
 let lowUsage=false;
+const tagModels={siglip:'SigLIP 2 · 快速匹配',qwen:'Qwen3-VL 2B · 逐张看图选标签'};
+function tagOption(id,title,checked){
+ const label=el('label',null,'tag-option'),box=el('input');
+ box.id=id;box.type='checkbox';box.checked=checked;
+ label.append(box,title);
+ return label;
+}
 $('ai').onclick=async()=>{
- const tasks=await api('ai/tasks'),d=modal('AI 打标签');
- if(!tasks.length){
+ const initial=await api('ai/tasks'),d=modal('AI 打标签');
+ if(!initial.tasks.length){
   d.append(el('p','还没有可打标签的图片。请先完成索引，或检查图片是否被忽略或排除。'),button('目录设置',settings));
   return;
  }
- d.append(el('p','选择已保存的索引。已取消任务只包含取消前成功保存的图片。已有结果会复用，人工修改会保留。'));
+ const model=el('select'),modelLabel=el('label','标签模型'),hint=el('p');
+ model.id=modelLabel.htmlFor='tagModel';
+ options(model,tagModels);model.value=initial.tagModel;
+ d.append(modelLabel,model,hint,tagOption('useCustom','参考自定义标签（'+initial.customCount+' 个）',initial.useCustom),
+  el('small',initial.examples.length?initial.examples.join('、')+(initial.customCount>5?' 等':''):'可先到“自定义标签管理”添加食物等可见内容。'),
+  tagOption('forceTags','强制重新打标签（仅本次）',false),
+  el('p','强制重打会重新读取所选索引中的每张可用图片。人工分类和标签判定始终保留。'));
+ const custom=$('useCustom'),force=$('forceTags');
  const profile=el('select');
  profile.id='tagProfile';
- options(profile,{standard:'标准 · 首轮 8 张，复判最多 4 张',light:'低占用 · 首轮 2 张，逐张复判'});
+ options(profile,{standard:'标准 · 首轮每批 8 张',light:'低占用 · 首轮每批 2 张，减少 CPU 线程'});
  profile.value=lowUsage?'light':'standard';
  profile.onchange=()=>{lowUsage=profile.value==='light'};
  const label=el('label','运行模式');label.htmlFor=profile.id;
- d.append(label,profile,el('small','同时使用其他软件时可选低占用。减少并行处理，任务可能更久。'));
- for(const row of tasks){
-  const when=new Date(row.started.replace(' ','T')+'Z').toLocaleString();
-  const suffix={partial:' · 部分异常',cancelled:' · 已取消，仅已保存部分'}[row.state]||'';
-  d.append(el('h3','索引 #'+row.task+' · '+when+suffix),
-   el('pre',row.roots.join('\n')),el('p','共 '+row.total+' 张 · 待处理 '+row.pending+' 张 · 可复用 '+(row.total-row.pending)+' 张'),
-   button('预览打标签 #'+row.task,()=>analyzeTask(row.task),row.pending?'primary':''));
+ const list=el('div');
+ d.append(label,profile,list);
+ let data=initial,requestId=0;
+ function draw(){
+  hint.textContent=model.value==='qwen'?'逐张判断普通内容标签，耗时较长。自定义标签越多，处理越慢。':'按画面与标签名称的相似度匹配。疑难分类仍由 Qwen 复判。';
+  list.replaceChildren();
+  for(const row of data.tasks){
+   const when=new Date(row.started.replace(' ','T')+'Z').toLocaleString();
+   const suffix={partial:' · 部分异常',cancelled:' · 已取消，仅已保存部分'}[row.state]||'';
+   const pending=force.checked?row.total:row.pending;
+   list.append(el('h3','索引 #'+row.task+' · '+when+suffix),
+    el('pre',row.roots.join('\n')),el('p','共 '+row.total+' 张 · 待处理 '+pending+' 张 · 可复用 '+(row.total-pending)+' 张'),
+    button('预览打标签 #'+row.task,()=>analyzeTask(row.task,null,{tagModel:data.tagModel,useCustom:data.useCustom,force:force.checked}),pending?'primary':''));
+  }
  }
+ model.onchange=custom.onchange=async()=>{
+  const id=++requestId;
+  list.textContent='正在核对已有结果…';force.disabled=true;
+  let result;
+  try{result=await api('ai/tasks',{tagModel:model.value,useCustom:custom.checked})}
+  catch(error){
+   if(id!==requestId)return;
+   model.value=data.tagModel;custom.checked=data.useCustom;force.disabled=false;draw();
+   throw error;
+  }
+  if(id!==requestId)return;
+  data=result;force.disabled=false;draw();
+ };
+ force.onchange=draw;
+ draw();
 };
-async function analyzeTask(task,retry=null){
- const request={task,retry,lowUsage};
+async function analyzeTask(task,retry=null,settings={}){
+ const request={task,retry,lowUsage,...settings};
  const plan=await api('ai/preview',request);
- if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+(plan.lowUsage?'低占用模式':'标准模式')+'\n'+plan.roots.join('\n')+'\n复用已有结果并保存本地报告。不重新扫描目录，不修改原图。'))return;
+ const reuse=plan.force?'强制重新打标签，跳过所有识别缓存。':'仅复用模型和候选标签一致的结果。';
+ if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+tagModels[plan.tagModel]+' · '+(plan.lowUsage?'低占用模式':'标准模式')+
+  '\n参考 '+plan.customCount+' 个自定义标签。'+reuse+'\n'+plan.roots.join('\n')+'\n保留人工修改并保存本地报告，不修改原图。'))return;
  await startTask('ai/start',{...request,plan});
 }
 function reportErrors(parent,errors,labels){

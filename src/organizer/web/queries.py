@@ -155,8 +155,9 @@ def detail(db,version):
     obj["searchable"]=bool(db.execute("SELECT 1 FROM features WHERE version=? AND encoder=?",
                                       (version,vectors.ENCODER)).fetchone())
     obj["history"]=[dict(r) for r in db.execute("SELECT * FROM reviews WHERE version=? ORDER BY id DESC",(version,))]
-    obj["predictions"]=[dict(r) for r in db.execute("""SELECT t.name,a.decision,a.confidence FROM image_tags a
-        JOIN tags t ON a.tag=t.id WHERE a.version=? AND a.pipeline=?""",(version,obj["pipeline"]))]
+    obj["predictions"]=[dict(r) for r in db.execute("""SELECT n.name,a.decision,a.confidence FROM image_tags a
+        LEFT JOIN tag_routes r ON r.source=a.tag JOIN names n ON n.id=coalesce(r.target,a.tag)
+        WHERE a.version=? AND a.pipeline=?""",(version,obj["pipeline"]))]
     return obj
 
 

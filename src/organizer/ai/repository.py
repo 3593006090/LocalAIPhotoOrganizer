@@ -5,7 +5,8 @@ import sqlite3
 from uuid import uuid4
 
 from .models import ENCODER, PIPELINE, PREVIOUS_PIPELINE
-from .rules import combine
+from .rules import combine, custom_matches
+from . import tagging
 from ..organize import IN_TRASH
 
 
@@ -51,15 +52,18 @@ def visible(db):
     return _VISIBLE+" AND NOT "+IN_TRASH
 
 
-def indexed_tasks(db):
+def indexed_tasks(db,selection=None):
     """List eligible batches from SQLite only, including older independent roots."""
+    selection=selection or tagging.snapshot(db)
     counts=db.execute("""WITH batches AS (SELECT f.last_task AS task,count(*) AS total,
-        sum(CASE WHEN p.version IS NULL OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
+        sum(CASE WHEN p.version IS NULL OR coalesce(json_extract(p.evidence,'$.tagKey'),'')!=?
+                 OR json_extract(p.evidence,'$.needsTags')
+                 OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
                  THEN 1 ELSE 0 END) AS pending""" + _SOURCES + """
         LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?
         WHERE f.state='online'""" + visible(db) + """ GROUP BY f.last_task)
         SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
-        WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(PIPELINE,))
+        WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(selection.key,PIPELINE))
     return [dict(task=r["task"],total=r["total"],pending=r["pending"],started=r["started"],
                  roots=json.loads(r["plan"])["roots"],state=r["state"]) for r in counts]
 
@@ -79,7 +83,7 @@ def image_count(db,task,retry=None):
     return db.execute("SELECT count(*)"+_SOURCES+where,params).fetchone()[0]
 
 
-def images(db,task,retry=None,*,cached=False,second_run=None):
+def images(db,task,retry=None,*,cached=False,second_run=None,tag_key=""):
     where,params=_selection(db,task,retry)
     fields="SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time"
     source=_SOURCES
@@ -88,12 +92,16 @@ def images(db,task,retry=None,*,cached=False,second_run=None):
         source+=" LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?"
         params.insert(0,PIPELINE)
         if second_run is None:
+            source+=" AND coalesce(json_extract(p.evidence,'$.tagKey'),'')=?"
+            params.insert(1,tag_key)
             # Still images use identical first-pass evidence and prompts in
             # rules 3 and 4. GIFs need fresh per-frame tag scores.
             fields+=",old.evidence AS old_evidence,old.second AS old_second"
             source+=""" LEFT JOIN ai_predictions old ON p.version IS NULL
-                AND old.version=f.version AND old.pipeline=? AND upper(v.format)!='GIF'"""
-            params.insert(1,PREVIOUS_PIPELINE)
+                AND old.version=f.version AND old.pipeline=? AND upper(v.format)!='GIF'
+                AND NOT EXISTS (SELECT 1 FROM ai_predictions newer
+                    WHERE newer.version=f.version AND newer.pipeline=?)"""
+            params[2:2]=[None if tag_key else PREVIOUS_PIPELINE,PIPELINE]
     if second_run is not None:
         where+=" AND f.version IN (SELECT version FROM ai_items WHERE run=? AND state='second')"
         params.append(second_run)
@@ -113,15 +121,19 @@ def save(db, run, version, evidence, vector=None, second=None):
                    (version,ENCODER,len(vector),vector.astype("<f4").tobytes()))
     db.execute("""INSERT INTO ai_predictions VALUES(?,?,?,?,?,NULL,'pending',?,?,?)
        ON CONFLICT(version,pipeline) DO UPDATE SET run=excluded.run,candidate=excluded.candidate,
-       main_score=excluded.main_score,description=excluded.description,second=excluded.second""",
+       main_score=excluded.main_score,description=excluded.description,second=excluded.second,
+       evidence=excluded.evidence,confidence=NULL,status='pending'""",
        (version,PIPELINE,run,main,score,description,json.dumps(evidence,ensure_ascii=False),
         json.dumps(second) if second else None))
+    db.execute("DELETE FROM image_tags WHERE version=? AND pipeline=?",(version,PIPELINE))
     for name,(decision,raw) in tags.items():
         db.execute("INSERT OR IGNORE INTO tags(name) VALUES(?)",(name,))
-        db.execute("""INSERT INTO image_tags SELECT ?,?,id,?,?,NULL,'pending' FROM tags WHERE name=?
-            ON CONFLICT(version,pipeline,tag) DO UPDATE SET decision=excluded.decision,score=excluded.score""",
+        db.execute("""INSERT INTO image_tags SELECT ?,?,id,?,?,NULL,'pending' FROM tags WHERE name=?""",
             (version,PIPELINE,decision,raw,name))
-    mark(db,run,version,"second" if evidence["reasons"] and not second else "pending")
+    db.executemany("INSERT INTO image_tags VALUES(?,?,?,'Y',?,NULL,'pending')",
+                   [(version,PIPELINE,tag,raw) for tag,_,raw in custom_matches(evidence)])
+    waiting=evidence.get("needsTags") or (evidence["reasons"] and not second)
+    mark(db,run,version,"second" if waiting else "pending")
 
 
 def run_pipeline(db,run):

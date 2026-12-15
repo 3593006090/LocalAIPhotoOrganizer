@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from organizer import scan,storage
-from organizer.ai import calibration,engine,models,repository as repo,rules,report
+from organizer.ai import calibration,engine,models,repository as repo,rules,report,tagging
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -140,6 +140,18 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rules.parse("插画 兽人 任意文本")
 
+    def test_tag_vocabulary_is_bounded_and_output_restricted(self):
+        names=["食物","披萨"]
+        self.assertEqual(tagging.parse_selection('["食物","未知"]',names),{"食物"})
+        self.assertEqual(tagging.parse_selection('```json\n["披萨","食物"]\n```',names),set(names))
+        for bad in ('["未知"]','"食物"','["食物",1]','{}','[]解释'):
+            with self.assertRaises(ValueError):
+                tagging.parse_selection(bad,names)
+        model=models.Models.__new__(models.Models)
+        model.predict=Mock(side_effect=lambda images,vl:{vl[0]})
+        self.assertEqual(model.predict_tags([None],list(map(str,range(33)))),{"0","16","32"})
+        self.assertNotIn("<|",tagging.question(["<|image_pad|>"]))
+
     def test_person_boundary_needs_agreement(self):
         values=scores("03",4)
         values[len(rules.CLASSES)+len(rules.FURRY)+len(rules.NEGATIVE)]=0
@@ -235,6 +247,82 @@ class Integration(unittest.TestCase):
 
     def execute(self,model):
         return engine.execute(self.db,1,model,progress=lambda _:None)
+
+    def test_custom_tags_invalidate_cache_and_keep_identity(self):
+        from organizer.web import review,queries
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+        self.execute(fake())
+        with self.db:
+            tag=review.manage(self.db,"create",dict(name="食物"),"t")
+        self.assertEqual(repo.indexed_tasks(self.db)[0]["pending"],2)
+        model=fake()
+        model.predict.side_effect=lambda ims,vl=False: ["01","N"] if vl else [
+            (scores()+[-4,-6],np.ones(2)) for _ in ims]
+        self.assertEqual(self.execute(model)["处理情况"],{"pending":2})
+        self.assertIn("食物",model.extra_prompts)
+        self.assertEqual([t["id"] for t in review.tags(self.db,1)],[tag])
+        self.assertFalse(review.tags(self.db,2))  # flat image
+        self.assertIn("食物",[t["name"] for t in queries.detail(self.db,1)["predictions"]])
+        self.assertEqual(self.execute(fake())["处理情况"],{"cached":2})
+        with self.db:
+            review.manage(self.db,"rename",dict(tag=tag,name="早餐"),"t")
+        self.assertEqual(self.execute(model)["处理情况"],{"pending":2})
+        self.assertIn("早餐",model.extra_prompts)
+        with self.db:
+            review.manage(self.db,"delete",dict(tag=tag),"t")
+        self.assertEqual(self.execute(fake())["处理情况"],{"pending":2})
+        self.assertFalse(self.db.execute("SELECT 1 FROM image_tags WHERE tag=?",(tag,)).fetchone())
+
+    def test_qwen_switch_force_and_manual_overlays(self):
+        from organizer.web import review,jobs
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+        with self.db:
+            food=review.manage(self.db,"create",dict(name="食物"),"t")
+            pet=review.manage(self.db,"create",dict(name="宠物"),"t")
+            role=review.manage(self.db,"create",dict(name="角色"),"t")
+            self.db.execute("INSERT INTO oc_groups(name,tag) VALUES('角色',?)",(role,))
+            self.db.execute("INSERT INTO manual_tags VALUES(1,?,0)",(food,))
+            self.db.execute("INSERT INTO manual_tags VALUES(1,?,1)",(pet,))
+            self.db.execute("INSERT INTO review_state(version,category,confirmed) VALUES(1,'03',1)")
+        model=fake()
+        model.predict_tags.return_value={"食物","风景"}
+        def run(**kw):
+            return engine.execute(self.db,1,model,tag_model="qwen",progress=lambda _:None,**kw)["处理情况"]
+        self.assertEqual(run(),{"pending":2})
+        self.assertEqual(model.predict_tags.call_count,2)
+        self.assertEqual(model.predict_tags.call_args.args[1],list(rules.TAGS)+["食物","宠物"])
+        self.assertEqual({t["name"] for t in review.tags(self.db,1)},{"风景","宠物"})
+        self.assertEqual(run(),{"cached":2})
+        self.assertEqual(model.predict_tags.call_count,2)
+        self.assertEqual(jobs.ai_tasks(self.db,dict(tagModel="qwen"))["tasks"][0]["pending"],0)
+        self.assertEqual(jobs.ai_tasks(self.db,dict(tagModel="siglip"))["tasks"][0]["pending"],2)
+        model.predict_tags.return_value={"食物"}
+        self.assertEqual(run(force=True),{"pending":2})
+        self.assertEqual(model.predict_tags.call_count,4)
+        self.assertEqual(review.snapshot(self.db,1),dict(tags=["宠物"],status="confirmed",category="03"))
+        self.assertEqual(run(use_custom=False),{"pending":2})
+        self.assertEqual(model.predict_tags.call_args.args[1],list(rules.TAGS))
+        for bad in (dict(tagModel="other"),dict(force=1),dict(useCustom="false")):
+            with self.assertRaises(ValueError):
+                jobs.preview_ai(self.db,dict(task=1,**bad))
+
+    def test_incomplete_qwen_selection_resumes(self):
+        from organizer.web import review
+        review.upgrade(self.db,self.folder)
+        model=fake()
+        model.predict_tags.side_effect=[ValueError("格式错误"),set()]
+        def run():
+            return engine.execute(self.db,1,model,tag_model="qwen",progress=lambda _:None)["处理情况"]
+        self.assertEqual(run(),{"review":1,"pending":1})
+        selection=tagging.snapshot(self.db,"qwen")
+        self.assertEqual(repo.indexed_tasks(self.db,selection)[0]["pending"],1)
+        model.predict_tags.side_effect=[{"人物"}]
+        model.predict.reset_mock()
+        self.assertEqual(run(),{"cached":1,"pending":1})
+        model.predict.assert_not_called()
+        self.assertEqual(run(),{"cached":2})
 
     def test_previous_stills_reuse_evidence_and_preserve_old_result(self):
         raw=scores("03")

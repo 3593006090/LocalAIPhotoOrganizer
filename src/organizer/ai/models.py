@@ -2,9 +2,11 @@
 import gc
 import logging
 import os
+from itertools import batched
 from pathlib import Path
 
 from .rules import PROMPTS, QUESTION, BOUNDARY, RETRY, parse, parse_codes
+from . import tagging
 
 ROOT = Path(__file__).resolve().parents[3]/"weights"
 ENCODER="google/siglip2-base-patch16-224@75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
@@ -29,6 +31,7 @@ class Models:
         self.format_retries=0
         self.group_disabled=False
         self.last_device=None
+        self.extra_prompts=[]
 
     def release(self):
         self.model = self.processor = self.loaded = self._labels = None
@@ -50,7 +53,7 @@ class Models:
         self.model=cls.from_pretrained(root,local_files_only=True,dtype=dtype).eval().to(device)
         self.loaded=(vl,device)
 
-    def generate(self, samples, device, prompt):
+    def generate(self, samples, device, prompt,limit=16):
         conversations=[]
         for frames,boundary in samples:
             content=[{"type":"image","image":frame} for frame in frames]
@@ -59,7 +62,7 @@ class Models:
             conversations.append([{"role":"user","content":content}])
         data=self.processor.apply_chat_template(conversations,padding=True,
             tokenize=True,add_generation_prompt=True,return_dict=True,return_tensors="pt").to(device)
-        output=self.model.generate(**data,max_new_tokens=16,do_sample=False)
+        output=self.model.generate(**data,max_new_tokens=limit,do_sample=False)
         return self.processor.batch_decode(output[:,data.input_ids.shape[1]:],skip_special_tokens=True)
 
     def classify(self,frames,device,boundary):
@@ -74,11 +77,15 @@ class Models:
                 logging.info("复判格式异常，使用简短提示重试一次")
 
     def _label_batch(self, frames, device):
-        # The fixed SigLIP prompts are identical for every batch. After encoding
+        # The run's SigLIP prompts are identical for every batch. After encoding
         # them, only the vision tower and the small scoring tensors are needed.
         if self._labels is None:
-            tokens=self.processor(text=PROMPTS,padding="max_length",return_tensors="pt").to(device)
-            text=self.model.get_text_features(**tokens).pooler_output
+            parts=[]
+            for prompts in batched(PROMPTS+self.extra_prompts,64):
+                tokens=self.processor(text=list(prompts),padding="max_length",truncation=True,
+                                      return_tensors="pt").to(device)
+                parts.append(self.model.get_text_features(**tokens).pooler_output)
+            text=self.torch.cat(parts)
             text=text/text.norm(p=2,dim=-1,keepdim=True)
             self._labels=(self.model.vision_model,text,self.model.logit_scale.exp(),self.model.logit_bias)
             self.model=None
@@ -99,6 +106,17 @@ class Models:
         elif self._labels is None or self.loaded!=(False,device):
             self.load(False,device)
         with self.torch.inference_mode():
+            if isinstance(vl,tuple):
+                prompt=tagging.question(vl)
+                for attempt in range(2):
+                    text,=self.generate([(frames,False)],device,prompt,limit=192)
+                    try:
+                        return tagging.parse_selection(text,vl)
+                    except ValueError:
+                        if attempt:
+                            raise
+                        prompt+="\n只返回列表中的原名组成的JSON数组，不能添加新名称。"
+                        self.format_retries+=1
             if vl=="group":
                 return [parse(text) for text in self.generate(frames,device,QUESTION)]
             if vl:
@@ -107,6 +125,12 @@ class Models:
 
     def predict_group(self, samples):
         return self.predict(samples,vl="group")
+
+    def predict_tags(self,frames,names):
+        chosen=set()
+        for group in batched(names,16):
+            chosen.update(self.predict(frames,vl=group))
+        return chosen
 
     def predict(self, frames, vl=False):
         cuda=self.torch.cuda

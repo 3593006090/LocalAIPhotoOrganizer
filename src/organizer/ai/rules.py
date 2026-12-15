@@ -112,6 +112,12 @@ def suggest(frame_scores, row, low_detail=False):
                 device=device, aspect=round(aspect,3), raw=scores, disputed=disputed)
 
 
+def custom_matches(evidence):
+    if "存在无细节画面" in evidence["reasons"] or "动画帧冲突" in evidence["reasons"]:
+        return []
+    return evidence.get("custom",[])
+
+
 def combine(evidence, second=None):
     main = evidence["primary"]
     tags = {k:list(v) for k,v in evidence["tags"].items()}
@@ -141,6 +147,7 @@ def combine(evidence, second=None):
         for tag in tags.values():
             tag[0]="U"
     names = [k for k,(v,_) in tags.items() if v=="Y"]
+    names.extend(name for _,name,_ in custom_matches(evidence))
     label = CLASSES[main][0] if main else "类别待确认"
     description = label + ("，可能包含" + "、".join(names) if names else "")
     return main,tags,description

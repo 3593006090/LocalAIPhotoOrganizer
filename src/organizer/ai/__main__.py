@@ -16,6 +16,9 @@ def main():
     parser.add_argument("--task",required=True,type=int)
     parser.add_argument("--batch",type=int,default=4,choices=range(1,17))
     parser.add_argument("--gpu-mib",type=int,default=5300)
+    parser.add_argument("--tag-model",choices=("siglip","qwen"),default="siglip",help="普通内容标签模型")
+    parser.add_argument("--no-custom",action="store_true",help="不参考自定义标签")
+    parser.add_argument("--force",action="store_true",help="跳过识别缓存，强制重新打标签")
     parser.add_argument("--confirm",action="store_true")
     args=parser.parse_args()
     if not 0<=args.gpu_mib<=6144:
@@ -33,6 +36,8 @@ def main():
         print(f"任务 {args.task} 可分析 {count} 张。首次升级会在 {folder} 备份数据库，"
               f"写入分类建议、向量及中文 HTML 报告，不改原图。显存预算 {args.gpu_mib} MiB。")
         print(PIPELINE)
+        print("标签模型",args.tag_model,"仅内置标签" if args.no_custom else "参考自定义标签",
+              "强制重新识别" if args.force else "复用匹配的识别结果")
     finally:
         preview.close()
     if not args.confirm or not count:
@@ -44,7 +49,8 @@ def main():
         if backup:
             print("升级前备份",backup)
         model=Models(args.gpu_mib)
-        report=execute(db,args.task,model,args.batch)
+        report=execute(db,args.task,model,args.batch,tag_model=args.tag_model,
+                       use_custom=not args.no_custom,force=args.force)
         print("本地报告",write(db,report["任务"],folder))
         print(json.dumps(report,ensure_ascii=False,indent=2))
         if report["异常"]:
