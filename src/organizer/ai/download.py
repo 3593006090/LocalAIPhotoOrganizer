@@ -26,10 +26,14 @@ def fetch(path,url,size,digest):
         with urllib.request.urlopen(url,timeout=120) as source,tmp.open("xb") as dest:
             if not source.geturl().startswith("https://"):
                 raise ValueError("下载地址必须使用 HTTPS")
+            progress=0
             while block:=source.read(1024*1024):
                 if dest.tell()+len(block)>size:
                     raise ValueError("模型大小超出清单")
                 dest.write(block)
+                if size>=64*2**20 and dest.tell()*100//size>=progress+5:
+                    progress=dest.tell()*100//size
+                    print(f"  {path.name}  {progress}%  {dest.tell()//2**20} MiB",flush=True)
         verify(tmp,size,digest)
         # Windows rename refuses to replace an existing destination.
         os.rename(tmp,path)
@@ -92,7 +96,8 @@ def install(offline=False,quiet=False):
             path=local(ROOT/owner/name)
             if offline:
                 if not path.is_file():
-                    raise ValueError(f"缺少模型文件 {path}，请运行 install.bat")
+                    action="联网后重新双击 EXE" if os.environ.get("SHIGUANG_BASIC")=="1" else "运行 install.bat 或 EXE --install-only"
+                    raise ValueError(f"缺少模型文件 {path}，请{action}")
                 stat=path.stat()
                 if stat.st_size!=size:
                     raise ValueError(f"模型文件大小异常 {path}")

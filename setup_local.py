@@ -5,8 +5,9 @@ import subprocess
 import sys
 
 HOME=Path(__file__).resolve().parent
-ENV=HOME/".venv"
-PY=ENV/"Scripts"/"python.exe"
+PACKAGED=Path(sys.executable).resolve()==HOME/"runtime"/"python.exe"
+ENV=HOME/("runtime" if PACKAGED else ".venv")
+PY=ENV/"python.exe" if PACKAGED else ENV/"Scripts"/"python.exe"
 GPU=["torch==2.14.1+cu130","torchvision==0.29.1+cu130"]
 
 
@@ -24,7 +25,18 @@ def missing(requirements):
 
 
 def run(*args):
-    subprocess.run([str(PY),*args],cwd=HOME,check=True)
+    subprocess.run([str(PY),"-I","-X","utf8","-u",*args],cwd=HOME,check=True)
+
+
+def install_packages(source, need):
+    flags=[]
+    if PACKAGED:
+        if not sys.flags.no_site or not sys.flags.isolated or any(
+                not Path(p).resolve().is_relative_to(HOME) for p in sys.path):
+            raise RuntimeError("运行环境未隔离，停止安装。请在新目录重新解压 EXE。")
+        flags=["--ignore-installed","--no-warn-script-location","--no-compile"]
+    run("-m","pip","--isolated","--disable-pip-version-check","install","--only-binary=:all:","--no-deps",
+        "--index-url",source,*flags,*need)
 
 
 def install(check):
@@ -44,15 +56,17 @@ def install(check):
         need=missing(pins)
         if need:
             if check:
-                raise RuntimeError("依赖缺失或版本不匹配，请运行 install.bat "+str(need))
-            run("-m","pip","--isolated","install","--only-binary=:all:","--no-deps","--index-url",source,*need)
+                action="请重新运行 EXE --install-only" if PACKAGED else "请运行 install.bat"
+                raise RuntimeError("依赖缺失或版本不匹配，"+action+" "+str(need))
+            print("正在安装",len(need),"项依赖，来源",source,flush=True)
+            install_packages(source,need)
     run("-m","pip","check")
     sys.path.insert(0,str(HOME/"src"))
     from organizer.ai.download import install as weights
     weights(offline=check)
     import torch,torchvision,rawpy,pillow_heif,transformers,tkinter
     print("GPU",torch.cuda.get_device_name(0) if torch.cuda.is_available() else "不可用，将使用 CPU")
-    print("检查通过。双击 start.bat 进入中文菜单。")
+    print("检查通过。" if PACKAGED else "检查通过。双击 start.bat 进入中文菜单。")
 
 
 def install_large():
@@ -65,7 +79,7 @@ def install_large():
         raise RuntimeError("4B 模型需要可用的 NVIDIA 显卡")
     need=missing(["bitsandbytes=="+BNB])
     if need:
-        run("-m","pip","--isolated","install","--only-binary=:all:","--no-deps","--index-url","https://pypi.org/simple",*need)
+        install_packages("https://pypi.org/simple",need)
     run("-m","pip","check")
     import bitsandbytes
     weights(offline=False)

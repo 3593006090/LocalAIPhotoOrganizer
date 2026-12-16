@@ -17,6 +17,8 @@
 .env.*
 /tmp*/
 /install-test-*/
+/dist/
+/ShiGuang-v1/
 AI分析-*.html
 __pycache__/
 /.local-index/
