@@ -102,8 +102,17 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers,selec
 
 
 def review_batch(db,run,model,batch,selection):
-    grouped=None
-    if (len(batch)>1 and all(len(images)==1 and ev["reasons"] for _,images,ev,_ in batch)
+    grouped=choices=None
+    parallel=(len(batch)>1 and all(len(images)==1 for _,images,_,_ in batch)
+              and not getattr(model,"group_disabled",False))
+    if parallel and all(ev.get("needsTags") for _,_,ev,_ in batch):
+        try:
+            results=model.predict_tag_batch([images for _,images,_,_ in batch],selection.names)
+            if len(results)==len(batch):
+                choices=results
+        except Exception as exc:
+            logging.info("转为逐张选标签 %s",exc)
+    if (parallel and all(ev["reasons"] for _,_,ev,_ in batch)
             and not getattr(model,"group_disabled",False)
             and callable(getattr(model,"predict_group",None))):
         try:
@@ -118,7 +127,8 @@ def review_batch(db,run,model,batch,selection):
             if evidence["reasons"]:
                 second=grouped[i] if grouped else model.predict(images,vl="boundary" if boundary else True)
             if evidence.get("needsTags"):
-                selection.refine(model,images,evidence)
+                chosen=choices[i] if choices is not None else model.predict_tags(images,selection.names)
+                selection.refine(evidence,chosen)
         except Exception as exc:
             failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
             continue
@@ -128,7 +138,7 @@ def review_batch(db,run,model,batch,selection):
                 repo.save(db,run,row["version"],evidence,second=second)
         except Exception as exc:
             failure(db,run,row,exc)
-    return grouped is not None
+    return grouped is not None or choices is not None
 
 
 def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selection):
@@ -142,11 +152,12 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
     started=monotonic()
     items=((row,None) for row in repo.images(db,task,retry,cached=True,second_run=run))
     count=0
-    review_size=1 if workers==1 or selection.model=="qwen" else (4 if size>=8 else min(size,2))
-    with closing(prefetch.batches(items,review_size,workers)) as groups:
+    large=selection.model=="qwen4"
+    review_size=1 if workers==1 else min(size,4)
+    with closing(prefetch.batches(items,review_size,workers,edge=672 if large else 448)) as groups:
         for rows in groups:
             if show_steps:
-                action="Qwen 正在看图选标签 · " if selection.model=="qwen" else "正在复判"
+                action="Qwen 正在看图选标签 · " if selection.model!="siglip" else "正在复判"
                 position=str(count+1) if len(rows)==1 else f"{count+1}–{count+len(rows)}"
                 progress(f"{action}第 {position} 张，共 {total} 张 · 首张 {rows[0][0]['name']}")
             batch=[]
@@ -165,18 +176,20 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
 
 
 def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False,
-            *,tag_model="siglip",use_custom=True,force=False):
+            *,tag_model="siglip",use_custom=True,force=False,omit=()):
     repo.select_task(db,task)
-    selection=tagging.snapshot(db,tag_model,use_custom)
+    selection=tagging.snapshot(db,tag_model,use_custom,omit)
+    if tag_model=="qwen4":
+        model.enable_large()
     model.extra_prompts=selection.prompts()
     config=json.dumps(dict(pipeline=PIPELINE,batch=batch_size,budget=model.budget,retry=retry,low_usage=low_usage,
-                           tagModel=tag_model,customCount=len(selection.custom),useCustom=use_custom,force=force))
+                           tagModel=tag_model,omitTags=omit,customCount=len(selection.custom),useCustom=use_custom,force=force))
     with db:
         db.execute("UPDATE ai_runs SET state='interrupted' WHERE state='running'")
         run=db.execute("INSERT INTO ai_runs(task,config,state) VALUES(?,?,'running')",
                        (task,config)).lastrowid
     try:
-        workers=1 if low_usage else 2
+        workers=1 if low_usage else 4
         first_pass(db,task,retry,run,model,batch_size,progress,total,workers,selection,force)
         second_pass(db,task,retry,run,model,batch_size,progress,total is not None,workers,selection)
         report=repo.results(db,run)
@@ -187,6 +200,8 @@ def execute(db, task, model, batch_size=4, progress=print, retry=None, total=Non
         raise
     finally:
         model.release()
+        if tag_model=="qwen4":
+            model.large=False
     with db:
         db.execute("UPDATE ai_runs SET state=?,finished=CURRENT_TIMESTAMP WHERE id=?",(state,run))
     return report

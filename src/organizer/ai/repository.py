@@ -56,6 +56,7 @@ def indexed_tasks(db,selection=None):
     """List eligible batches from SQLite only, including older independent roots."""
     selection=selection or tagging.snapshot(db)
     counts=db.execute("""WITH batches AS (SELECT f.last_task AS task,count(*) AS total,
+        sum(v.format IN ('HEIF','HEIC')) AS heic,
         sum(CASE WHEN p.version IS NULL OR coalesce(json_extract(p.evidence,'$.tagKey'),'')!=?
                  OR json_extract(p.evidence,'$.needsTags')
                  OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
@@ -64,7 +65,7 @@ def indexed_tasks(db,selection=None):
         WHERE f.state='online'""" + visible(db) + """ GROUP BY f.last_task)
         SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
         WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(selection.key,PIPELINE))
-    return [dict(task=r["task"],total=r["total"],pending=r["pending"],started=r["started"],
+    return [dict(task=r["task"],total=r["total"],heic=r["heic"],pending=r["pending"],started=r["started"],
                  roots=json.loads(r["plan"])["roots"],state=r["state"]) for r in counts]
 
 

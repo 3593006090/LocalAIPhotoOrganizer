@@ -308,6 +308,45 @@ class Integration(unittest.TestCase):
             with self.assertRaises(ValueError):
                 jobs.preview_ai(self.db,dict(task=1,**bad))
 
+    def test_select_only_food_batch_and_cache(self):
+        from organizer.web import review,jobs
+        review.upgrade(self.db,self.folder)
+        review.views(self.db)
+        with self.db:
+            food=review.manage(self.db,"create",dict(name="食物"),"t")
+            drink=review.manage(self.db,"create",dict(name="饮料"),"t")
+        omit=[*tagging.BUILTINS,str(drink)]
+        plan=jobs.preview_ai(self.db,dict(task=1,tagModel="qwen",omitTags=omit))
+        self.assertEqual(plan["examples"],["食物"])
+        with self.assertRaises(ValueError):
+            jobs.preview_ai(self.db,dict(task=1,omitTags=omit+[str(food)]))
+        with self.assertRaises(ValueError):
+            jobs.preview_ai(self.db,dict(task=1,revision=-1))
+        model=fake()
+        model.group_disabled=False
+        model.predict_tag_batch.return_value=[{"食物"},set()]
+        def run(omit):
+            return engine.execute(self.db,1,model,tag_model="qwen",omit=omit,progress=lambda _:None)["处理情况"]
+        self.assertEqual(run(omit),{"pending":2})
+        self.assertEqual(model.predict_tag_batch.call_args.args[1],["食物"])
+        self.assertEqual([r["id"] for r in review.tags(self.db,1)],[food])
+        self.assertEqual(run(omit),{"cached":2})
+        self.assertEqual(run([*tagging.BUILTINS,str(food)]),{"pending":2})
+        self.assertEqual(model.predict_tag_batch.call_args.args[1],["饮料"])
+        self.assertFalse(review.tags(self.db,1))
+        model.predict_tag_batch.side_effect=ValueError("bad group")
+        model.predict_tags.return_value={"食物"}
+        self.assertEqual(run(omit),{"pending":2})
+        self.assertEqual(model.predict_tags.call_count,2)
+
+    def test_quantized_option_requires_installation(self):
+        from organizer.web import jobs,review
+        review.upgrade(self.db,self.folder)
+        with patch("organizer.ai.download.large_ready",return_value=False):
+            with self.assertRaisesRegex(ValueError,"install_qwen4"):
+                jobs.ai_plan(self.db,1,tag_model="qwen4")
+        self.assertNotEqual(tagging.snapshot(self.db,"qwen").key,tagging.snapshot(self.db,"qwen4").key)
+
     def test_incomplete_qwen_selection_resumes(self):
         from organizer.web import review
         review.upgrade(self.db,self.folder)

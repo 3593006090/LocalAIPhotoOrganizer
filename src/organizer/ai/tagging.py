@@ -8,29 +8,37 @@ from statistics import mean
 
 from . import rules
 
+BUILTINS=(*rules.TAGS,"截图","Furry")
+
 
 @dataclass(frozen=True)
 class Tagging:
     model: str
     custom: tuple
+    omitted: tuple=()
+
+    @cached_property
+    def names(self):
+        return [n for n in rules.TAGS if n not in self.omitted]+[n for _,n in self.custom]
 
     @cached_property
     def key(self):
-        if self.model=="siglip" and not self.custom:
+        if self.model=="siglip" and not self.custom and not self.omitted:
             return ""  # compatible with the original rules-4 evidence
-        return self.model+"-1-"+sha256(json.dumps(self.custom).encode()).hexdigest()
+        payload=(self.custom,self.omitted) if self.omitted else self.custom
+        return self.model+"-1-"+sha256(json.dumps(payload).encode()).hexdigest()
 
     def prompts(self):
-        if self.model=="qwen":
+        if self.model!="siglip":
             return []
         return [p for _,name in self.custom for p in (f"一张{name}的图片",name)]
 
     def suggest(self,scores,row,flat):
         offset=len(rules.PROMPTS)
         evidence=rules.suggest([s[:offset] for s in scores],row,flat)
-        evidence.update(tagKey=self.key,tagModel=self.model,custom=[])
-        if self.model=="qwen":
-            evidence["needsTags"]=True
+        evidence.update(tagKey=self.key,tagModel=self.model,custom=[],omitted=self.omitted)
+        if self.model!="siglip":
+            evidence["needsTags"]=bool(self.names)
             return evidence
         for i,(tag,name) in enumerate(self.custom):
             start=offset+2*i
@@ -41,29 +49,49 @@ class Tagging:
                 evidence["custom"].append([tag,name,mean(values)])
         return evidence
 
-    def refine(self,model,images,evidence):
-        names=list(rules.TAGS)+[name for _,name in self.custom]
-        chosen=model.predict_tags(images,names)
+    def refine(self,evidence,chosen):
         for name in rules.TAGS:
+            if name in self.omitted:
+                continue
             evidence["tags"][name]=["U" if name in evidence["disputed"] else
                                     "Y" if name in chosen else "N",None]
         evidence["custom"]=[[tag,name,None] for tag,name in self.custom if name in chosen]
         evidence.pop("needsTags")
 
 
-def snapshot(db,model="siglip",use_custom=True):
-    if model not in ("siglip","qwen") or type(use_custom)!=bool:
+def snapshot(db,model="siglip",use_custom=True,omit=()):
+    if model not in ("siglip","qwen","qwen4") or type(use_custom)!=bool:
         raise ValueError("请选择有效的标签模型和自定义标签设置")
+    if not isinstance(omit,(tuple,list)) or not all(isinstance(k,str) for k in omit):
+        raise ValueError("标签选择无效")
+    omit=set(omit)
+    omitted=tuple(n for n in BUILTINS if n in omit)
     version=db.execute("PRAGMA user_version").fetchone()[0]
     if not use_custom or version<3:
-        return Tagging(model,())
+        return Tagging(model,(),omitted)
     sql="""SELECT t.id,n.name,t.name FROM tags t JOIN tag_names n ON n.tag=t.id
            WHERE NOT EXISTS(SELECT 1 FROM tag_routes r WHERE r.source=t.id)"""
     if version>=5:
         sql+=" AND NOT EXISTS(SELECT 1 FROM oc_groups g WHERE g.tag=t.id)"
     custom=tuple((tag,name) for tag,name,key in db.execute(sql+" ORDER BY t.id")
-                 if key not in rules.BUILTIN_TAGS and name not in rules.BUILTIN_TAGS)
-    return Tagging(model,custom)
+                 if key not in rules.BUILTIN_TAGS and name not in rules.BUILTIN_TAGS and str(tag) not in omit)
+    return Tagging(model,custom,omitted)
+
+
+def options(db):
+    """Group merged model keys under the one visible tag the user can select."""
+    aliases={key:name for key,name in db.execute("""
+        SELECT t.name,coalesce(n.name,d.name) FROM tags t LEFT JOIN tag_routes r ON r.source=t.id
+        LEFT JOIN tags d ON d.id=CASE WHEN r.source IS NULL THEN t.id ELSE r.target END
+        LEFT JOIN tag_names n ON n.tag=d.id""")}
+    groups={}
+    for key in BUILTINS:
+        name=aliases.get(key,key)
+        if name:
+            groups.setdefault(name,[]).append(key)
+    for tag,name in snapshot(db).custom:
+        groups.setdefault(name,[]).append(str(tag))
+    return groups
 
 
 def question(names):

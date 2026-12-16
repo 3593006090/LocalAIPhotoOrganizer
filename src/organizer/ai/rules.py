@@ -146,6 +146,8 @@ def combine(evidence, second=None):
         main=None
         for tag in tags.values():
             tag[0]="U"
+    for name in evidence.get("omitted",()):
+        tags.pop(name,None)
     names = [k for k,(v,_) in tags.items() if v=="Y"]
     names.extend(name for _,name,_ in custom_matches(evidence))
     label = CLASSES[main][0] if main else "类别待确认"

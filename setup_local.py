@@ -55,8 +55,28 @@ def install(check):
     print("检查通过。双击 start.bat 进入中文菜单。")
 
 
+def install_large():
+    if Path(sys.prefix).resolve()!=ENV:
+        raise RuntimeError("请先运行 install.bat")
+    sys.path.insert(0,str(HOME/"src"))
+    from organizer.ai.download import BNB,install_large as weights
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError("4B 模型需要可用的 NVIDIA 显卡")
+    need=missing(["bitsandbytes=="+BNB])
+    if need:
+        run("-m","pip","--isolated","install","--only-binary=:all:","--no-deps","--index-url","https://pypi.org/simple",*need)
+    run("-m","pip","check")
+    import bitsandbytes
+    weights(offline=False)
+    print("4B 模型校验通过，请重新打开 AI 打标签。")
+
+
 if __name__=="__main__":
     try:
+        if sys.argv[1:]==["--qwen4"]:
+            install_large()
+            sys.exit(0)
         if sys.argv[1:] not in (["--check"],["--install"]):
             raise ValueError("请使用 install.bat 或启动菜单")
         install(sys.argv[1]=="--check")

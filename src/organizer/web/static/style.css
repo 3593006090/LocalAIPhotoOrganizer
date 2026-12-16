@@ -127,3 +127,13 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 }
 dialog .tag-option{display:flex;align-items:center;gap:8px;color:#1d3434;font-size:14px;margin:12px 0 4px;cursor:pointer}
 dialog .tag-option input{width:17px;height:17px;margin:0;accent-color:#116c59}
+
+#tagChoices{display:flex;flex-wrap:wrap;gap:6px;max-height:176px;overflow:auto;padding:4px 0}
+#tagChoices .tag-option{border:1px solid #d9e2df;border-radius:8px;padding:6px 10px;margin:0;max-width:100%;overflow-wrap:anywhere}
+#tagChoices input{flex:none}
+#tagChoices .tag-option:has(:checked){background:#e9f5ef;color:#105d4e;border-color:#96cdbc}
+.tag-add,.tag-toolbar{display:flex;align-items:center;gap:6px;margin:6px 0}
+.tag-add input{margin:0;flex:1}
+#choiceCount{font-size:14px;letter-spacing:0}
+dialog:has(#tagChoices){width:min(660px,96vw);padding:18px 24px}
+dialog:has(#tagChoices) h3{margin:10px 0}

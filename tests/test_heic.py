@@ -38,6 +38,19 @@ class HeicTests(unittest.TestCase):
         self.assertEqual(plan["deep"],deep)
         return scan.run(self.db,plan,progress=lambda _:None)
 
+    def test_heic_tagging_uses_primary_pixels(self):
+        from organizer.ai import engine
+        from test_ai import fake
+        self.index()
+        self.assertEqual(jobs.ai_tasks(self.db,{})["tasks"][0]["heic"],1)
+        model=fake()
+        model.predict_tags.return_value=set()
+        result=engine.execute(self.db,1,model,tag_model="qwen",progress=lambda _:None)
+        self.assertEqual(result["处理情况"],{"pending":1})
+        im=model.predict_tags.call_args.args[0][0]
+        self.assertEqual(im.size,(128,96))
+        self.assertGreater(im.getpixel((25,25))[1],100)
+
     def test_header_and_deep_check(self):
         full=metadata.read(self.path,True)
         with patch.object(HeifImageFile,"load",side_effect=OSError("bad pixels")):
@@ -53,7 +66,7 @@ class HeicTests(unittest.TestCase):
     def test_reject_unreadable_before_confirmation(self):
         self.index()
         with patch.object(frames,"_heif_frame",side_effect=OSError("cannot decode")):
-            with self.assertRaises(OSError):
+            with self.assertRaisesRegex(OSError,"HEIC / HEIF 主图解码失败"):
                 review.apply(self.db,self.folder,dict(action="class",revision=0,ids=[1],category="01"))
         self.assertEqual(review.item(self.db,1)["status"],"pending")
         self.assertEqual(self.db.execute("SELECT count(*) FROM reviews").fetchone()[0],0)

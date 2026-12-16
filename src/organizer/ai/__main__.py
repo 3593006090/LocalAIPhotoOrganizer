@@ -8,7 +8,8 @@ from .. import scan, storage
 from . import repository as repo
 from .engine import execute
 from .report import write
-from .models import Models, PIPELINE
+from .models import Models, PIPELINE, VLM
+from .download import LARGE
 
 
 def main():
@@ -16,7 +17,7 @@ def main():
     parser.add_argument("--task",required=True,type=int)
     parser.add_argument("--batch",type=int,default=4,choices=range(1,17))
     parser.add_argument("--gpu-mib",type=int,default=5300)
-    parser.add_argument("--tag-model",choices=("siglip","qwen"),default="siglip",help="普通内容标签模型")
+    parser.add_argument("--tag-model",choices=("siglip","qwen","qwen4"),default="siglip",help="普通内容标签模型")
     parser.add_argument("--no-custom",action="store_true",help="不参考自定义标签")
     parser.add_argument("--force",action="store_true",help="跳过识别缓存，强制重新打标签")
     parser.add_argument("--confirm",action="store_true")
@@ -35,7 +36,7 @@ def main():
         print(json.dumps(scope,ensure_ascii=False))
         print(f"任务 {args.task} 可分析 {count} 张。首次升级会在 {folder} 备份数据库，"
               f"写入分类建议、向量及中文 HTML 报告，不改原图。显存预算 {args.gpu_mib} MiB。")
-        print(PIPELINE)
+        print(PIPELINE.replace(VLM,LARGE) if args.tag_model=='qwen4' else PIPELINE)
         print("标签模型",args.tag_model,"仅内置标签" if args.no_custom else "参考自定义标签",
               "强制重新识别" if args.force else "复用匹配的识别结果")
     finally:

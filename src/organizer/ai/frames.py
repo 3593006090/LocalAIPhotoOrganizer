@@ -67,8 +67,11 @@ def read(row):
 def decode(row,payload,*,first_only=False,edge=448):
     """Decode an already verified snapshot. Gallery previews need only the first frame."""
     stream=io.BytesIO(payload)
-    if row["format"]=="HEIF":
-        return [_heif_frame(stream,row["sha256"],edge)]
+    if row["format"] in ("HEIF","HEIC"):
+        try:
+            return [_heif_frame(stream,row["sha256"],edge)]
+        except (ValueError,OSError) as exc:
+            raise OSError(f"HEIC / HEIF 主图解码失败，请检查文件完整性与编码支持。{exc}") from exc
     if row["format"]=="RAW":
         if row["preview"]=="dng-jpeg":
             return [dng.preview(stream,edge)]

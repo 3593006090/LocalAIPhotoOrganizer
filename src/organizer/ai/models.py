@@ -2,6 +2,7 @@
 import gc
 import logging
 import os
+from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 
@@ -14,6 +15,29 @@ VLM="Qwen/Qwen3-VL-2B-Instruct@89644892e4d85e24eaac8bacfd4f463576704203"
 LEGACY_PIPELINE=ENCODER+"+"+VLM+"/rules-2"
 PREVIOUS_PIPELINE=ENCODER+"+"+VLM+"/rules-3"
 PIPELINE=ENCODER+"+"+VLM+"/rules-4"
+
+
+@dataclass(frozen=True)
+class TagBatch:
+    names: tuple
+
+
+def quantize_language(model,torch):
+    """Keep the visual encoder, embedding and output head in half precision."""
+    import bitsandbytes as bnb
+    layers=model.model.language_model.layers
+    for block in layers:
+        for name,linear in list(block.named_modules()):
+            if not isinstance(linear,torch.nn.Linear):
+                continue
+            if linear.bias is not None:
+                raise ValueError("4B 模型结构与清单不匹配")
+            quant=bnb.nn.Linear4bit(linear.in_features,linear.out_features,bias=False,
+                                    compute_dtype=torch.float16,quant_type="nf4",device="meta")
+            quant.weight=bnb.nn.Params4bit(linear.weight.detach(),requires_grad=False,
+                                           quant_type="nf4",compress_statistics=True,module=quant)
+            block.set_submodule(name,quant)
+    return model
 
 
 class Models:
@@ -32,6 +56,17 @@ class Models:
         self.group_disabled=False
         self.last_device=None
         self.extra_prompts=[]
+        self.large=False
+
+    def enable_large(self):
+        from .download import install_large
+        if not self.budget or not self.torch.cuda.is_available():
+            raise ValueError("4B 量化模式需要可用的 NVIDIA 显卡")
+        install_large()
+        import bitsandbytes
+        if self.torch.cuda.mem_get_info()[0]<(4100+768)*2**20:
+            raise ValueError("4B 模型需要约 4.8 GiB 可用显存，请先关闭其他占用显存的程序")
+        self.large=True
 
     def release(self):
         self.model = self.processor = self.loaded = self._labels = None
@@ -44,13 +79,16 @@ class Models:
         if self.loaded == (vl,device) and self.model is not None:
             return
         self.release()
-        root=ROOT/("Qwen" if vl else "google")
+        root=ROOT/(("Qwen4" if self.large else "Qwen") if vl else "google")
         cls=AutoModelForImageTextToText if vl else AutoModel
         dtype=self.torch.float16 if device=="cuda" else self.torch.float32
         self.processor=AutoProcessor.from_pretrained(root,local_files_only=True)
         if vl:
             self.processor.tokenizer.padding_side="left"
-        self.model=cls.from_pretrained(root,local_files_only=True,dtype=dtype).eval().to(device)
+        model=cls.from_pretrained(root,local_files_only=True,dtype=dtype)
+        if vl and self.large:
+            model=quantize_language(model,self.torch)
+        self.model=model.eval().to(device)
         self.loaded=(vl,device)
 
     def generate(self, samples, device, prompt,limit=16):
@@ -106,6 +144,10 @@ class Models:
         elif self._labels is None or self.loaded!=(False,device):
             self.load(False,device)
         with self.torch.inference_mode():
+            if isinstance(vl,TagBatch):
+                names=vl.names
+                texts=self.generate([(images,False) for images in frames],device,tagging.question(names),limit=192)
+                return [tagging.parse_selection(text,names) for text in texts]
             if isinstance(vl,tuple):
                 prompt=tagging.question(vl)
                 for attempt in range(2):
@@ -132,12 +174,24 @@ class Models:
             chosen.update(self.predict(frames,vl=group))
         return chosen
 
+    def predict_tag_batch(self,samples,names):
+        choices=[set() for _ in samples]
+        for group in batched(names,16):
+            results=self.predict(samples,vl=TagBatch(group))
+            for chosen,result in zip(choices,results,strict=True):
+                chosen.update(result)
+        return choices
+
     def predict(self, frames, vl=False):
         cuda=self.torch.cuda
+        grouped=vl=="group" or isinstance(vl,TagBatch)
+        large=vl and getattr(self,"large",False)
         if self.budget and cuda.is_available():
             free,total=cuda.mem_get_info()
             available=min(self.budget*2**20, free+cuda.memory_reserved()-768*2**20)
-            required=5000 if vl=="group" else 4400 if vl else 950
+            required=950
+            if vl:
+                required=(4700 if grouped else 4100) if large else (5000 if grouped else 4400)
             if available >= required*2**20:
                 try:
                     cuda.set_per_process_memory_fraction(min(1.,available/total))
@@ -149,7 +203,7 @@ class Models:
                 except self.torch.cuda.OutOfMemoryError:
                     logging.warning("显存不足，降低批次或分辨率")
                 self.release()
-                if vl=="group":
+                if grouped:
                     self.group_disabled=True
                     raise ValueError("显存不足，切换单张复判")
                 if not vl and len(frames)>1:
@@ -160,8 +214,10 @@ class Models:
                     for im in reduced:
                         im.thumbnail((280,280))
                     return self.predict(reduced,vl)
-        if vl=="group":
+        if grouped:
             raise ValueError("可用显存不足，使用单张复判")
+        if large:
+            raise RuntimeError("4B 模型可用显存不足，请关闭占用显存的程序或使用 2B")
         self.devices.add("cpu")
         self.last_device="CPU"
         return self.infer(frames,vl,"cpu")

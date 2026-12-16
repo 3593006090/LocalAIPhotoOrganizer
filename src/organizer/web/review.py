@@ -288,7 +288,7 @@ def change(db,version,action,data,batch,custom_tags=None):
     if action in ("class","confirm","reject","add","remove","custom"):
         if obj["status"] in ("ignored","excluded"):
             raise ValueError("请先恢复显示")
-        if obj["format"]=="HEIF" and action in ("class","confirm"):
+        if obj["format"] in ("HEIF","HEIC") and action in ("class","confirm"):
             # Fast indexing may not have decoded the pixels. Fail closed before approval.
             frames.read(obj)
         else:

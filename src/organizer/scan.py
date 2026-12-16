@@ -178,7 +178,7 @@ def process(db, task, item, pool, deep, scope):
         digest = hashlib.file_digest(stream,"sha256").hexdigest()
     if same and old["sha256"] == digest:
         fmt=db.execute("SELECT format FROM versions WHERE id=?",(old["version"],)).fetchone()[0]
-        if fmt=="HEIF":
+        if fmt in ("HEIF","HEIC"):
             pool.submit(metadata.read,path,True).result(timeout=90)
         if signature(path) != sig:
             raise OSError("校验期间发生变化")

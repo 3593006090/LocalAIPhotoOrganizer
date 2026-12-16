@@ -5,32 +5,49 @@ import threading
 from .. import scan,storage
 from .review import backup
 from .activity import Activity
-from ..ai import repository,tagging
+from ..ai import repository,tagging,download
 
 
 def tag_settings(db,data):
     saved=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
-    return data.get("tagModel",saved.get("tagModel","siglip")),data.get("useCustom",saved.get("useCustom",True))
+    model=data.get("tagModel",saved.get("tagModel","siglip"))
+    use_custom=data.get("useCustom",saved.get("useCustom",True))
+    omit=data.get("omitTags",saved.get("omitTags",[]))
+    return model,use_custom,omit
 
 
 def ai_tasks(db,data):
-    model,use_custom=tag_settings(db,data)
-    selection=tagging.snapshot(db,model,use_custom)
-    custom=selection.custom if use_custom else tagging.snapshot(db,model).custom
+    model,use_custom,omit=tag_settings(db,data)
+    ready=download.large_ready()
+    if not ready and model=="qwen4":
+        model="qwen"
+    selection=tagging.snapshot(db,model,use_custom,omit)
+    options=tagging.options(db)
+    revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
     return dict(tasks=repository.indexed_tasks(db,selection),tagModel=model,useCustom=use_custom,
-                customCount=len(custom),examples=[name for _,name in custom[:5]])
+                revision=revision,largeReady=ready,options=options,omitTags=omit)
 
 
 def preview_ai(db,data):
-    model,use_custom=tag_settings(db,data)
-    return ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False),
-                   model,use_custom,force=data.get("force",False))
+    model,use_custom,omit=tag_settings(db,data)
+    plan=ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False),
+                 model,use_custom,force=data.get("force",False),omit=omit)
+    if data.get("revision",plan["revision"])!=plan["revision"]:
+        raise ValueError("图库已更新，请重新打开 AI 打标签")
+    return plan
 
 
-def ai_plan(db,task,retry=None,low_usage=False,tag_model="siglip",use_custom=True,force=False):
+def ai_plan(db,task,retry=None,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=()):
     if type(low_usage)!=bool or type(force)!=bool:
         raise ValueError("请选择有效的打标签模式")
-    selection=tagging.snapshot(db,tag_model,use_custom)
+    selection=tagging.snapshot(db,tag_model,use_custom,omit)
+    if tag_model=="qwen4" and not download.large_ready():
+        raise ValueError("请先运行 install_qwen4.bat 安装 4B 模型")
+    blocked=set(omit)
+    active=[n for n,keys in tagging.options(db).items()
+            if any(k not in blocked and (use_custom or not k.isdecimal()) for k in keys)]
+    if not active:
+        raise ValueError("请至少选择一个标签")
     if type(task)!=int or (retry is not None and type(retry)!=int):
         raise ValueError("请选择扫描任务")
     scope=repository.select_task(db,task)
@@ -39,7 +56,8 @@ def ai_plan(db,task,retry=None,low_usage=False,tag_model="siglip",use_custom=Tru
         raise ValueError("该任务已无可分析图片，请选择较新的扫描任务")
     revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
     return dict(task=task,count=count,roots=scope["roots"],revision=revision,retry=retry,lowUsage=low_usage,
-                tagModel=tag_model,useCustom=use_custom,customCount=len(selection.custom),force=force)
+                tagModel=tag_model,useCustom=use_custom,customCount=len(selection.custom),force=force,
+                omitTags=list(omit),tagCount=len(active),examples=active[:12])
 
 
 def plan(folder,data):
@@ -129,7 +147,7 @@ class Jobs:
             # Keep the review preference separate from the resumable scan plan.
             saved=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
             settings=dict(config)
-            for key in ("reviewAutoNext","reviewBatchSize","tagModel","useCustom"):
+            for key in ("reviewAutoNext","reviewBatchSize","tagModel","useCustom","omitTags"):
                 if key in saved:
                     settings[key]=saved[key]
             db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(settings),))
@@ -143,12 +161,12 @@ class Jobs:
         backup(db,self.folder)
         with db:
             db.execute("""UPDATE review_settings SET revision=revision+1,
-                config=json_set(coalesce(config,'{}'),'$.tagModel',?,'$.useCustom',json(?))""",
-                (preview["tagModel"],json.dumps(preview["useCustom"])))
+                config=json_set(coalesce(config,'{}'),'$.tagModel',?,'$.useCustom',json(?),'$.omitTags',json(?))""",
+                (preview["tagModel"],json.dumps(preview["useCustom"]),json.dumps(preview["omitTags"])))
         self.duplicate_result=None
         return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
                            self.run_ai,preview["task"],preview["retry"],preview["count"],preview["lowUsage"],
-                           preview["tagModel"],preview["useCustom"],preview["force"])
+                           preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"])
 
     def run_index(self,config,resume):
         try:
@@ -167,18 +185,18 @@ class Jobs:
             message=f"索引中止 {exc}"
         self.activity.publish(message,False)
 
-    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False):
+    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=()):
         try:
             from ..ai import engine,models
             from ..ai.report import write
             with self.gate, storage.database(self.folder) as db:
                 mode="低占用" if low_usage else "标准"
-                name="Qwen3-VL" if tag_model=="qwen" else "SigLIP 2"
+                name={"qwen4":"Qwen3-VL 4B NF4","qwen":"Qwen3-VL 2B","siglip":"SigLIP 2"}[tag_model]
                 self.progress(f"正在校验本地模型并准备推理设备 · {name} · {mode}模式 · 共 {total} 张")
-                model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(5300)
-                report=engine.execute(db,task,model,batch_size=2 if low_usage else 8,
+                model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(6656)
+                report=engine.execute(db,task,model,batch_size=2 if low_usage else 16,
                                       progress=self.progress,retry=retry,total=total,low_usage=low_usage,
-                                      tag_model=tag_model,use_custom=use_custom,force=force)
+                                      tag_model=tag_model,use_custom=use_custom,force=force,omit=omit)
                 counts=report["处理情况"]
                 self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
                                       f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")

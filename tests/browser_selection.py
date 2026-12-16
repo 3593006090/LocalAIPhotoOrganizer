@@ -117,6 +117,12 @@ def check_cancelled_task(page,folder,config):
     with patch("organizer.ai.models.Models",return_value=model) as create:
         page.click("#ai")
         expect(page.locator("#tagModel")).to_have_value("siglip")
+        page.get_by_text("清空",exact=True).click()
+        expect(page.locator("#body")).to_contain_text("请至少勾选一个标签")
+        page.fill("#newTagName","食物")
+        page.get_by_text("新建并勾选",exact=True).click()
+        expect(page.locator("#tagChoices input:checked")).to_have_count(1)
+        expect(page.locator("#tagChoices")).to_contain_text("食物")
         page.select_option("#tagModel","qwen")
         page.check("#forceTags")
         expect(page.locator("#tagProfile")).to_have_value("standard")
@@ -126,6 +132,7 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
         create.assert_called_once_with(4608,cpu_threads=2)
         assert model.predict_tags.call_count==3
+        assert model.predict_tags.call_args.args[1]==["食物"]
         for message in ("低占用模式","正在读取图片","第一轮已检查 3/3","正在生成本地审核报告"):
             expect(page.locator("#logLines")).to_contain_text(message)
     with storage.reader(folder) as db:
@@ -136,6 +143,7 @@ def check_cancelled_task(page,folder,config):
     page.click("#ai")
     expect(page.locator("#tagModel")).to_have_value("qwen")
     expect(page.locator("#forceTags")).not_to_be_checked()
+    expect(page.locator("#tagChoices input:checked")).to_have_count(1)
     expect(page.locator("#body")).to_contain_text("可复用 3 张")
     page.check("#forceTags")
     expect(page.locator("#body")).not_to_contain_text("可复用 3 张")

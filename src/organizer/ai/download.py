@@ -40,6 +40,41 @@ def checked(path,size,digest,identity,mtime,ctime):
     verify(path,size,digest)
 
 
+LARGE="Qwen/Qwen3-VL-4B-Instruct@ebb281ec70b05090aa6165b016eac8ec08e71b17"
+BNB="0.51.0"
+
+
+def large_files():
+    from ..scan import local
+    entries=json.loads(Path(__file__).with_name("qwen4.json").read_text())
+    for name,(size,digest) in entries.items():
+        if Path(name).name!=name or ":" in name:
+            raise ValueError("模型清单路径异常")
+        yield local(ROOT/"Qwen4"/name),size,digest
+
+
+def large_ready():
+    from importlib.metadata import version, PackageNotFoundError
+    try:
+        return version("bitsandbytes")==BNB and all(
+            p.is_file() and p.stat().st_size==size for p,size,_ in large_files())
+    except (OSError,PackageNotFoundError):
+        return False
+
+
+def install_large(offline=True):
+    repo,revision=LARGE.split("@")
+    if offline and not large_ready():
+        raise ValueError("请先运行 install_qwen4.bat 安装 4B 模型和量化依赖")
+    for path,size,digest in large_files():
+        if offline:
+            stat=path.stat()
+            checked(path,size,digest,stat.st_ino,stat.st_mtime_ns,stat.st_ctime_ns)
+        else:
+            path.parent.mkdir(exist_ok=True,parents=True)
+            fetch(path,f"https://huggingface.co/{repo}/resolve/{revision}/{path.name}",size,digest)
+
+
 def install(offline=False,quiet=False):
     from ..scan import local
     entries=json.loads(Path(__file__).with_name("weights.json").read_text())
