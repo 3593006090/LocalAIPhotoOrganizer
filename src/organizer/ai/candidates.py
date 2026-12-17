@@ -20,7 +20,7 @@ class Candidates:
         self.names = [t["name"] for t in self.labels]
         self.custom = self.labels
         self.conditions = {t["name"]: [t.get("hint", ""), t.get("exclude", "")] for t in self.labels}
-        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-1"
+        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-3"
         self.key = sha256(schemes.dump([self.pipeline, self.model, self.conditions,
                                        [t["id"] for t in self.labels]]).encode()).hexdigest()
 
@@ -59,17 +59,31 @@ class Candidates:
             elif abs(min(positive)+8.5) < .35 or (veto and abs(mean(veto)-mean(positive)) < .35):
                 ev["reasons"].append(name+"证据接近阈值")
             ev["votes"][name] = dict(yes=ok, score=mean(positive), exclude=mean(veto) if veto else None)
+        # Furry-only ambiguity has its own independent review question.
+        if any(reason not in {"兽人边界", "普通动物与兽人证据冲突", "人物与兽人需区分"}
+               for reason in ev["reasons"]):
+            ev["needsTags"] = True
         return ev
 
     def refine(self, evidence, chosen):
-        evidence["votes"] = {n: dict(yes=n in chosen, score=None) for n in self.names}
+        if self.model == "siglip":
+            for name, vote in evidence["votes"].items():
+                vote.update(first=vote["yes"], second=name in chosen)
+                if vote["first"] != vote["second"]:
+                    vote["yes"] = False
+                    evidence["reasons"].append(name + "两轮判断冲突")
+        else:
+            evidence["votes"] = {n: dict(yes=n in chosen, score=None) for n in self.names}
         evidence.pop("needsTags")
 
 
 def result(ev, second):
     # Furry always requires independent positive visual evidence.
     _, builtin, _ = rules.combine(ev, second)
-    votes = ev["votes"]
+    if second and "兽人边界" in ev["reasons"] and "存在无细节画面" not in ev["reasons"]:
+        if second[1]=="N":
+            builtin["Furry"][0]="N"
+    votes = {n: dict(v) for n, v in ev["votes"].items()}
     if "Furry" in votes and builtin["Furry"][0] != "Y":
         votes["Furry"]["yes"] = False
     reasons = ev["reasons"]

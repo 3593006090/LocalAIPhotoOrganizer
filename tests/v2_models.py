@@ -37,6 +37,7 @@ def benchmark(base):
                   round(model.peak/2**20), [json.loads(r[0])["matches"] for r in db.execute(
                     "SELECT evidence FROM suggestions WHERE run=? ORDER BY version", (report["任务"],))],flush=True)
             assert not report["异常"], report["异常"]
+            assert db.execute("SELECT count(*) FROM suggestions WHERE run=?",(report["任务"],)).fetchone()[0]==4
 
 
 if __name__ == "__main__":

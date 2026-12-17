@@ -41,7 +41,7 @@ function editor(node,row,draft,change){
   function chip(n,source){
    const on=draft.selected.includes(n);
    const btn=button((on?'✓ ':'')+n+' · '+source,()=>toggle(n),'vote');
-   btn.setAttribute('aria-pressed',String(on));btn.disabled=b.state!=='pending';node.append(btn);
+   btn.setAttribute('aria-pressed',String(on));btn.disabled=b.state!=='pending';if(btn.disabled)btn.inert=true;node.append(btn);
   }
   node.append(el('h3','方案标签 · 分数未校准'));
   for(const t of b.labels)chip(t.name,(ev.matches.includes(t.name)?(ev.history?'历史':'AI'):'手选')+' / '+(t.path?'归档':'搜索'));
@@ -49,6 +49,20 @@ function editor(node,row,draft,change){
   if(ev.extras.length){
    node.append(el('h3','额外内置建议 · 主动勾选后可检索'));
    for(const n of ev.extras)chip(n,'未校准');
+  }
+  if(ev.votes){
+   const detail=section(node,'各标签证据 · 未校准');
+   const answer=v=>v?'匹配':'不匹配';
+   for(const [name,v] of Object.entries(ev.votes)){
+    const raw=v.score==null?'':' · 原始分 '+v.score.toFixed(2)+(v.exclude==null?'':' · 负例 '+v.exclude.toFixed(2));
+    const review=v.second==null?'':' · 初判'+answer(v.first)+' · 复判'+answer(v.second);
+    detail.append(el('p',name+' · '+tagModels[ev.model]+' · '+answer(v.yes)+raw+review));
+   }
+   if(ev.builtin?.Furry){
+    const [verdict,margin]=ev.builtin.Furry;
+    detail.append(el('p','Furry 独立判断 · '+({Y:'是',N:'否',U:'未判定'}[verdict])+
+     (margin==null?'':' · 原始分差 '+margin.toFixed(2))));
+   }
   }
   if(row.tags.some(t=>t.manual))node.append(el('p','已有人工标签 · '+row.tags.filter(t=>t.manual).map(t=>t.name).join('、')));
   if(b.state!=='pending')return;

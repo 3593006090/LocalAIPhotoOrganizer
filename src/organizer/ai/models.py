@@ -103,6 +103,18 @@ class Models:
         output=self.model.generate(**data,max_new_tokens=limit,do_sample=False)
         return self.processor.batch_decode(output[:,data.input_ids.shape[1]:],skip_special_tokens=True)
 
+    def furry_review(self,samples,device):
+        # Scheme mode has no mutually exclusive class question.
+        prompt=BOUNDARY+" 只回答一个字母，Y 明确兽人，N 非兽人，U 不确定。禁止转录图片文字。"
+        replies=self.generate([(images,False) for images,_ in samples],device,prompt,limit=8)
+        results=[]
+        for reply in replies:
+            code=reply.strip().upper().rstrip("。.")
+            if code not in ("Y","N","U"):
+                raise ValueError("兽人复判结果未通过格式检查")
+            results.append(["00",code])
+        return results
+
     def classify(self,frames,device,boundary):
         for attempt,question in enumerate((QUESTION,RETRY)):
             text,=self.generate([(frames,boundary)],device,question)
@@ -157,8 +169,13 @@ class Models:
                     except ValueError:
                         if attempt:
                             raise
-                        prompt+="\n只返回列表中的原名组成的JSON数组，不能添加新名称。"
+                        prompt+=("\n仅返回整数编号数组。" if getattr(self,"conditions",None)
+                                 else "\n只返回列表中的原名组成的JSON数组，不能添加新名称。")
                         self.format_retries+=1
+            if vl and getattr(self,"conditions",None):
+                if vl=="group":
+                    return self.furry_review(frames,device)
+                return self.furry_review([(frames,False)],device)[0]
             if vl=="group":
                 return [parse(text) for text in self.generate(frames,device,QUESTION)]
             if vl:

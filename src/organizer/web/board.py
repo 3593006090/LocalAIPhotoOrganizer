@@ -51,6 +51,8 @@ def scope(db, data):
             continue
         entry = dict(drafts.get(v,dict(version=v,selected=b["selected"],target=b["target"],
                                        sha256=row["sha256"], stamp=b["stamp"])))
+        if entry.get("stamp")!=b["stamp"] or entry.get("sha256")!=row["sha256"]:
+            raise ValueError("存在未保存的冲突项，请重新核对")
         if data.get("target"):
             entry["target"]=data["target"]
         labels = b["labels"]+entry.get("add",[])

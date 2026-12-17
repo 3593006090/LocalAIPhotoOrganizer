@@ -15,8 +15,12 @@ def measure(base):
     src, folder = base/"src", base/"index"
     src.mkdir()
     samples(src)
+    from PIL import Image
     for i in range(4,100):
         shutil.copyfile(src/f"{i%4}.HEIC", src/f"{i}.HEIC")
+    # Include low-detail inputs to exercise the second pass.
+    for i in range(90,100):
+        Image.new("RGB",(256,256),(i,128,42)).save(src/f"{i}.HEIC","HEIF")
     with storage.database(folder) as db:
         review.upgrade(db,folder)
         review.views(db)

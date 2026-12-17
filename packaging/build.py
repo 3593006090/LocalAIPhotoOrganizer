@@ -1,5 +1,6 @@
 """Build the Windows x64 bootstrapper from a stock python.org 3.14 installation."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -59,7 +60,7 @@ def payload(archive, work, wheels):
             archive.write(ROOT / name, name)
     for name in ("requirements.txt", "setup_local.py", "install_qwen4.bat", "docs/中文使用手册.md",
                  "docs/目录设置示例.png", "docs/索引与打标签.png", "docs/任务日志示例.png",
-                 "docs/拾光使用流程.svg", "review-check.png", "organize-check.png",
+                 "docs/拾光使用流程.svg", "docs/确认工作台示例.png",
                  "使用说明.md", "第一次使用请看这里.html"):
         archive.write(ROOT / name, name)
     archive.write(ROOT / "packaging/desktop.py", "desktop.py")
@@ -77,7 +78,7 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "拾光-1.1.0-win-x64.exe"
+        exe = "拾光-2.0.0-win-x64.exe"
         app_icon(work / "app.ico")
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
@@ -85,7 +86,15 @@ def main():
                         str(ROOT / "packaging/Launcher.cs")],
                        cwd=work, check=True)
         (work / exe).replace(dist / exe)
-        print(dist / exe)
+        with (dist/exe).open("rb") as stream:
+            digest=hashlib.file_digest(stream,"sha256").hexdigest()
+        (dist/(exe+".sha256")).write_text(f"{digest}  {exe}\n",encoding="utf8")
+        summary=dist/"SHA256SUMS.txt"
+        old=summary.read_text(encoding="utf8").splitlines() if summary.exists() else []
+        lines=[line for line in old if not line.endswith("  "+exe)]
+        (work/"SHA256SUMS.txt").write_text("\n".join(lines+[f"{digest}  {exe}"])+"\n",encoding="utf8")
+        (work/"SHA256SUMS.txt").replace(summary)
+        print(dist / exe,digest)
 
 
 if __name__ == "__main__":

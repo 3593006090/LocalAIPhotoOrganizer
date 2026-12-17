@@ -68,6 +68,12 @@ def check():
             page.locator("#find button").first.click()
             expect(cards.last).to_contain_text("astronaut.png")
             print("Second text search ms",round((perf_counter()-start)*1000),flush=True)
+            # Alternate the expected subject so a stale page cannot satisfy the check.
+            for text, person in (("穿着太空服的女性", True), ("毛茸茸的宠物犬", False), ("宇航服人像", True)):
+                page.fill("#search", text)
+                page.locator("#find button").first.click()
+                expect(cards.first if person else cards.last).to_contain_text("astronaut.png")
+            print("Semantic top result on the two public subjects: 5/5", flush=True)
             page.wait_for_timeout(500)
             page.screenshot(path=str(base/"search-check.png"))
             page.get_by_text("查找相似图片",exact=True).click()

@@ -65,7 +65,7 @@ function customTags(ids){
  body.append(el('p',rows.length===1?'当前图片 · '+rows[0].name:'已勾选 '+rows.length+' 张图片'),
              label,input,preview,help);
  if(existing.length)body.append(el('h3','已有标签'),suggestions);
- body.append(el('p','只更新图库中的标签，不修改原图或主分类。','tag-hint'),save,
+ body.append(el('p','只更新图库中的标签，不修改原图或归档目标。','tag-hint'),save,
              button('取消',()=>$('modal').close()));
  render();
  lockWrites();

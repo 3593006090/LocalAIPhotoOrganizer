@@ -248,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
             entries=schemes.all_schemes(db)
             last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
             active=next((s for s in entries if last and s["id"]==last[0]),None)
-            selection=candidates.Candidates(active) if active and all("id" in t for t in active["labels"]) else None
+            selection=None
             if active:
                 catalog={v:k for k,v in review.catalog(db).items()}
                 if all(t["name"] in catalog for t in active["labels"]):

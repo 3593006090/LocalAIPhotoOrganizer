@@ -191,6 +191,7 @@ def execute(db, task, model, batch_size=4, progress=print, retry=None, total=Non
         if not versions:
             raise ValueError("没有待识别的图片")
     else:
+        model.conditions=None
         selection=tagging.snapshot(db,tag_model,use_custom,omit)
     if tag_model=="qwen4":
         model.enable_large()
@@ -210,6 +211,9 @@ def execute(db, task, model, batch_size=4, progress=print, retry=None, total=Non
             if scheme:
                 db.executemany("INSERT INTO ai_items VALUES(?,?,'queued',NULL)", ((run,v) for v in versions))
         if scheme:
+            if resume:
+                # Never allow a stale interrupted second pass to inspect a different run's cache.
+                db.execute("UPDATE ai_items SET state='queued' WHERE run=? AND state='second'",(run,))
             selection.run=run
             db.execute("UPDATE review_settings SET revision=revision+1")
     try:

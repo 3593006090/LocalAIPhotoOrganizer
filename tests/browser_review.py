@@ -118,6 +118,7 @@ def check():
             expect(page.locator(".card small").first).to_contain_text("已确认")
             expect(page.locator("#logLines")).to_contain_text("已保存 2 张图片的判定")
             page.locator(".card").first.click()
+            expect(page.locator("#detail")).to_contain_text("已确认 · 测试归档")
             page.locator("#manage").click()
             page.locator("dialog input").fill("收藏")
             page.get_by_text("新建标签",exact=True).click()

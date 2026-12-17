@@ -36,6 +36,24 @@ class ScanTests(unittest.TestCase):
     def rows(self,sql):
         return self.db.execute(sql).fetchall()
 
+    def test_junction_and_new_root(self):
+        import _winapi
+        another = self.base/"another"
+        another.mkdir()
+        Image.new("RGB", (16,16)).save(another/"sample.png")
+        link = self.a/"alias"
+        _winapi.CreateJunction(str(another), str(link))
+        try:
+            self.assertTrue(link.is_junction())
+            self.execute_scan()
+            self.assertEqual(self.rows("SELECT count(*) FROM files")[0][0], 0)
+            self.cfg = scan.plan([self.a,self.sub,self.b,another],[self.skip],self.target,self.data)
+            self.execute_scan()
+            self.assertEqual(self.rows("SELECT count(*) FROM files")[0][0], 1)
+            self.assertEqual(self.rows("SELECT path FROM files")[0][0], str(another/"sample.png"))
+        finally:
+            link.rmdir()
+
     def test_resume_missing(self):
         for i in range(2):
             Image.new("RGB",(10,10)).save(self.a/f"{i}.png")

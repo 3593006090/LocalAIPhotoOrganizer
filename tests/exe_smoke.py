@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "拾光-1.1.0-win-x64.exe"
+EXE = "拾光-2.0.0-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -77,14 +77,14 @@ def main():
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
         # Simulate the installed layout of 1.0, with a populated index.
-        (home / ".shiguang-1.1.0").unlink()
+        (home / ".shiguang-2.0.0").unlink()
         ui = home / "src/organizer/web/static/organize.js"
         ui.write_text("old", encoding="utf8")
         (home / "weights").mkdir()
         sentinel = home / "weights/test.sentinel"
         sentinel.write_bytes(b"unchanged")
         subprocess.run([exe, "--menu"], input=b"14\nY\n12\n", stdout=subprocess.PIPE, check=True)
-        assert "按标签整理" in ui.read_text(encoding="utf8")
+        assert "预览已确认结果" in ui.read_text(encoding="utf8")
         assert sentinel.read_bytes() == b"unchanged" and (home / ".ai-ready").exists()
         db = sqlite3.connect(home / ".local-index/index.sqlite3")
         try:

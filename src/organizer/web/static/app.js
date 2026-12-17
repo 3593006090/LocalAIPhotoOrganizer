@@ -202,9 +202,14 @@ function reviewStatus(row){
  return row.status==='pending'&&last?.action==='reject'?'已否认 · 待复核':statusNames[row.status];
 }
 function historyLine(r){
- const describe=s=>{const v=JSON.parse(s);return v.status?[classes[v.category]||'未分类',statusNames[v.status],...v.tags].join(' · '):Object.values(v).join('、')};
+ const describe=s=>{
+  const v=JSON.parse(s),b=v.board;
+  if(b)return [phases[b.state],b.destination||b.recommended||'待补选',...b.selected].join(' · ');
+  if(!v.status)return Object.values(v).join('、');
+  return [classes[v.category],statusNames[v.status],...v.tags].filter(Boolean).join(' · ');
+ };
  const judgments=JSON.parse(r.after_json).judgments||[];
- return el('p',new Date(r.created.replace(' ','T')+'Z').toLocaleString()+' '+actions[r.action]+'：'+describe(r.before_json)+' → '+describe(r.after_json)+
+ return el('p',new Date(r.created.replace(' ','T')+'Z').toLocaleString()+' '+(actions[r.action]||'更新标签')+'：'+describe(r.before_json)+' → '+describe(r.after_json)+
   judgments.map(([name,value])=>' · '+(value?'确认':'否认')+'「'+name+'」').join(''));
 }
 function section(parent,name){
@@ -276,12 +281,8 @@ async function showFeedback(box,row,ticket){
  for(const tip of tips){
   if(tip.action==='class')continue;
   const basis=tip.exact?'内容完全相同的副本':tip.count+' 张不同的相似图片';
-  const category=tip.action==='class';
-  const label=category?'采纳分类 · '+classes[tip.category]:actions[tip.action]+' · '+tip.name;
-  const extra=category?{category:tip.category}:{tag:tip.tag};
-  const conflict=category&&row.candidate&&row.candidate!==tip.category;
-  box.append(el('p',basis+(conflict?' · 与 AI 建议不同，请核对':'')),
-   button(label,()=>edit(tip.action,[version],extra)));
+  const label=actions[tip.action]+' · '+tip.name;
+  box.append(el('p',basis),button(label,()=>edit(tip.action,[version],{tag:tip.tag})));
  }
  lockWrites();
 }

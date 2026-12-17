@@ -111,8 +111,25 @@ class Inference(Library):
             self.assertIn("头像",prompt)
             self.assertNotIn("新名称",tagging.parse_selection('["狼","新名称"]',sel.names))
 
+    def test_second_opinion_retains_disagreement(self):
+        sel = candidates.Candidates(self.plan)
+        values = scores()+[-3 if t!="头像" else -11 for t in sel.prompts()]
+        row = dict(model=None,make=None,width=24,height=24)
+        ev = sel.suggest([values],row,True)
+        self.assertTrue(ev["needsTags"])
+        sel.refine(ev, {"插画", "狼"})
+        result = candidates.result(ev, ["00", "N"])
+        self.assertEqual(set(result["matches"]), {"插画", "狼"})
+        self.assertTrue(result["conflict"])
+        disputed = result["votes"]["角色设定"]
+        self.assertTrue(disputed["first"])
+        self.assertFalse(disputed["second"])
+        self.assertEqual(disputed["score"], -3)
+        self.assertFalse(sel.suggest([values],row,False).get("needsTags"))
+
     def test_reorder_cache_resume(self):
         model=fake()
+        model.predict_tags.return_value={"角色设定","插画","狼"}
         model.predict.side_effect=lambda ims,vl=False: ["01","N"] if vl else [
             (scores()+[-2 if p!="头像" else -11 for p in model.extra_prompts],np.ones(2)) for _ in ims]
         def run(**args):
@@ -223,6 +240,40 @@ class Move(Prepared):
     def run_plan(self,action,**opts):
         result=self.auth.preview(self.db,self.folder,dict(action=action,**opts))
         return executor.execute(self.db,self.folder,self.auth.consume(self.db,self.folder,result["token"]))
+
+    def test_bad_staged_bytes_never_published(self):
+        source = self.src/"000.png"
+        original = source.read_bytes()
+        for action, once in (("copy", False), ("move", False), ("move", True)):
+            with self.subTest(action=action, once=once), patch(
+                "organizer.organize.winfiles.shutil.copyfileobj",
+                side_effect=lambda src, dst, size: dst.write(b"corrupt temporary copy"),
+            ):
+                result = self.run_plan(action, ids=[1], once=once)
+                self.assertEqual(len(result["errors"]), 1)
+                self.assertIn("内容校验不一致", result["errors"][0])
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(list(self.out.rglob("*.png")), [])
+                self.assertEqual(self.scalar("SELECT count(*) FROM operations WHERE state!='error'"), 0)
+                self.assertEqual(self.scalar("SELECT path FROM files WHERE version=1"), str(source))
+
+    def test_junction_after_preview(self):
+        import _winapi
+        outside = self.out.parent/"outside"
+        outside.mkdir()
+        link = self.out/"绘画"
+        token = self.auth.preview(self.db, self.folder, dict(action="move", ids=[1], once=True))["token"]
+        _winapi.CreateJunction(str(outside), str(link))
+        try:
+            self.assertTrue(link.is_junction())
+            with self.assertRaises(ValueError):
+                self.auth.consume(self.db, self.folder, token)
+            with self.assertRaises(ValueError):
+                self.auth.preview(self.db, self.folder, dict(action="copy", ids=[1]))
+            self.assertFalse(list(outside.iterdir()))
+            self.assertTrue((self.src/"000.png").is_file())
+        finally:
+            link.rmdir()
 
     def test_one_partial_retry(self):
         real=executor.publish
