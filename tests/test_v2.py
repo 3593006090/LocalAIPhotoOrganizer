@@ -78,3 +78,58 @@ class Migration(Library):
         for name in ("..", "A/../B", "D:/abc", "/etc", "A/待删除", "con.txt", "a.", "NUL"):
             with self.assertRaises(ValueError):
                 schemes.directory("A", name)
+
+from organizer.ai import candidates, engine, rules, tagging
+from test_ai import fake, scores
+import numpy as np
+
+
+def preset():
+    return dict(name="示例",model="siglip",labels=[
+        dict(name="角色设定",hint="多视角",exclude="头像",path="绘画/设定"),
+        dict(name="插画"), dict(name="狼",search=True)])
+
+
+class Inference(Library):
+    def setUp(self):
+        super().setUp()
+        self.upgrade()
+        entry = schemes.change(self.db, preset())
+        self.plan = schemes.freeze(self.db,entry["id"])
+
+    def test_model_inputs(self):
+        sel = candidates.Candidates(self.plan)
+        self.assertIn("多视角",sel.prompts())
+        self.assertIn("头像",sel.prompts())
+        ev=sel.suggest([scores()+[-3 if t!="头像" else -1 for t in sel.prompts()]],
+                       dict(model=None,make=None,width=10,height=10),False)
+        self.assertFalse(ev["votes"]["角色设定"]["yes"])
+        for model in ["qwen","qwen4"]:
+            sel=candidates.Candidates(dict(self.plan,model=model))
+            prompt=tagging.question(sel.names,sel.conditions)
+            self.assertIn("多视角",prompt)
+            self.assertIn("头像",prompt)
+            self.assertNotIn("新名称",tagging.parse_selection('["狼","新名称"]',sel.names))
+
+    def test_reorder_cache_resume(self):
+        model=fake()
+        model.predict.side_effect=lambda ims,vl=False: ["01","N"] if vl else [
+            (scores()+[-2 if p!="头像" else -11 for p in model.extra_prompts],np.ones(2)) for _ in ims]
+        def run(**args):
+            return engine.execute(self.db,1,model,batch_size=1,total=3,**args)
+        def pause(msg):
+            if "复判已检查" in msg:
+                raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            run(scheme=self.plan,progress=pause)
+        self.assertEqual(self.scalar("select count(*) from suggestions"),1)
+        self.plan["labels"].reverse()
+        run(resume=1)
+        self.assertEqual(self.scalar("select count(*) from suggestions where recommended='绘画/设定'"),3)
+        self.assertEqual(run(scheme=self.plan)["处理情况"],dict(cached=3))
+        self.assertEqual(self.scalar("select count(*) from suggestions where recommended='插画'"),3)
+        self.plan["labels"][0]["hint"]="白狼"
+        model.predict.side_effect=ValueError("失效")
+        self.assertEqual(run(scheme=self.plan)["处理情况"],dict(failed=3))
+        self.assertEqual(self.scalar("select count(*) from decisions where state='failed'"),3)
+        self.assertEqual(len(candidates.scope(self.db,1,3)),3)

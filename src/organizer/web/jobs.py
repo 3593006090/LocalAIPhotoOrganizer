@@ -32,6 +32,27 @@ def ai_tasks(db,data):
 
 
 def preview_ai(db,data):
+    if data.get("scheme") or data.get("resume") or data.get("retry"):
+        from .. import schemes
+        from ..ai import candidates
+        task,retry,resume=data.get("task"),data.get("retry"),data.get("resume")
+        scope=repository.select_task(db,task)
+        original=candidates.original(db,task,retry or resume) if retry or resume else {}
+        if resume and db.execute("SELECT state FROM ai_runs WHERE id=?",(resume,)).fetchone()[0] not in ("interrupted","running"):
+            raise ValueError("该识别任务已经结束")
+        with db:
+            scheme=original.get("scheme") or schemes.freeze(db,data["scheme"])
+        if scheme["model"]=="qwen4" and not download.large_ready():
+            raise ValueError("请先安装 4B 模型，或修改方案切换模型")
+        versions=candidates.scope(db,task,retry,resume)
+        if not versions:
+            raise ValueError("没有可识别项。已确认图片请先选中重审")
+        revision=db.execute("SELECT revision FROM review_settings").fetchone()[0]
+        return dict(scheme=scheme,task=task,count=len(versions),roots=scope["roots"],revision=revision,
+                    retry=retry,resume=resume,tagModel=scheme["model"],useCustom=True,omitTags=[],
+                    lowUsage=original.get("low_usage",data.get("lowUsage") is True),
+                    force=original.get("force",data.get("force") is True))
+
     model,use_custom,omit=tag_settings(db,data)
     plan=ai_plan(db,data.get("task"),data.get("retry"),data.get("lowUsage",False),
                  model,use_custom,force=data.get("force",False),omit=omit)
@@ -169,7 +190,7 @@ class Jobs:
         self.duplicate_result=None
         return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
                            self.run_ai,preview["task"],preview["retry"],preview["count"],preview["lowUsage"],
-                           preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"])
+                           preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"],preview.get("scheme"),preview.get("resume"))
 
     def run_index(self,config,resume):
         try:
@@ -188,7 +209,7 @@ class Jobs:
             message=f"索引中止 {exc}"
         self.activity.publish(message,False)
 
-    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=()):
+    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None):
         try:
             from ..ai import engine,models
             from ..ai.report import write
@@ -199,7 +220,7 @@ class Jobs:
                 model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(6656)
                 report=engine.execute(db,task,model,batch_size=2 if low_usage else 16,
                                       progress=self.progress,retry=retry,total=total,low_usage=low_usage,
-                                      tag_model=tag_model,use_custom=use_custom,force=force,omit=omit)
+                                      tag_model=tag_model,use_custom=use_custom,force=force,omit=omit,scheme=scheme,resume=resume)
                 counts=report["处理情况"]
                 self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
                                       f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")
@@ -214,7 +235,7 @@ class Jobs:
                         message+=f" · 其他异常 {other} 张"
                     message+=" · 请查看任务报告"
         except KeyboardInterrupt:
-            message="AI 已暂停，重新选择该索引即可继续"
+            message="AI 已暂停，请在任务报告按原方案继续"
         except Exception as exc:
             logging.exception("AI 打标签中止")
             message=f"AI 打标签中止 {exc}"

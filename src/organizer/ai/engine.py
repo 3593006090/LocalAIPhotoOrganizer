@@ -66,7 +66,7 @@ def batch_status(stage,count,total,started):
 
 
 def first_pass(db, task, retry, run, model, size, progress, total, workers,selection,force):
-    source=repo.images(db,task,retry,cached=not force,tag_key=selection.key)
+    source=repo.images(db,task,retry,cached=not force,tag_key=selection.key,scope_run=getattr(selection,"run",None))
     items=((row,None if force else row["cached_evidence"] or row["old_evidence"]) for row in source)
     count=0
     started=monotonic()
@@ -130,7 +130,7 @@ def review_batch(db,run,model,batch,selection):
                 chosen=choices[i] if choices is not None else model.predict_tags(images,selection.names)
                 selection.refine(evidence,chosen)
         except Exception as exc:
-            failure(db,run,row,exc,"review" if isinstance(exc,ValueError) else "failed")
+            failure(db,run,row,exc,"review" if isinstance(exc,ValueError) and not evidence.get("scheme") else "failed")
             continue
         try:
             frames.check(row)
@@ -176,9 +176,22 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
 
 
 def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False,
-            *,tag_model="siglip",use_custom=True,force=False,omit=()):
+            *,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None):
     repo.select_task(db,task)
-    selection=tagging.snapshot(db,tag_model,use_custom,omit)
+    from . import candidates
+    if resume:
+        original=candidates.original(db,task,resume)
+        scheme,force,retry=original["scheme"],original["force"],original["retry"]
+        low_usage,batch_size=original["low_usage"],original["batch"]
+    if scheme:
+        tag_model=scheme["model"]
+        selection=candidates.Candidates(scheme)
+        model.conditions=selection.conditions
+        versions=candidates.scope(db,task,retry,resume)
+        if not versions:
+            raise ValueError("没有待识别的图片")
+    else:
+        selection=tagging.snapshot(db,tag_model,use_custom,omit)
     if tag_model=="qwen4":
         model.enable_large()
     model.extra_prompts=selection.prompts()
@@ -186,12 +199,27 @@ def execute(db, task, model, batch_size=4, progress=print, retry=None, total=Non
                            tagModel=tag_model,omitTags=omit,customCount=len(selection.custom),useCustom=use_custom,force=force))
     with db:
         db.execute("UPDATE ai_runs SET state='interrupted' WHERE state='running'")
-        run=db.execute("INSERT INTO ai_runs(task,config,state) VALUES(?,?,'running')",
-                       (task,config)).lastrowid
+        if scheme:
+            config=json.dumps(dict(json.loads(config),scheme=scheme,modelVersion=selection.pipeline))
+        if resume:
+            run=resume
+            db.execute("UPDATE ai_runs SET state='running' WHERE id=?", (run,))
+        else:
+            run=db.execute("INSERT INTO ai_runs(task,config,state) VALUES(?,?,'running')",
+                           (task,config)).lastrowid
+            if scheme:
+                db.executemany("INSERT INTO ai_items VALUES(?,?,'queued',NULL)", ((run,v) for v in versions))
+        if scheme:
+            selection.run=run
+            db.execute("UPDATE review_settings SET revision=revision+1")
     try:
         workers=1 if low_usage else 4
         first_pass(db,task,retry,run,model,batch_size,progress,total,workers,selection,force)
         second_pass(db,task,retry,run,model,batch_size,progress,total is not None,workers,selection)
+        if scheme:
+            with db:
+                db.execute("""UPDATE ai_items SET state='skipped',reason='版本或可见范围已变化'
+                    WHERE run=? AND state IN ('second','queued')""",(run,))
         report=repo.results(db,run)
         state="partial" if report["异常"] else "done"
     except BaseException:

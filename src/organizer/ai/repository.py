@@ -62,7 +62,9 @@ def indexed_tasks(db,selection=None):
                  OR (p.second IS NULL AND json_array_length(p.evidence,'$.reasons')>0)
                  THEN 1 ELSE 0 END) AS pending""" + _SOURCES + """
         LEFT JOIN ai_predictions p ON p.version=f.version AND p.pipeline=?
-        WHERE f.state='online'""" + visible(db) + """ GROUP BY f.last_task)
+        WHERE f.state='online'""" + visible(db) + (""" AND NOT EXISTS(
+        SELECT 1 FROM decisions d WHERE d.version=f.version AND d.state='confirmed')"""
+        if db.execute("PRAGMA user_version").fetchone()[0]>=6 else "") + """ GROUP BY f.last_task)
         SELECT b.*,t.started,t.plan,t.state FROM batches b JOIN tasks t ON t.id=b.task
         WHERE t.state IN ('done','partial','cancelled') ORDER BY b.task DESC""",(selection.key,PIPELINE))
     return [dict(task=r["task"],total=r["total"],heic=r["heic"],pending=r["pending"],started=r["started"],
@@ -71,6 +73,8 @@ def indexed_tasks(db,selection=None):
 
 def _selection(db,task,retry):
     allowed = visible(db)
+    if db.execute("PRAGMA user_version").fetchone()[0]>=6:
+        allowed+=" AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.version=f.version AND d.state='confirmed')"
     params=[task]
     if retry is not None:
         allowed+=""" AND f.version IN (SELECT i.version FROM ai_items i JOIN ai_runs r ON r.id=i.run
@@ -84,8 +88,11 @@ def image_count(db,task,retry=None):
     return db.execute("SELECT count(*)"+_SOURCES+where,params).fetchone()[0]
 
 
-def images(db,task,retry=None,*,cached=False,second_run=None,tag_key=""):
+def images(db,task,retry=None,*,cached=False,second_run=None,tag_key="",scope_run=None):
     where,params=_selection(db,task,retry)
+    if scope_run:
+        where+=" AND f.version IN (SELECT version FROM ai_items WHERE run=? AND state IN ('queued','second'))"
+        params.append(scope_run)
     fields="SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time"
     source=_SOURCES
     if cached:
@@ -110,12 +117,18 @@ def images(db,task,retry=None,*,cached=False,second_run=None,tag_key=""):
 
 
 def mark(db, run, version, state, reason=None):
+    from .candidates import checkpoint
+    checkpoint(db,run,version,state,reason)
     db.execute("""INSERT INTO ai_items VALUES(?,?,?,?) ON CONFLICT(run,version)
                   DO UPDATE SET state=excluded.state,reason=excluded.reason""",(run,version,state,reason))
 
 
 def save(db, run, version, evidence, vector=None, second=None):
     main,tags,description=combine(evidence,second)
+    if evidence.get("scheme"):
+        from .candidates import result
+        output=result(evidence,second)
+        main,tags,description=None,{},output["description"]
     score=evidence["scores"].get(main)
     if vector is not None:
         db.execute("INSERT OR IGNORE INTO features VALUES(?,?,?,?)",
@@ -133,6 +146,13 @@ def save(db, run, version, evidence, vector=None, second=None):
             (version,PIPELINE,decision,raw,name))
     db.executemany("INSERT INTO image_tags VALUES(?,?,?,'Y',?,NULL,'pending')",
                    [(version,PIPELINE,tag,raw) for tag,_,raw in custom_matches(evidence)])
+    if evidence.get("scheme"):
+        for tag,label in ((t["id"],t) for t in json.loads(db.execute(
+                "SELECT config FROM ai_runs WHERE id=?", (run,)).fetchone()[0])["scheme"]["labels"]):
+            name=label["name"]
+            if name in output["matches"]:
+                db.execute("INSERT INTO image_tags VALUES(?,?,?,'Y',?,NULL,'pending')",
+                           (version,PIPELINE,tag,output["votes"][name]["score"]))
     waiting=evidence.get("needsTags") or (evidence["reasons"] and not second)
     mark(db,run,version,"second" if waiting else "pending")
 

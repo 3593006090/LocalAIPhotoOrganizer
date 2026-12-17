@@ -94,19 +94,27 @@ def options(db):
     return groups
 
 
-def question(names):
+def question(names, conditions=None):
     labels=json.dumps(names,ensure_ascii=False).replace("<",r"\u003c")
+    if conditions:
+        rows = [[i,n,*conditions[n]] for i,n in enumerate(names,1)]
+        return ("请看图，禁止转录文字。逐项判断候选标签，排除条件符合则不选。"
+                "每行格式为[编号,标签,识别说明,排除条件]。只输出选中编号组成的JSON数组，"
+                "例如[1]，无匹配输出[]。候选列表："+json.dumps(rows,ensure_ascii=False).replace("<",r"\u003c"))
     return ("请看图，从给定的候选标签中选择与图片内容直接相关的所有标签。"
             "只能使用候选标签中的原词，不要自行添加。只输出JSON数组，无匹配则输出[]。候选标签："+labels)
 
 
-def parse_selection(text,names):
+def parse_selection(text,names,numbered=False):
     text=text.strip()
     block=re.fullmatch(r"```(?:json)?\s*(.*?)\s*```",text,re.S|re.I)
     try:
         values=json.loads(block[1] if block else text)
     except ValueError:
         raise ValueError("标签列表未通过格式检查") from None
+    if numbered and isinstance(values,list) and values and all(
+            type(v) is int and 1<=v<=len(names) for v in values):
+        return {names[v-1] for v in values}
     if not isinstance(values,list) or not all(isinstance(v,str) for v in values):
         raise ValueError("标签列表未通过格式检查")
     matched=set(names).intersection(values)

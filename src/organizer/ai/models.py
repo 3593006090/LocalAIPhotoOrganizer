@@ -146,14 +146,14 @@ class Models:
         with self.torch.inference_mode():
             if isinstance(vl,TagBatch):
                 names=vl.names
-                texts=self.generate([(images,False) for images in frames],device,tagging.question(names),limit=192)
-                return [tagging.parse_selection(text,names) for text in texts]
+                texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None)),limit=192)
+                return [tagging.parse_selection(text,names,bool(getattr(self,"conditions",None))) for text in texts]
             if isinstance(vl,tuple):
-                prompt=tagging.question(vl)
+                prompt=tagging.question(vl,getattr(self,"conditions",None))
                 for attempt in range(2):
                     text,=self.generate([(frames,False)],device,prompt,limit=192)
                     try:
-                        return tagging.parse_selection(text,vl)
+                        return tagging.parse_selection(text,vl,bool(getattr(self,"conditions",None)))
                     except ValueError:
                         if attempt:
                             raise
