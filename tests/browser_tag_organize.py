@@ -50,6 +50,13 @@ def main():
                 page.on("dialog", handle_dialog)
                 page.goto(server.origin + "/#" + server.token)
                 expect(page.locator(".card")).to_have_count(2)
+                expect(page.locator(".steps button")).to_have_count(5)
+                expect(page.locator("#detail .destination")).to_have_value("海边")
+                for width,height in [(390,760),(1050,700),(1280,800)]:
+                    page.set_viewport_size(dict(width=width,height=height))
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                if __import__("os").environ.get("V2_CAPTURE"):
+                    page.screenshot(path=str(root/"tmp-v2/board.png"))
                 def click(label):
                     try:
                         page.get_by_role("button", name=label, exact=True).click(timeout=12000)

@@ -44,4 +44,11 @@ class Activity:
             raise ValueError("日志序号无效")
         with self.lock:
             elapsed=int(monotonic()-self.started) if self.started is not None else None
-            return dict(self.status,elapsed=elapsed,entries=[e for e in self.entries if e["id"]>after])
+            resources=""
+            if self.status["busy"]:
+                import psutil,sys
+                resources=f"CPU {psutil.cpu_percent():.0f}% · 内存 {psutil.virtual_memory().percent:.0f}%"
+                torch=sys.modules.get("torch")
+                if torch and hasattr(torch,"cuda") and torch.cuda.is_initialized():
+                    resources+=f" · 显存已分配 {torch.cuda.memory_allocated()/2**20:.0f} MiB"
+            return dict(self.status,elapsed=elapsed,resources=resources,entries=[e for e in self.entries if e["id"]>after])

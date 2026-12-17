@@ -1,17 +1,19 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>拾光 · 本地图片审核</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+<title>拾光 · 确认工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
 <body>
-<header><strong><svg viewBox="0 0 40 40" width="36" height="36"><rect width="40" height="40" rx="12" fill="#157260"/><circle cx="26" cy="13" r="4" fill="#fad588"/><path d="M6 29L16 14L25 26L30 21L35 29Z" fill="white"/></svg>拾光 <small>本地图片审核</small></strong>
-<button id="workspace">任务中心 ↗</button>
-<button id="organize">文件整理</button><button id="backups">备份恢复</button><button id="reports">任务报告</button><button id="settings">建立索引</button><button class="primary" id="ai">AI 打标签</button></header>
+<header><strong><svg viewBox="0 0 40 40" width="36" height="36"><rect width="40" height="40" rx="12" fill="#157260"/><circle cx="26" cy="13" r="4" fill="#fad588"/><path d="M6 29L16 14L25 26L30 21L35 29Z" fill="white"/></svg>拾光 <small>本地图库</small></strong>
+<div class="steps">
+<button id="settings">建立索引</button><button id="plans">分类方案</button><button id="ai">AI 识别</button><button id="boardHome" aria-current="step">确认工作台</button><button id="organize">文件整理</button>
+</div>
+<button id="reports">任务报告</button><button id="workspace">任务中心 ↗</button></header>
 <div id="layout">
-<nav><label>审核进度</label><div id="statuses"></div><label>归档目录</label><select id="filterScheme"></select><select id="filterFlag"><option value="">全部把握程度</option><option value="low">低把握</option><option value="conflict">冲突</option></select><div id="categories"></div>
+<nav><label>审核进度</label><progress id="reviewProgress" value="0" max="1"></progress><div id="statuses"></div><label>归档目录</label><select id="filterScheme"></select><select id="filterFlag"><option value="">全部把握程度</option><option value="low">低把握</option><option value="conflict">冲突</option></select><div id="categories"></div>
 <label for="filter">内容标签</label><select id="filter"></select><button id="manage">自定义标签管理</button>
-<button id="characters">OC 角色分组</button>
+<label>图库工具</label><button id="backups">备份恢复</button><button id="characters">OC 角色分组</button>
 <button id="duplicates">检查重复图片</button>
 <footer>仅本机访问 · 离线可用<br>审核操作不改变原图</footer></nav>
-<main><div class="line"><h1 id="title">全部图片</h1><button id="singleStart" disabled class="primary">逐张审核</button><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
+<main><p id="guidance"></p><div class="line"><h1 id="title">全部图片</h1><button id="singleStart" disabled class="primary">逐张审核</button><select id="order" aria-label="显示顺序"><option value="folder">按目录分组</option><option value="date">按入库顺序</option></select><button id="reloadGallery">刷新图库</button><button id="resetFilters">清除筛选</button></div>
 <form id="find"><select id="mode" aria-label="搜索方式"><option value="name">文件名</option><option value="text">中文找图</option></select><input id="search" maxlength="120" placeholder="搜索文件名" type="search"><button class="primary" type="submit">搜索</button><button id="dates" type="button">日期</button></form>
 <p id="queryInfo" hidden></p>
 <div class="line"><button id="select">全选本页</button><select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
@@ -54,7 +56,7 @@
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">
  <div class="task-bar">
-  <b>任务日志</b><span id="job">本地运行</span><time id="elapsed" hidden></time>
+  <b>任务日志</b><span id="job">本地运行</span><span id="resources"></span><time id="elapsed" hidden></time>
   <button hidden id="pause">暂停</button>
   <button id="follow" aria-pressed="true" aria-controls="logLines">自动滚动</button><span id="unread" hidden></span>
   <button id="collapseLog" aria-expanded="true" aria-controls="logLines">收起</button>

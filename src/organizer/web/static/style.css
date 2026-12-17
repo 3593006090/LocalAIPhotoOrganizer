@@ -173,3 +173,28 @@ dialog:has(#tagChoices){width:min(900px,96vw)}
 .editor input[type=checkbox]{width:auto;margin:0}
 #groupConfirm{margin-bottom:10px}
 #categories button{text-align:left;overflow-wrap:anywhere;gap:4px}
+
+header{gap:8px;padding:12px 18px}
+.steps{display:flex;flex-wrap:wrap;gap:4px;margin-right:auto;counter-reset:step}
+.steps button{display:flex;align-items:center;gap:6px;border-color:transparent;background:transparent;font-weight:600;padding:8px 10px}
+.steps button:before{counter-increment:step;content:counter(step);font-size:12px;border-radius:50%;background:#e5efea;color:#206350;min-width:22px;line-height:22px}
+.steps button:hover,.steps [aria-current]{background:#e5f3ee;color:#075b46}
+.steps button[aria-current]:before{color:white;background:#14715d}
+#reviewProgress{width:100%;height:8px;accent-color:#19745d}
+#guidance{font-size:13px;color:#23634c;margin-bottom:10px}
+#resources{font-variant-numeric:tabular-nums;font-size:12px;color:#335c52}
+.tasks-only #boardHome{display:none}
+#detail .primary{margin:4px 6px 4px 0}
+#layout nav{padding:16px 12px}
+#layout nav label{font-weight:600;color:#4a6764}
+#categories:has(button:nth-child(9)){max-height:34vh;overflow:auto}
+@media(max-width:1120px){header strong small{display:none}.steps button{padding:5px;font-size:13px}header button{padding:6px 8px}}
+@media(max-width:800px){.steps{width:100%}#resources{display:none}#layout{display:flex;flex-direction:column}#layout>*{overflow:visible}nav{order:1}#detail{order:2}.steps button{font-size:12px}header strong{width:auto}}
+
+.directory{grid-column:1/-1;justify-self:start;padding:0 2px;border:0;background:none;color:#176451;font-size:14px;font-weight:bold}
+.reviewBar{position:sticky;bottom:-20px;background:white;padding:6px 0;border-top:1px solid #dbeae4;z-index:1}
+#detail img{max-height:21vh}
+#detail h3{margin-top:10px}
+#detail p{margin:5px 0}
+#grid{margin-top:10px}
+#order{font-size:13px}

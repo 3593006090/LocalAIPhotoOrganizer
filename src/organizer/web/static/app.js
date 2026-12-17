@@ -11,7 +11,7 @@ const actions={class:'修改并确认分类',confirm:'确认当前分类',pendin
 actions.reject='否认分类';
 actions.judgeTags='审核 AI 标签';
 Object.assign(actions,{accept:'确认标签和目标',skip:'跳过',reopen:'重审',deny:'否认建议'});
-const filter={board:true,page:0,pageSize:20,status:'',category:'',tag:'',q:''};
+const filter={grouped:true,board:true,page:0,pageSize:20,status:'',category:'',tag:'',q:''};
 let state,focus,serial=0,detailSerial=0,noticeTimer,searchTimer,busy=false;
 const selected=new Set(),photos=new Map();
 let loadingPage=false;
@@ -142,6 +142,11 @@ async function refresh(){
  if(ticket!==serial)return;
  selected.clear();
  state=r;filter.page=r.page;
+ $('reviewProgress').max=Math.max(1,r.statuses.visible);
+ $('reviewProgress').value=r.statuses.confirmed;
+ $('guidance').textContent=!r.statuses.visible?'第一步 · 选择来源和整理结果目录，建立本地索引':
+ r.statuses.confirmed?'已确认 '+r.statuses.confirmed+' / '+r.statuses.visible+' 张 · 可随时预览整理，审核不会移动原图':
+ Object.keys(r.schemes).length?'第四步 · 按目录核对建议，或进入逐张审核。确认后再整理。':'索引已就绪 · 选择分类方案开始识别，也可在详情中手动添加标签。';
  updateSearchInfo();
  const s=r.statuses,n=s.visible;
  for(const x of r.items)if(drafts.has(x.version)&&drafts.get(x.version).stamp!==x.stamp)drafts.delete(x.version);
@@ -158,8 +163,13 @@ async function refresh(){
  if(!r.items.some(x=>x.version===focus))focus=r.items[0]?.version;
  const visible=new Map(r.items.filter(x=>x.status!=='excluded').map(x=>[x.version,x.sha256]));
  releasePhotos(visible);
- const cards=document.createDocumentFragment();
+ const cards=document.createDocumentFragment();let group=null;
  for(const row of r.items){
+  if(filter.grouped&&!filter.folder&&!filter.semantic&&!filter.similar&&group!==row.group){
+   group=row.group;
+   const label=button(folderName(group)+'  ·  '+(r.groups[group]||0)+' 张',()=>{filter.folder=row.group;reset()},'directory');
+   label.hidden=filter.status==='hidden';cards.append(label);
+  }
   const id=row.version,card=el('article',null,'card'),box=el('input');
   card.dataset.id=id;card.tabIndex=0;box.type='checkbox';box.setAttribute('aria-label','选择 '+row.name);
   box.onclick=e=>e.stopPropagation();
@@ -176,7 +186,7 @@ async function refresh(){
   empty.replaceChildren(el('h2','图库中的图片已移至待删除'),el('p','可在文件整理记录中撤销移动。'),
    button('查看整理记录',()=>organizePanel(),'primary'));
  }else empty.replaceChildren(el('h2',start?'从一个图片目录开始':'没有符合条件的图片'),
- el('p',start?'先建立索引即可浏览图片。需要分类时，再点上方的“AI 打标签”。':'试试其他筛选条件。'),
+ el('p',start?'先建立索引即可浏览图片。需要识别时，先设置分类方案。':'试试其他筛选条件。'),
  button(start?'设置图片目录':'清除筛选',start?settings:clearFilters,'primary'));
  bulk();lockWrites();await show(focus);
 }
@@ -188,6 +198,7 @@ function clearFilters(){
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}
 function reviewStatus(row){
  const last=row.history.find(r=>['reject','class','confirm','pending'].includes(r.action));
+ if(row.board)return phases[row.board.state];
  return row.status==='pending'&&last?.action==='reject'?'已否认 · 待复核':statusNames[row.status];
 }
 function historyLine(r){
@@ -201,7 +212,7 @@ function section(parent,name){
 }
 async function show(id){
  focus=id;const ticket=++detailSerial;
- for(const c of $('grid').children)c.classList.toggle('focus',Number(c.dataset.id)===id);
+ for(const c of $('grid').querySelectorAll('.card'))c.classList.toggle('focus',Number(c.dataset.id)===id);
  const d=$('detail');d.replaceChildren(el('h2','图片详情'));
  if(!id){d.append(el('p','选择图片查看分类和审核记录','blank'));return}
  const item=state.items.find(x=>x.version===id);
@@ -277,7 +288,7 @@ async function showFeedback(box,row,ticket){
 let bulkCatalog,bulkOperation;
 function bulk(){
  $('bulk').hidden=!selected.size;$('number').textContent='已选 '+selected.size+' 张';
- for(const c of $('grid').children){
+ for(const c of $('grid').querySelectorAll('.card')){
   const yes=selected.has(+c.dataset.id);c.querySelector('input').checked=yes;c.classList.toggle('picked',yes);
  }
  $('select').textContent=selected.size&&state.items.length===selected.size?'取消全选':'全选本页';
@@ -311,6 +322,7 @@ async function edit(action,ids,extra={}){
 $('operation').onchange=bulk;
 $('clear').onclick=()=>{selected.clear();bulk()};
 $('select').onclick=()=>{if(selected.size===state.items.length)selected.clear();else state.items.forEach(r=>selected.add(r.version));bulk()};
+$('order').onchange=()=>{filter.grouped=$('order').value==='folder';reset()};
 $('pageSize').onchange=()=>{filter.pageSize=Number($('pageSize').value);reset()};
 $('prev').onclick=()=>{filter.page--;selected.clear();refresh()};
 $('next').onclick=()=>{filter.page++;selected.clear();refresh()};

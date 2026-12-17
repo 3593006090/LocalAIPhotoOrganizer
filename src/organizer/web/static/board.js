@@ -85,7 +85,8 @@ function boardDetail(parent,row){
  parent.append(panel);
  editor(panel,row,entry,e=>drafts.set(row.version,e));
  if(b.state==='pending'){
-  parent.append(button('确认标签和目标',()=>boardSave([entry]),'primary'),
+  const bar=el('div',null,'reviewBar');parent.append(bar);
+  bar.append(button('确认标签和目标',()=>boardSave([entry]),'primary'),
     button('跳过',()=>boardSave([{...entry,action:'skip'}])));
  }else if(b.state==='failed'){
   parent.append(button('重试本任务失败项',()=>analyzeTask(b.task,b.run)));

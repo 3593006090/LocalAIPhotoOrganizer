@@ -96,9 +96,11 @@ async function schemesPanel(key,run=false){
  }
  $('forceTags').onchange=()=>tasks.querySelectorAll('small').forEach(x=>x.textContent=(!$('forceTags').checked&&!status.textContent.startsWith('有未')&&x.dataset.key==draft.id)?x.dataset.count:'');
  $('forceTags').onchange();
- if(run)tasks.scrollIntoView();
+ if(run&&info.list.length)tasks.scrollIntoView();
 }
-$('ai').onclick=()=>schemesPanel();
+$('plans').onclick=()=>schemesPanel();
+$('ai').onclick=()=>schemesPanel(null,true);
+$('boardHome').onclick=async()=>{await clearFilters();$('grid').scrollIntoView({block:'nearest'})};
 async function analyzeTask(task,retry=null,settings={}){
  const request={task,retry,...settings},plan=await api('ai/preview',request),s=plan.scheme;
  if(!confirm('索引 #'+task+' · '+plan.roots.join('、')+'\n'+s.name+' v'+s.revision+' · '+plan.count+' 张 · '+tagModels[s.model]+

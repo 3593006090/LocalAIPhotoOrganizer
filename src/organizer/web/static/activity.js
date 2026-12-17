@@ -71,7 +71,7 @@ function appendEntries(entries){
 }
 function lockWrites(){
  $('singleStart').disabled=busy||starting||loadingPage||!state?.items?.length||filter.status==='hidden';
- const selectors=['#ai','#organize','#backups','#settings','#manage','#characters','#duplicates',
+ const selectors=['#ai','#plans','#groupConfirm','#organize','#backups','#settings','#manage','#characters','#duplicates',
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];
  for(const node of document.querySelectorAll(selectors.join(','))){
@@ -130,6 +130,7 @@ async function poll(){
  if(!busy)waitingForPause=false;
  const message=waitingForPause?'正在等待当前步骤停止…':status.message;
  if($('job').textContent!==message)$('job').textContent=$('job').title=message;
+ $('resources').textContent=busy?(status.resources||''):'';
  $('elapsed').hidden=!busy;
  if(busy){
   const seconds=status.elapsed||0;

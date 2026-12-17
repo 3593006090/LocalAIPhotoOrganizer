@@ -20,12 +20,12 @@ def summary(db):
     return dict(counts),dict(statuses)
 
 
-def matching_versions(db,source,clause,args,cache):
+def matching_versions(db,source,clause,args,cache,order="version DESC"):
     # Reuse just the last filtered ordering, never image contents or review data.
-    key=(source,clause,tuple(args))
+    key=(source,clause,tuple(args),order)
     if key not in cache:
         cache.clear()
-        rows=db.execute("SELECT version FROM "+source+clause+" ORDER BY version DESC",args)
+        rows=db.execute("SELECT version FROM "+source+clause+" ORDER BY "+order,args)
         cache[key]=array("q",(v for v, in rows))
     return cache[key]
 
@@ -90,6 +90,7 @@ def library(db,data,stats=None,matches=None,features=None):
     reference=int(data.get("similar") or 0)
     filtered=None
     ranked=None
+    order="folder COLLATE NOCASE,version DESC" if board and data.get("grouped") and not data.get("folder") else "version DESC"
     if query or reference:
         where=" FROM "+source+clause
         key=(where,tuple(args),query,reference)
@@ -110,8 +111,8 @@ def library(db,data,stats=None,matches=None,features=None):
             total=statuses.get(status,0)
         else:
             total=visible
-    elif matches is not None:
-        filtered=matching_versions(db,source,clause,args,matches)
+    elif matches is not None or board:
+        filtered=matching_versions(db,source,clause,args,matches if matches is not None else {},order)
         total=len(filtered)
     else:
         total=db.execute("SELECT count(*) FROM "+source+clause,args).fetchone()[0]
@@ -166,7 +167,7 @@ def library(db,data,stats=None,matches=None,features=None):
         from .board import info
         for obj in items:
             b=info(db,obj["version"])
-            obj.update(phase=b["state"],folder=b["destination"] or b["recommended"],stamp=b["stamp"],
+            obj.update(group=db.execute("SELECT folder FROM board_files WHERE version=?",(obj["version"],)).fetchone()[0],phase=b["state"],folder=b["destination"] or b["recommended"],stamp=b["stamp"],
                        low=b["evidence"].get("low"),conflict=b["evidence"].get("conflict"))
         key="boardGroups"
         if matches is not None and key in matches:

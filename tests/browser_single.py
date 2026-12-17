@@ -20,6 +20,8 @@ def run(page,server,folder,src,target):
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.set_default_timeout(7000)
     page.goto(server.origin+"/#"+server.token)
+    page.select_option("#order","date")
+    expect(page.locator("#grid .directory")).to_have_count(0)
     page.select_option("#pageSize","10")
     page.locator("#statuses button").filter(has_text="待确认").click()
     cards=page.locator(".card")
@@ -85,6 +87,7 @@ def run(page,server,folder,src,target):
     page.click("#apply")
     expect(cards).to_have_count(0)
     page.reload()
+    page.select_option("#order","date")
     page.click("#singleStart")
     expect(page.locator("#singleYes")).to_be_enabled()
     expect(auto).not_to_be_checked()
@@ -245,6 +248,8 @@ def run(page,server,folder,src,target):
 
 def check_manual_tenth(page,server,folder,src,target):
     page.goto(server.origin+"/#"+server.token)
+    page.select_option("#order","date")
+    expect(page.locator("#grid .directory")).to_have_count(0)
     page.click("#singleStart")
     count=page.locator("#singleCount")
     pending=page.locator("#singlePending")
