@@ -48,6 +48,8 @@ def populate_vectors(folder,count):
 def measure(server,with_vectors):
     def call(route,data):
         start=perf_counter()
+        if route=="list":
+            data=dict(data,board=True,grouped=True)
         client=HTTPConnection(server.host,timeout=30)
         try:
             client.request("POST","/"+route,json.dumps(data),

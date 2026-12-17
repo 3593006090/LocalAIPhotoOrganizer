@@ -267,3 +267,40 @@ class Move(Prepared):
         with self.assertRaises(ValueError):
             self.run_plan("finish",batch=result["batch"])
         self.assertEqual(len(list(self.src.iterdir())),3)
+
+class Exports(Prepared):
+    def test_report(self):
+        import csv
+        from organizer.ai import report,exports
+        db=self.db
+        with db:
+            db.execute("INSERT INTO ai_items SELECT 1,version,'pending',NULL FROM files")
+            db.execute("INSERT INTO errors(task,path,stage,kind,reason) VALUES(1,'bad.dng','read','error','<坏图>')")
+        self.save(self.entry(1,target="插画"),self.entry(2,action="skip"))
+        path=report.write(db,1,self.folder)
+        html=path.read_text(encoding="utf8")
+        self.assertEqual(html.count("data:image/jpeg;base64,"),3)
+        self.assertNotIn("GPS",html)
+        self.assertIn("RAW 解码失败 · 1",html)
+        self.assertIn("&lt;坏图&gt;",html)
+        with path.with_suffix(".csv").open(encoding="utf-8-sig") as f:
+            rows=list(csv.DictReader(f))
+        self.assertEqual(list(rows[0]),exports.FIELDS)
+        self.assertEqual(len(exports.FIELDS),15)
+        self.assertEqual({r["review_status"] for r in rows},{"待补选","已跳过","已确认"})
+        r=next(x for x in rows if x["confirmed_destination"])
+        self.assertEqual((r["suggested_destination"],r["confirmed_destination"]),("绘画/设定","插画"))
+        self.assertEqual(json.loads(r["extra_suggestions"]),["Furry"])
+        self.assertNotIn("Furry",json.loads(r["tags"]))
+
+    def test_metrics_and_protection(self):
+        from organizer.validation.scheme_metrics import evaluate
+        self.save(self.entry(1))
+        with self.assertRaisesRegex(ValueError,"重审"):
+            review.apply(self.db,self.folder,dict(revision=2,action="delete",tag=self.plan["labels"][0]["id"]))
+        keys=[r[0] for r in self.db.execute("select sha256 from versions order by id")]
+        report=evaluate(self.db,1,{keys[0]:["狼","Furry"],keys[2]:[]})
+        self.assertEqual(report["labels"]["狼"]["precision"],.5)
+        self.assertEqual(report["labels"]["Furry"]["false_positive"],1)
+        self.assertEqual(report["labels"]["角色设定"]["kind"],"自定义")
+        self.assertIsNone(evaluate(self.db,1,{})["labels"]["Furry"]["precision"])

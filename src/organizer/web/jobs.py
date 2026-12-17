@@ -32,6 +32,8 @@ def ai_tasks(db,data):
 
 
 def preview_ai(db,data):
+    if os.environ.get("SHIGUANG_BASIC")=="1":
+        raise ValueError("本地 AI 尚未安装完成，可先手动标注或退出后联网重新打开 EXE")
     if data.get("scheme") or data.get("resume") or data.get("retry"):
         from .. import schemes
         from ..ai import candidates

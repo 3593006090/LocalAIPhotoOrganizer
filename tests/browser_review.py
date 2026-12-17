@@ -81,7 +81,7 @@ def check():
             assert not list((base/"state").glob("AI*.html"))
             if ai:
                 page.locator("#ai").click()
-                expect(page.locator("#body")).to_contain_text("待处理 2 张")
+                expect(page.locator("#body")).to_contain_text("2 张 · HEIC")
                 page.get_by_text("预览打标签 #1",exact=True).click()
                 expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=150000)
                 expect(page.locator("#detail")).to_contain_text("普通动物")
@@ -101,17 +101,23 @@ def check():
                 page.locator("#reports").click()
                 page.locator("dialog summary").filter(has_text="#2 ").first.click()
                 expect(page.locator("#body")).to_contain_text("复用结果 2")
-                expect(page.locator("#body")).to_contain_text("主类建议")
+                expect(page.locator("#body")).to_contain_text("推荐目录")
                 page.get_by_text("重新生成报告",exact=True).click()
                 expect(page.locator("#body")).to_contain_text("已保存")
                 assert len(list((base/"state").glob("AI*.html")))==3
                 page.locator("#close").click()
             expect(page.locator("#detail img")).to_have_attribute("alt","图片预览")
+            for pos in (0,1):
+                page.locator(".card").nth(pos).click()
+                expect(page.locator("#detail h3").first).to_have_text(page.locator(".card p").nth(pos).inner_text())
+                page.locator("#detail .addLabel").fill("测试归档")
+                page.locator("#detail .addLabel").press("Enter")
+                page.locator("#detail .destination").select_option("测试归档")
             page.locator("#select").click()
-            page.select_option("#value","01")
             page.locator("#apply").click()
             expect(page.locator(".card small").first).to_contain_text("已确认")
-            expect(page.locator("#logLines")).to_contain_text("修改分类已保存 · 2 张图片")
+            expect(page.locator("#logLines")).to_contain_text("已保存 2 张图片的判定")
+            page.locator(".card").first.click()
             page.locator("#manage").click()
             page.locator("dialog input").fill("收藏")
             page.get_by_text("新建标签",exact=True).click()
@@ -123,7 +129,7 @@ def check():
             page.locator("#filter").select_option(label="收藏")
             expect(page.locator(".card")).to_have_count(1)
             page.locator("#reports").click()
-            expect(page.locator("#body")).to_contain_text("修改并确认分类")
+            expect(page.locator("#body")).to_contain_text("确认标签和目标")
             page.locator("#close").click()
             page.locator("#filter").select_option("")
             expect(page.locator(".card")).to_have_count(2)
@@ -153,23 +159,23 @@ def check():
                     click("确认执行")
                     expect(page.locator("#body > pre").first).to_contain_text("成功 1 项")
                 source=samples/"dog.jpg"
-                dest=base/"output"/"01_照片"/source.name
+                dest=base/"output"/"测试归档"/source.name
                 original=source.read_bytes()
                 for mode in ("复制","移动"):
                     page.locator(".card input").first.check()
                     click("文件整理")
-                    click("预览"+mode)
+                    page.get_by_label("整理方式").select_option("move" if mode=="移动" else "copy")
+                    click("预览整理")
                     expect(page.locator("#body")).to_contain_text(str(dest))
                     if mode=="复制":
                         page.screenshot(path=str(base/"organize-check.png"))
                     confirm()
                     assert dest.read_bytes()==original==source.read_bytes()
                     if mode=="移动":
-                        click("完成移动")
+                        click("批量完成移动（1）")
                         confirm()
                         assert not source.exists()
-                    page.locator("dialog summary").filter(has_text=mode+" " if mode=="复制" else "移动第一步").first.click()
-                    click("撤销")
+                    click("撤销本批（1）")
                     confirm()
                     assert not dest.exists() and source.read_bytes()==original
                     click("关闭")

@@ -313,7 +313,29 @@ with storage.database(Path(cfg['folder'])) as db:
     scan.run(db,cfg,progress=lambda msg: os._exit(17) if 'ETA' in msg else None)
 """
         import json
-        child=subprocess.run([sys.executable,"-c",code,json.dumps(config)],timeout=60)
+        # A killed scan cannot close its decoder pool. Track only this child's
+        # workers so orphan processes cannot retain the test runner's pipes.
+        import psutil
+        workers=set()
+        with subprocess.Popen([sys.executable,"-c",code,json.dumps(config)]) as child:
+            try:
+                parent=psutil.Process(child.pid)
+                import time
+                deadline=time.monotonic()+60
+                while child.poll() is None and time.monotonic()<deadline:
+                    try:
+                        workers.update(parent.children(recursive=True))
+                    except psutil.NoSuchProcess:
+                        break
+                    time.sleep(.025)
+                child.wait(timeout=5)
+            finally:
+                for process in workers:
+                    try:
+                        if process.is_running():
+                            process.terminate()
+                    except psutil.NoSuchProcess:
+                        pass
         self.assertEqual(child.returncode,17)
         with storage.database(folder) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM versions").fetchone()[0],1)

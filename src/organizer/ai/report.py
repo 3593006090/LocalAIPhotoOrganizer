@@ -12,6 +12,9 @@ def write(db, run, folder):
     pipeline=run_pipeline(db,run)
     stats=results(db,run)
     config=json.loads(db.execute("SELECT config FROM ai_runs WHERE id=?",(run,)).fetchone()[0])
+    if config.get("scheme"):
+        from . import exports
+        return exports.write(db,run,folder,config)
     model=config.get("tagModel","siglip")
     label={"siglip":"SigLIP 2","qwen":"Qwen3-VL 2B","qwen4":"Qwen3-VL 4B NF4"}.get(model,"未知")
     # The pipeline identifier is the shared storage slot for rules-4.

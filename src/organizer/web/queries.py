@@ -249,4 +249,6 @@ def report(db,data):
         from ..storage import report as scan_report
         return scan_report(db,identifier)
     result=repository.results(db,identifier)
-    return dict(counts=result["处理情况"],errors=result["异常"],classes=result["主类建议"])
+    destinations=dict(db.execute("""SELECT recommended,count(*) FROM suggestions
+                             WHERE run=? AND recommended IS NOT NULL GROUP BY recommended""",(identifier,)))
+    return dict(destinations=destinations,counts=result["处理情况"],errors=result["异常"],classes=result["主类建议"])

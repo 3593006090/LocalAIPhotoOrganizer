@@ -270,7 +270,8 @@ class Handler(BaseHTTPRequestHandler):
             state.activity.note("报告",f"正在重新生成分析报告 #{run}")
             path=write(db,run,state.folder)
             state.activity.note("报告",f"分析报告 #{run} 已保存")
-            return {"path":str(path)}
+            csv=path.with_suffix(".csv")
+            return {"path":str(path),"csv":str(csv) if csv.exists() else None}
         if self.path=="/ai/start":
             return state.start_ai(db,data)
         if self.path=="/oc/list":

@@ -240,6 +240,9 @@ def manage(db,action,data,batch):
         raise ValueError("角色标签请在角色分组中管理")
     if action!="create" and (names.get(tag,"").casefold()=="furry" or names.get(target,"").casefold()=="furry"):
         raise ValueError("Furry 是角色识别保留标签，请在图片上添加或移除")
+    if action!="create" and db.execute(
+            "SELECT 1 FROM decisions WHERE target=? AND state='confirmed'",(tag,)).fetchone():
+        raise ValueError("该标签是已确认的归档目标，请先在工作台重审相关图片")
     if action!="create" and tag not in names:
         raise ValueError("标签不存在")
     if action in ("create","rename"):
@@ -334,6 +337,9 @@ def change(db,version,action,data,batch,custom_tags=None):
                        [(version,tag) for tag in custom_tags])
     else:
         tag=data.get("tag")
+        if action=="remove" and db.execute(
+                "SELECT 1 FROM decisions WHERE version=? AND target=? AND state='confirmed'",(version,tag)).fetchone():
+            raise ValueError("不能移除已确认目标，请先重新审核")
         if tag not in catalog(db):
             raise ValueError("请选择有效标签")
         if db.execute("SELECT 1 FROM oc_groups WHERE tag=?",(tag,)).fetchone():
