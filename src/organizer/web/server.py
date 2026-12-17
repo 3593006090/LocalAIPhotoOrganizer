@@ -18,7 +18,7 @@ from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config"}
-ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片",
+ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             # Up to 100 images with 20 additional Unicode tag names each.
-            if not 0<length<=(524288 if self.path=="/review/tags" else 65536):
+            if not 0<length<=(524288 if self.path in ("/review/tags","/organize/preview") else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):

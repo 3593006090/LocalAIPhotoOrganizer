@@ -60,7 +60,7 @@ def launch(mode):
         prepare_vc()
         result = setup("--install")
         if result == 0:
-            ready.write_text("1.0.0", encoding="ascii")
+            ready.write_text("1.1.0", encoding="ascii")
         elif mode != "--install-only":
             print("AI 安装未完成。先打开基础图库，可建索引、浏览和手动标注。")
         if mode == "--install-only":

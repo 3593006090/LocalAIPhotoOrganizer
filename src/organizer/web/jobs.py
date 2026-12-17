@@ -150,7 +150,7 @@ class Jobs:
             # Keep the review preference separate from the resumable scan plan.
             saved=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
             settings=dict(config)
-            for key in ("reviewAutoNext","reviewBatchSize","tagModel","useCustom","omitTags"):
+            for key in ("reviewAutoNext","reviewBatchSize","tagModel","useCustom","omitTags","organizeTags"):
                 if key in saved:
                     settings[key]=saved[key]
             db.execute("UPDATE review_settings SET revision=revision+1,config=?",(json.dumps(settings),))

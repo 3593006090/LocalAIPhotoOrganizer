@@ -77,7 +77,7 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "拾光-1.0.0-win-x64.exe"
+        exe = "拾光-1.1.0-win-x64.exe"
         app_icon(work / "app.ico")
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",

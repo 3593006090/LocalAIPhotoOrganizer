@@ -72,8 +72,15 @@ def execute_one(db,op,item,action,stage,plan):
         target=safe(plan["target"])
         if scan.identity(target.stat())!=plan["identity"]:
             raise ValueError("目标目录发生变化")
-        for directory in plans.folders(target,action=="trash"):
-            safe(directory).mkdir(exist_ok=True)
+        if "route" in item:
+            route=item["route"]
+            anchor=safe(route["base"])
+            if scan.identity(anchor.stat())!=route["identity"] or not dst.is_relative_to(anchor):
+                raise ValueError("标签目录发生变化")
+            safe(dst.parent).mkdir(parents=True,exist_ok=True)
+        else:
+            for directory in plans.folders(target,action=="trash"):
+                safe(directory).mkdir(exist_ok=True)
     with locked(src,item["src_sig"],item["digest"]) as original:
         sig=publish(original,stage,dst,item["digest"])
         with locked(dst,sig,item["digest"]):
@@ -91,26 +98,29 @@ def execute(db,folder,plan):
     backup=snapshots.save(db,folder,"手动备份" if action=="backup" else "文件操作前 · "+action)
     if action=="backup":
         return {"message":"备份已校验："+backup.name}
-    batch=uuid4().hex
+    batch=("tags-" if "routing" in plan else "")+uuid4().hex
     entries=[]
     with db:
+        if "routing" in plan:
+            db.execute("""UPDATE review_settings SET config=json_set(config,'$.organizeTags',json(?))""",
+                       (json.dumps(plan["routing"]),))
         for item in plan["items"]:
             op=uuid4().hex
             stage=safe(item["dst"]).parent/(".organizer-"+op+".part")
             db.execute("""INSERT INTO operations(id,batch,kind,image,version,src,dst,digest,src_sig,dst_sig,
                        stage,state,parent,backup) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                       (op,batch,action,item["image"],item["version"],item["src"],item["dst"],
+                       (op,batch,item.get("step",action),item["image"],item["version"],item["src"],item["dst"],
                         item["digest"],json.dumps(item["src_sig"]),
                         json.dumps(item["dst_sig"]) if "dst_sig" in item else None,
                         str(stage),"planned",item.get("parent"),backup.name))
-            event(db,op,"planned")
+            event(db,op,"planned",json.dumps(item["route"]) if "route" in item else None)
             entries.append((op,item,stage))
     failures=[]
     for op,item,stage in entries:
         with db:
             event(db,op,"writing")
         try:
-            execute_one(db,op,item,action,stage,plan)
+            execute_one(db,op,item,item.get("step",action),stage,plan)
         except Exception as exc:
             logging.exception("整理操作 %s 已停止",op)
             failures.append(f"{item['src']}：{exc}")
@@ -119,7 +129,7 @@ def execute(db,folder,plan):
                 event(db,op,state if state in ("ready","registered") else "error",str(exc))
     text=f"共 {len(entries)} 项，成功 {len(entries)-len(failures)} 项。"
     if action=="move":
-        text+="已验证的目标副本已保留。请在记录中单独确认移除源文件。"
+        text+="已验证的目标副本已保留。请在记录中按批次或逐张确认完成移动。"
     return {"message":text,"errors":failures,"batch":batch}
 
 

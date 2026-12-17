@@ -137,3 +137,21 @@ dialog .tag-option input{width:17px;height:17px;margin:0;accent-color:#116c59}
 #choiceCount{font-size:14px;letter-spacing:0}
 dialog:has(#tagChoices){width:min(660px,96vw);padding:18px 24px}
 dialog:has(#tagChoices) h3{margin:10px 0}
+
+/* Tag routing and ordered destinations */
+dialog:has(.route-panel){width:min(780px,96vw)}
+.route-panel h3{margin:16px 0 6px}
+.route-panel .line{margin:8px 0 0}
+.route-rows{max-height:34vh;overflow:auto;border-block:1px solid #d9e2df}
+.route-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(100px,2fr) auto auto auto;align-items:center;padding:6px 0;gap:4px}
+.route-row+.route-row{border-top:1px solid #edf1ef}
+.route-row .tag-option,.route-row input,.route-row button{margin:0}
+.route-row .tag-option{overflow-wrap:anywhere;min-width:0}
+.route-row .tag-option input{flex:none}
+.route-row button{padding:6px 10px}
+.route-actions{position:sticky;bottom:-24px;background:white;padding:10px 0;border-top:1px solid #d9e2df}
+@media(max-width:560px){
+ .route-row{grid-template-columns:1fr auto auto auto}
+ .route-row>input{grid-column:1/-1;grid-row:2}
+ .route-rows{max-height:42vh}
+}

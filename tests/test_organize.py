@@ -54,6 +54,118 @@ class Safety(unittest.TestCase):
     def operation(self):
         return self.db.execute("SELECT * FROM operations WHERE kind IN ('copy','move') ORDER BY rowid DESC").fetchone()
 
+    def route(self,*names):
+        revision=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
+        review.apply(self.db,self.folder,dict(action="custom",ids=[1],names=list(names),revision=revision))
+        ids={name:tag for tag,name in review.catalog(self.db).items()}
+        return dict(tags=[dict(id=ids[name]) for name in names])
+
+    def test_tag_copy_multiple_and_undo_batch(self):
+        rules=self.route("旅行","海边","收藏")
+        external=self.root/"独立目录"
+        external.mkdir()
+        rules["tags"][1]["path"]=str(external)
+        rules["tags"][2]["path"]="旅行"
+        preview=self.auth.preview(self.db,self.folder,dict(action="copy",routing=rules,ids=[1]))
+        self.assertEqual(len(preview["plan"]["items"]),2)
+        self.assertFalse(list(self.dst.iterdir()))
+        batch=self.commit(preview["token"])["batch"]
+        copies=[self.dst/"旅行"/self.pic.name,external/self.pic.name]
+        self.assertTrue(all(p.read_bytes()==self.payload for p in copies))
+        self.act("undo",batch=batch)
+        self.assertFalse(any(p.exists() for p in copies))
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+
+    def test_tag_move_priority_without_confirmed_category(self):
+        self.choose("pending")
+        rules=self.route("海边","旅行")
+        rules["tags"][0]["path"]="假期/海边"
+        output=self.dst/"假期"/"海边"/self.pic.name
+        batch=self.act("move",routing=rules,filter={"tag":rules["tags"][1]["id"]},total=1)["batch"]
+        self.assertEqual(output.read_bytes(),self.pic.read_bytes())
+        self.assertFalse((self.dst/"旅行").exists())
+        self.act("finish",batch=batch)
+        self.assertFalse(self.pic.exists())
+        self.assertEqual(review.item(self.db,1)["path"],str(output))
+        self.act("undo",batch=batch)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+
+    def test_tag_recheck_before_remove(self):
+        rules=self.route("食物")
+        batch=self.act("move",ids=[1],routing=rules)["batch"]
+        with self.db:
+            self.db.execute("UPDATE manual_tags SET present=0")
+        with self.assertRaisesRegex(ValueError,"标签"):
+            self.preview("finish",batch=batch)
+        self.assertTrue(self.pic.exists())
+        self.act("undo",batch=batch)
+
+    def test_ai_tag_requires_opt_in_and_confirmed_class(self):
+        from organizer.ai import repository
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(1,1,'{}','done',NULL,NULL)")
+            repository.save(self.db,1,1,dict(primary="01",scores={"01":2},reasons=[],
+                                          tags={"食物":["Y",2]}))
+        tag=review.tags(self.db,1)[0]["id"]
+        rules=dict(tags=[dict(id=tag)])
+        with self.assertRaisesRegex(ValueError,"没有可整理"):
+            self.preview("move",routing=rules,ids=[1])
+        rules["includeAI"]=True
+        self.preview("move",routing=rules,ids=[1])
+        self.choose("pending")
+        with self.assertRaisesRegex(ValueError,"没有可整理"):
+            self.preview("move",routing=rules,ids=[1])
+        self.assertFalse(list(self.dst.iterdir()))
+
+    def test_tag_batch_keeps_originals_after_stale_confirmation(self):
+        rules=self.route("旅行")
+        batch=self.act("move",ids=[1],routing=rules)["batch"]
+        token=self.preview("finish",batch=batch)
+        (self.dst/"旅行"/self.pic.name).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+
+    def test_tag_invalid_destination_and_stale_filter(self):
+        rules=self.route("食物")
+        for path in ("../坏","待删除/子目录","CON","C:relative",str(self.src),str(self.folder)):
+            rules["tags"][0]["path"]=path
+            with self.subTest(path=path),self.assertRaises(ValueError):
+                self.preview("move",ids=[1],routing=rules)
+        with self.assertRaisesRegex(ValueError,"筛选结果"):
+            self.preview("copy",filter={"q":"不存在"},total=1,routing=rules)
+        self.assertFalse(list(self.dst.iterdir()))
+
+    def test_tag_untagged_and_mixed_undo(self):
+        pic2=self.src/"另一张.png"
+        pic2.write_bytes(self.payload)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        with self.db:
+            self.db.execute("INSERT INTO review_state(version,category,confirmed) VALUES(2,'01',1)")
+        rules=dict(tags=[],untagged=True)
+        batch=self.act("move",routing=rules,filter={},total=2)["batch"]
+        self.act("finish",id=self.operation()["id"])
+        self.assertEqual(len(list(self.src.iterdir())),1)
+        self.act("undo",batch=batch)
+        self.assertFalse(list((self.dst/"未分类").iterdir()))
+        self.assertEqual(self.pic.read_bytes(),pic2.read_bytes())
+
+    def test_tag_filter_more_than_one_page(self):
+        rules=self.route("旅行")
+        for n in range(100):
+            (self.src/f"photo{n}.png").write_bytes(self.payload)
+        scan.run(self.db,self.config,progress=lambda _:None)
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO manual_tags SELECT id,?,1 FROM versions",(rules["tags"][0]["id"],))
+        args=dict(routing=rules,filter={"tag":rules["tags"][0]["id"],"pageSize":10},total=101)
+        batch=self.act("move",**args)["batch"]
+        self.assertEqual(len(list(self.src.iterdir())),101)
+        self.act("finish",batch=batch)
+        self.assertFalse(list(self.src.iterdir()))
+        self.act("undo",batch=batch)
+        self.assertEqual(len(list(self.src.iterdir())),101)
+
     def test_trash_pending_collision_and_undo(self):
         from organizer.web import queries
         from organizer.ai import repository
