@@ -21,7 +21,7 @@ READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/confi
 ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
-ASSETS={"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/single.js":("single.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             # Up to 100 images with 20 additional Unicode tag names each.
-            if not 0<length<=(524288 if self.path in ("/review/tags","/organize/preview","/schemes/save","/ai/start") else 65536):
+            if not 0<length<=(524288 if self.path in ("/review/tags","/board","/organize/preview","/schemes/save","/ai/start") else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
@@ -201,6 +201,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.route(db,data,state)
 
     def route(self,db,data,state):
+        if self.path=="/board":
+            from . import board
+            continuing=self.server.review_session==(data.get("session"),data.get("revision"))
+            result=board.save(db,state.folder,data,continuing)
+            if not data.get("preview"):
+                result["session"]=secrets.token_urlsafe(24)
+                self.server.review_session=(result["session"],result["revision"])
+                state.duplicate_result=None
+                state.activity.note("工作台",f"已保存 {result['count']} 张图片的判定")
+            return result
         if self.path=="/review/tags":
             # One pre-review snapshot for a continuous session. An intervening
             # writer or another session requires a fresh one.
@@ -314,6 +324,8 @@ class Handler(BaseHTTPRequestHandler):
                 return []
             return feedback.recommendations(db,int(data["version"]))
         if self.path=="/edit":
+            if data.get("action") in ("class","confirm","reject","pending"):
+                raise ValueError("请在工作台确认标签与目标")
             result=review.apply(db,state.folder,data)
             count=len(set(data.get("ids",[])))
             scope=f" · {count} 张图片" if count else ""

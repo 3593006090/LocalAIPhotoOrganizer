@@ -9,7 +9,7 @@ import threading
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
 
-from organizer import scan,storage
+from organizer import scan,storage,schemes
 from organizer.ai import repository
 from organizer.web import review
 from organizer.web.server import Server
@@ -39,18 +39,18 @@ def run(page,server,folder,src,target):
         assert page.locator("#single").evaluate(
             "d=>d.scrollWidth<=d.clientWidth&&d.scrollHeight<=d.clientHeight")
     assert page.locator("#singleTrash").bounding_box()["x"]>800
-    tags=page.locator("#singleTags")
+    tags=page.locator("#singleEditor")
     count=page.locator("#singleCount")
     pending=page.locator("#singlePending")
     size=page.locator("#singleBatch")
-    expect(page.locator("#singleClass")).to_contain_text("照片")
+    expect(tags).to_contain_text("双标签")
     expect(tags).to_contain_text("人物")
     expect(tags).to_contain_text("风景")
     expect(size).to_have_value("10")
     def saved():
         with storage.reader(folder) as db:
-            return db.execute("SELECT count(*) FROM reviews WHERE action='judgeTags'").fetchone()[0]
-    tags.get_by_text("风景",exact=False).click()
+            return db.execute("SELECT count(*) FROM reviews WHERE action in ('accept','deny')").fetchone()[0]
+    tags.locator("button").filter(has_text="风景").click()
     page.keyboard.press("q")
     expect(name).to_have_text(names[9])
     page.keyboard.press("e")
@@ -74,7 +74,16 @@ def run(page,server,folder,src,target):
     with storage.reader(folder) as db:
         review.views(db)
         v=db.execute("SELECT version FROM files WHERE name=?",(names[8],)).fetchone()[0]
-        assert review.snapshot(db,v)==dict(category="01",status="pending",tags=["风景"])
+        assert review.snapshot(db,v)==dict(category="01",status="pending",tags=["人物"])
+        assert db.execute("select destination from decisions where version=?",(v,)).fetchone()[0]=="人物"
+    # V2 locks accepted results until an explicit re-review.
+    page.locator("#statuses button").filter(has_text="已确认").click()
+    expect(cards).to_have_count(2)
+    page.click("#select")
+    page.select_option("#operation","reopen")
+    page.once("dialog",lambda d:d.accept())
+    page.click("#apply")
+    expect(cards).to_have_count(0)
     page.reload()
     page.click("#singleStart")
     expect(page.locator("#singleYes")).to_be_enabled()
@@ -82,7 +91,7 @@ def run(page,server,folder,src,target):
     auto.check()
     expect(note).to_contain_text("已开启")
     held=[]
-    page.route("**/review/tags",lambda r:held.append(r),times=1)
+    page.route("**/board",lambda r:held.append(r),times=1)
     page.evaluate("""()=>{
       window.latencies=[];
       let start;
@@ -111,7 +120,7 @@ def run(page,server,folder,src,target):
     size.fill("2")
     size.press("Tab")
     expect(note).to_contain_text("每 2 张保存")
-    page.route("**/review/tags",lambda r:r.fulfill(status=400,json={"error":"模拟保存失败"}),times=1)
+    page.route("**/board",lambda r:r.fulfill(status=400,json={"error":"模拟保存失败"}),times=1)
     page.keyboard.press("e")
     expect(pending).to_contain_text("模拟保存失败")
     assert saved()==12
@@ -163,14 +172,14 @@ def run(page,server,folder,src,target):
     expect(name).to_have_text("00.jpg")
     expect(auto).to_be_checked()
     expect(size).to_have_value("2")
-    expect(page.locator("#singleClass")).to_contain_text("未分类")
+    expect(tags).to_contain_text("待确认")
     page.keyboard.press("q")
     expect(note).to_contain_text("最后一张")
     expect(name).to_have_text("00.jpg")
     expect(page.locator("#singleNext")).to_be_disabled()
     page.keyboard.press("Escape")
     expect(page.locator("#single")).to_have_count(0)
-    expect(cards).to_contain_text("未分类 · 待确认")
+    expect(cards).to_contain_text("人物 · 待确认")
     page.click("#singleStart")
     expect(page.locator("#singleTrash")).to_be_enabled()
     with patch("organizer.organize.executor.execute_one",side_effect=PermissionError("test busy")):
@@ -189,10 +198,11 @@ def run(page,server,folder,src,target):
     page.click("#singleStart")
     expect(name).to_have_text("01.jpg")
     expect(tags).to_contain_text("暂无 AI 标签")
-    page.select_option("#singleExisting",label="人物")
-    chips=page.locator("#singleAdded button")
+    page.locator("#singleEditor .addLabel").fill("人物")
+    page.locator("#singleEditor .addLabel").press("Enter")
+    chips=page.locator("#singleEditor .chip")
     expect(chips).to_have_count(1)
-    custom=page.locator("#singleCustom")
+    custom=page.locator("#singleEditor .addLabel")
     custom.click()
     page.keyboard.type("pqe")
     page.keyboard.press("Home")
@@ -201,18 +211,23 @@ def run(page,server,folder,src,target):
     expect(status).not_to_contain_text("待移动")
     custom.press("Enter")
     expect(chips).to_have_count(2)
-    expect(pending).to_have_text("待保存 1 / 2 张")
+    expect(pending).to_have_text("待保存 0 / 2 张")
     chips.last.click()
     expect(chips).to_have_count(1)
-    expect(page.locator("#singleExisting option[value=qe]")).to_have_count(0)
+    expect(page.locator("#existingLabels option[value=qe]")).to_have_count(0)
     custom.fill("  旅行  ")
-    page.click("#singleAddButton")
+    page.get_by_text("添加归档标签",exact=True).last.click()
     expect(chips).to_have_count(2)
-    page.select_option("#singleExisting",label="旅行")
+    custom.fill("旅行")
+    custom.press("Enter")
     expect(chips).to_have_count(2)
+    auto.uncheck()
+    expect(note).to_contain_text("已关闭")
+    page.keyboard.press("e")
+    expect(pending).to_have_text("待保存 1 / 2 张")
     page.click("#singleSave")
     expect(pending).to_have_text("待保存 0 / 2 张")
-    expect(page.locator("#singleOther")).to_contain_text("旅行")
+    expect(page.locator("#singleEditor")).to_contain_text("旅行")
     page.keyboard.press("Escape")
     expect(page.locator("#single")).to_have_count(0)
     with storage.reader(folder) as db:
@@ -242,8 +257,12 @@ def check_manual_tenth(page,server,folder,src,target):
     name=page.locator("#singleName").inner_text()
     page.keyboard.press("e")
     expect(pending).to_contain_text("9 / 10")
-    expect(note).to_contain_text("添加即确认")
-    page.select_option("#singleExisting",label="人物")
+    expect(note).to_contain_text("确认唯一目标")
+    page.locator("#singleEditor .addLabel").fill("人物")
+    page.locator("#singleEditor .addLabel").press("Enter")
+    expect(count).to_have_text("10 / 24")
+    expect(pending).to_contain_text("9 / 10")
+    page.keyboard.press("e")
     expect(count).to_have_text("11 / 24")
     expect(pending).to_have_text("待保存 0 / 10 张")
     with storage.reader(folder) as db:
@@ -252,7 +271,7 @@ def check_manual_tenth(page,server,folder,src,target):
         assert review.snapshot(db,version)==dict(category="01",status="pending",tags=["人物"])
         assert tuple(db.execute("SELECT count(*),count(distinct batch) FROM reviews WHERE version IS NOT NULL").fetchone())==(10,1)
     page.keyboard.press("ArrowLeft")
-    expect(page.locator("#singleOther")).to_contain_text("已确认")
+    expect(page.locator("#singleEditor")).to_contain_text("已确认")
     page.keyboard.press("e")
     expect(note).to_contain_text("已确认")
     expect(pending).to_have_text("待保存 0 / 10 张")
@@ -260,10 +279,10 @@ def check_manual_tenth(page,server,folder,src,target):
     expect(note).to_contain_text("已关闭")
     page.keyboard.press("ArrowRight")
     expect(count).to_have_text("11 / 24")
-    expect(page.locator("#singleTags")).to_contain_text("暂无 AI 标签")
-    page.fill("#singleCustom","自定义")
-    page.locator("#singleCustom").press("Enter")
-    expect(note).to_contain_text("已确认")
+    expect(page.locator("#singleEditor")).to_contain_text("暂无 AI 标签")
+    page.fill("#singleEditor .addLabel","自定义")
+    page.locator("#singleEditor .addLabel").press("Enter")
+    expect(note).to_contain_text("请按")
     expect(count).to_have_text("11 / 24")
     page.keyboard.press("e")
     expect(note).to_contain_text("已确认")
@@ -295,6 +314,14 @@ def check(scenario=run):
                     ev=dict(primary="01",scores={"01":1},tags={"人物":["Y",4],"风景":["Y",2],"Furry":["N",-2]},
                             reasons=["多个主类接近"] if filename=="00.jpg" else [],device=False)
                     repository.save(db,1,version,ev)
+            review.views(db)
+            with db:
+                labels=[dict(name=n,path=n,id=t) for t,n in review.catalog(db).items() if n in ("人物","风景")]
+                labels.sort(key=lambda t:t["name"])
+                plan=dict(id=1,name="双标签",revision=1,labels=labels)
+                db.execute("UPDATE ai_runs SET config=?",(schemes.dump(dict(scheme=plan)),))
+                for v, in db.execute("SELECT version FROM files WHERE version IN (SELECT version FROM ai_items)"):
+                    schemes.publish(db,1,v,plan,dict(matches=["人物","风景"],extras=[]))
         with Server(folder) as server,sync_playwright() as pw:
             threading.Thread(target=server.serve_forever,daemon=True).start()
             browser=pw.chromium.launch(channel="msedge",headless=True)

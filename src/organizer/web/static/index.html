@@ -6,7 +6,7 @@
 <button id="workspace">任务中心 ↗</button>
 <button id="organize">文件整理</button><button id="backups">备份恢复</button><button id="reports">任务报告</button><button id="settings">建立索引</button><button class="primary" id="ai">AI 打标签</button></header>
 <div id="layout">
-<nav><label>审核进度</label><div id="statuses"></div><label>主分类</label><div id="categories"></div>
+<nav><label>审核进度</label><div id="statuses"></div><label>归档目录</label><select id="filterScheme"></select><select id="filterFlag"><option value="">全部把握程度</option><option value="low">低把握</option><option value="conflict">冲突</option></select><div id="categories"></div>
 <label for="filter">内容标签</label><select id="filter"></select><button id="manage">自定义标签管理</button>
 <button id="characters">OC 角色分组</button>
 <button id="duplicates">检查重复图片</button>
@@ -15,8 +15,8 @@
 <form id="find"><select id="mode" aria-label="搜索方式"><option value="name">文件名</option><option value="text">中文找图</option></select><input id="search" maxlength="120" placeholder="搜索文件名" type="search"><button class="primary" type="submit">搜索</button><button id="dates" type="button">日期</button></form>
 <p id="queryInfo" hidden></p>
 <div class="line"><button id="select">全选本页</button><select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select><span id="total"></span><div class="push"></div><button id="prev">‹</button><span id="page"></span><button id="next">›</button></div>
-<section id="grid"></section><div id="empty" hidden></div>
-<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="class">修改主分类</option><option value="confirm">确认当前分类</option><option value="pending">标为待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
+<button id="groupConfirm" hidden>跨页确认整组</button><datalist id="existingLabels"></datalist><section id="grid"></section><div id="empty" hidden></div>
+<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="accept">确认勾选项</option><option value="target">改选目标并确认</option><option value="skip">跳过</option><option value="reopen">重新审核 / 待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
 </main><aside id="detail"></aside></div>
 <template id="singleTemplate">
  <dialog id="single" aria-label="逐张审核">
@@ -35,26 +35,14 @@
   <div class="single-info">
    <b id="singleName"></b>
    <div id="singleStatus"></div>
-   <div id="singleClass"></div>
-   <div class="tag-tools"><b>AI 标签</b><button id="singleAll">全选</button></div>
-   <span>点选要判定的标签，未选的保持原样。</span>
-   <div id="singleTags"></div>
-   <div id="singleOther"></div>
-   <div id="singleAdd">
-    <b>添加标签</b>
-    <select id="singleExisting" aria-label="选择已有标签"></select>
-    <div>
-     <input type="text" id="singleCustom" aria-label="自定义标签" placeholder="输入新标签名称" autocomplete="off">
-     <button id="singleAddButton" class="primary">添加</button>
-    </div>
-    <div id="singleAdded"></div>
-   </div>
+   <div class="editor" id="singleEditor"></div>
+   <button id="singleSkip">跳过</button><button id="singleAll">全选建议</button>
    <div id="singlePending" role="status"></div>
    <button id="singleDiscard" hidden>放弃未保存的判定</button>
    <div id="singleMessage" role="status"></div>
   </div>
   <div class="single-bar single-actions">
-   <button id="singleYes" class="primary" aria-keyshortcuts="E P"><kbd>E</kbd> / <kbd>P</kbd> 确认标签</button>
+   <button id="singleYes" class="primary" aria-keyshortcuts="E P"><kbd>E</kbd> / <kbd>P</kbd> 确认标签与目标</button>
    <button id="singleNo" aria-keyshortcuts="Q"><kbd>Q</kbd> 否认标签</button>
    <span>← → 切换图片</span>
    <button id="singleTrash" aria-keyshortcuts="Delete"><kbd>Delete</kbd> 移至待删除</button>
@@ -62,7 +50,7 @@
  </dialog>
 </template>
 <script defer src="/schemes.js"></script>
-<script defer src="/single.js"></script>
+<script defer src="/board.js"></script><script defer src="/single.js"></script>
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">
  <div class="task-bar">

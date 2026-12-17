@@ -85,7 +85,7 @@ button:disabled,select:disabled{opacity:.52;cursor:not-allowed}
 .single-bar b{font-size:17px}
 #single label{display:flex;align-items:center;gap:7px;color:#294742;cursor:pointer}
 #single label:first-of-type{margin-left:auto}
-#single input{width:17px;height:17px;margin:0;accent-color:#116c59}
+#single input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:#116c59}
 #single button,#single select{margin:0;min-height:40px}
 #single #singleBatch{width:66px;height:34px;padding:4px 6px}
 #single kbd{font:600 13px system-ui;display:inline-block;border:1px solid #95a9a680;padding:0 5px;border-radius:4px;margin:0 3px}
@@ -163,3 +163,13 @@ dialog:has(#tagChoices){width:min(900px,96vw)}
 .candidate input:nth-last-child(2){grid-column:2/4}
 .candidate input:last-child{grid-column:4/-1}
 @media(max-width:680px){.candidate{display:flex;flex-wrap:wrap}}
+
+.vote{margin:2px;padding:5px 8px;font-size:13px}
+.vote[aria-pressed=true]{background:#d8f1e7;color:#085d44;border-color:#78bea7}
+.risk{color:#99411a}
+.editor{padding-bottom:12px}
+.editor input:not([type=checkbox]),.editor select{width:100%;margin:4px 0}
+.editor .tag-option{display:flex;gap:6px;align-items:center;margin:5px}
+.editor input[type=checkbox]{width:auto;margin:0}
+#groupConfirm{margin-bottom:10px}
+#categories button{text-align:left;overflow-wrap:anywhere;gap:4px}

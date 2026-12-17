@@ -102,6 +102,13 @@ def views(db):
       FROM files f
       LEFT JOIN review_state h ON h.version=f.version
       LEFT JOIN excluded_images x ON x.image=f.image WHERE f.state='online' AND f.version IS NOT NULL;
+    CREATE TEMP VIEW IF NOT EXISTS board_files AS
+      SELECT f.*,coalesce(d.state,'pending') phase,d.run,
+        CASE WHEN d.state='confirmed' THEN 'saved/'||d.destination
+             WHEN d.state IN ('failed','skipped') THEN d.state
+             WHEN s.recommended IS NOT NULL THEN 'dir/'||s.recommended ELSE 'missing' END folder
+      FROM gallery_files f LEFT JOIN decisions d USING(version)
+      LEFT JOIN suggestions s ON s.version=f.version AND s.run=d.run;
     CREATE TEMP VIEW IF NOT EXISTS library AS
       SELECT f.*,v.width,v.height,v.format,v.preview,i.original_path,i.original_name,e.capture_time,
         coalesce(f.manual_category,p.candidate) category,p.candidate,p.confidence,p.description,p.evidence,p.second,p.pipeline

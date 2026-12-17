@@ -133,3 +133,79 @@ class Inference(Library):
         self.assertEqual(run(scheme=self.plan)["处理情况"],dict(failed=3))
         self.assertEqual(self.scalar("select count(*) from decisions where state='failed'"),3)
         self.assertEqual(len(candidates.scope(self.db,1,3)),3)
+
+from organizer.web import board,queries
+
+
+class Prepared(Library):
+    def setUp(self):
+        super().setUp()
+        self.upgrade()
+        db=self.db
+        key=schemes.change(db,preset())["id"]
+        with db:
+            self.plan=schemes.freeze(db,key)
+            db.execute("UPDATE review_settings SET config=?",(json.dumps(self.cfg),))
+            db.execute("INSERT INTO ai_runs VALUES(1,1,?,'done',NULL,NULL)",(schemes.dump(dict(scheme=self.plan)),))
+            for v in range(1,self.count+1):
+                ev=dict(matches=["角色设定","插画","狼"],extras=["Furry"])
+                if v==self.count:
+                    ev["matches"]=["狼"]
+                schemes.publish(db,1,v,self.plan,ev)
+
+    def entry(self,v,**kw):
+        b=board.info(self.db,v)
+        return dict(dict(version=v,sha256=review.item(self.db,v)["sha256"],stamp=b["stamp"],
+                         selected=b["selected"],target=b["target"]),**kw)
+
+    def save(self,*entries,**kw):
+        return board.save(self.db,self.folder,dict(revision=self.scalar("SELECT revision FROM review_settings"),
+                                                  entries=list(entries),**kw))
+
+
+class Confirm(Prepared):
+    def test_choices(self):
+        with self.assertRaises(ValueError):
+            self.save(self.entry(1),self.entry(3))
+        self.assertFalse(self.scalar("select count(*) from manual_tags"))
+        self.save(self.entry(1,target="插画"),self.entry(2,selected=["插画","Furry"],target="插画"))
+        self.assertEqual(board.info(self.db,1)["destination"],"插画")
+        self.assertEqual(len(review.tags(self.db,1)),3)
+        self.assertEqual({t["name"] for t in review.tags(self.db,2)},{"插画","Furry"})
+        self.assertFalse(self.scalar("select count(*) from manual_tags where version=1 and present=0"))
+        self.assertEqual(candidates.scope(self.db,1),[3])
+        with self.assertRaises(ValueError):
+            self.save(self.entry(1))
+        self.save(self.entry(1,action="reopen"),self.entry(3,action="skip"))
+        self.assertIsNone(board.info(self.db,1)["destination"])
+        self.assertEqual(board.info(self.db,3)["state"],"skipped")
+        self.save(self.entry(3,action="reopen"))
+        self.save(self.entry(3,selected=["狼","收藏"],target="收藏",add=[dict(name="收藏",save=True)]))
+        self.assertEqual(schemes.load(self.db,2)["labels"][-1]["name"],"收藏")
+        self.assertEqual(self.scalar("select count(*) from reviews where version=1"),2)
+
+    def test_group(self):
+        self.save(self.entry(1,action="deny",selected=["角色设定"]))
+        self.assertEqual(board.info(self.db,1)["target"],"插画")
+        f=dict(folder="dir/绘画/设定",board=True,pageSize=10)
+        s=self.save(group=True,filter=f,preview=True)
+        with self.assertRaises(ValueError):
+            self.save(group=True,filter=dict(f,q="002"),digest=s["digest"])
+        self.save(group=True,filter=f,digest=s["digest"])
+        self.assertEqual(queries.library(self.db,dict(board=True,status="confirmed"))["total"],2)
+
+
+class CrossPage(Prepared):
+    count=103
+
+    def test_cross(self):
+        db=self.db
+        with db:
+            db.execute("update files set name='outside.png' where version=102")
+        f=dict(folder="dir/绘画/设定",board=True,pageSize=10,q="0")
+        data=self.save(self.entry(5,target="插画"),group=True,filter=f,preview=True)
+        self.assertEqual((data["total"],data["count"],data["pages"]),(101,101,11))
+        self.save(self.entry(5,target="插画"),group=True,filter=f,digest=data["digest"])
+        self.assertEqual(board.info(db,5)["destination"],"插画")
+        self.assertEqual(self.scalar("select count(*) from decisions where state='confirmed'"),101)
+        self.assertFalse(self.scalar("select destination from decisions where version=102"))

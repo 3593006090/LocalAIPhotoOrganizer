@@ -59,6 +59,21 @@ def library(db,data,stats=None,matches=None,features=None):
         conditions.append("version IN (SELECT version FROM "+table+" WHERE tag=?)")
         args.append(tag)
     dates.conditions(db,data,conditions,args)
+    board=data.get("board")
+    if board:
+        if status in ("pending","confirmed"):
+            conditions.pop(0)
+            args.pop(0)
+            conditions.insert(0,"status IN ('pending','confirmed') AND "+("phase='confirmed'" if status=="confirmed" else "phase='pending'"))
+        if data.get("folder"):
+            conditions.append("folder=?")
+            args.append(data["folder"])
+        if data.get("scheme"):
+            conditions.append("run IN (SELECT id FROM ai_runs WHERE json_extract(config,'$.scheme.id')=?)")
+            args.append(int(data["scheme"]))
+        if data.get("flag") in ("low","conflict"):
+            conditions.append("(run,version) IN (SELECT run,version FROM suggestions WHERE json_extract(evidence,?))")
+            args.append("$."+data["flag"])
     clause=" WHERE "+" AND ".join(conditions)
     source="gallery_files"
     if data.get("category"):
@@ -66,6 +81,10 @@ def library(db,data,stats=None,matches=None,features=None):
     elif data.get("fromDate") or data.get("toDate"):
         # Dates need EXIF but not AI predictions, original names or image metadata.
         source="(SELECT f.*,e.capture_time FROM gallery_files f LEFT JOIN exif e USING(version))"
+    if board:
+        source="board_files"
+        if data.get("fromDate") or data.get("toDate"):
+            source="(SELECT f.*,e.capture_time FROM board_files f LEFT JOIN exif e USING(version))"
     visible=statuses.get("pending",0)+statuses.get("confirmed",0)
     query=data.get("semantic","").strip()
     reference=int(data.get("similar") or 0)
@@ -82,7 +101,7 @@ def library(db,data,stats=None,matches=None,features=None):
                 matches.clear()
                 matches[key]=ranked
         total=len(ranked)
-    elif not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
+    elif not board and not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
         if data.get("category"):
             total=counts.get(data["category"],0)
         elif status=="hidden":
@@ -141,13 +160,37 @@ def library(db,data,stats=None,matches=None,features=None):
     for obj in items:
         obj["day"],obj["dateSource"]=dates.date_info(obj.pop("capture_time"),obj.pop("ctime_ns"),obj.pop("mtime_ns"))
     settings=db.execute("SELECT * FROM review_settings").fetchone()
-    return dict(items=items,tags=review.catalog(db),total=total,page=page,pageSize=size,
+    groups={}
+    schemes={}
+    if board:
+        from .board import info
+        for obj in items:
+            b=info(db,obj["version"])
+            obj.update(phase=b["state"],folder=b["destination"] or b["recommended"],stamp=b["stamp"],
+                       low=b["evidence"].get("low"),conflict=b["evidence"].get("conflict"))
+        key="boardGroups"
+        if matches is not None and key in matches:
+            groups,phases,schemes=matches[key]
+        else:
+            phases=Counter()
+            for folder,phase,count in db.execute("""SELECT folder,phase,count(*) FROM board_files
+                    WHERE status IN ('pending','confirmed') GROUP BY folder,phase ORDER BY folder"""):
+                groups[folder]=count
+                phases[phase]+=count
+            schemes=dict(db.execute("""SELECT json_extract(config,'$.scheme.id'),json_extract(config,'$.scheme.name')
+                           FROM ai_runs WHERE json_extract(config,'$.scheme.id') IS NOT NULL ORDER BY id"""))
+            if matches is not None:
+                matches[key]=groups,phases,schemes
+        statuses=dict(statuses,pending=phases["pending"],confirmed=phases["confirmed"],visible=visible)
+    return dict(groups=groups,schemes=schemes,items=items,tags=review.catalog(db),total=total,page=page,pageSize=size,
                 config=json.loads(settings["config"] or "{}"),revision=settings["revision"],
                 counts=counts,statuses=statuses)
 
 
 def detail(db,version):
     obj=review.item(db,version)
+    from .board import info
+    obj["board"]=info(db,version)
     obj["tags"]=review.tags(db,version)
     obj["aiTags"]=review.suggested_tags(db,version)
     obj["exif"]=dict(db.execute("SELECT * FROM exif WHERE version=?",(version,)).fetchone())

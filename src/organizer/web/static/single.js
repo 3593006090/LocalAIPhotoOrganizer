@@ -8,12 +8,10 @@ $('singleStart').onclick=async()=>{
  const dialog=$('singleTemplate').content.firstElementChild.cloneNode(true);
  document.body.append(dialog);
  const picture=$('singlePicture'),auto=$('singleAuto'),size=$('singleBatch');
- const existing=$('singleExisting'),custom=$('singleCustom');
- const known=new Map(),roles=new Set(),stored=new Set();
- const tagKey=name=>name.trim().toLowerCase();
+ const local=new Map();
  const cache=new Map(),pending=new Map(),writing=new Set(),moved=new Set(),filteredOut=new Set();
  let ids=[],index=-1,revision=origin.revision,current=null,dirty=false;
- let generation=0,limit=10,sessionKey=null,selectedTags=new Set(),flight=null,problem='',closing=false;
+ let generation=0,limit=10,sessionKey=null,flight=null,problem='',closing=false;
  let preferences=null,previewOpen=false;
  function unsaved(e){if(pending.size||flight){e.preventDefault();e.returnValue=true}}
  window.addEventListener('beforeunload',unsaved);
@@ -32,106 +30,26 @@ $('singleStart').onclick=async()=>{
   $('singleTrash').disabled=locked;
   const marked=pending.get(current?.version)?.trash;
   $('singleTrash').lastChild.textContent=marked?' 取消待删除':' 移至待删除';
-  $('singleAll').disabled=locked||marked||!current.aiTags.length;
-  $('singleYes').disabled=$('singleNo').disabled=locked||marked||!selectedTags.size;
-  for(const b of $('singleTags').children)b.disabled=locked||marked;
-  for(const field of $('singleAdd').querySelectorAll('input,button,select'))field.disabled=locked||marked;
-  if(!known.size)existing.disabled=true;
-  if(existing.options.length)existing.options[0].textContent=known.size?'选择已有标签…':'暂无已有标签，请在下方新建';
+  const disabled=locked||marked||current.board.state!=='pending';
+  $('singleAll').disabled=$('singleYes').disabled=$('singleNo').disabled=$('singleSkip').disabled=disabled;
+  $('singleEditor').inert=!!disabled;
   const counter=$('singlePending');
   counter.textContent=(problem?problem+' · ':'')+(flight?'保存中 · ':'')+'待保存 '+pending.size+' / '+limit+' 张';
   counter.classList.toggle('error',!!problem);
  }
  function renderTags(){
   if(!current)return;
-  const entry=pending.get(current.version),box=$('singleTags');
-  box.replaceChildren();
-  const items=current.aiTags;
-  $('singleAll').textContent=selectedTags.size===items.length&&items.length?'取消全选':'全选';
-  for(const tag of items){
-   const value=entry?.votes[tag.id]??tag.present;
-   const active=selectedTags.has(tag.id);
-   const verdict=value==null?'':value?' · 已确认':' · 已否认';
-   const b=button((active?'✓ ':'')+tag.name+verdict,()=>{
-    if(active)selectedTags.delete(tag.id);else selectedTags.add(tag.id);
-    renderTags();
-   });
-   b.setAttribute('aria-pressed',String(active));
-   box.append(b);
-  }
-  if(!items.length)box.textContent='暂无 AI 标签，可在下方直接添加。';
-  const extra=current.tags.filter(t=>!items.some(a=>a.id===t.id)).map(t=>t.name);
-  $('singleOther').textContent=extra.length?'手动标签 · 已确认 · '+extra.join('、'):'';
-  const additions=$('singleAdded');
-  additions.replaceChildren();
-  for(const name of entry?.add||[]){
-   const chip=button(name+' · 已确认 ×',()=>{
-    entry.add=entry.add.filter(n=>n!==name);
-    if(!stored.has(tagKey(name))&&![...pending.values()].some(e=>e.add?.includes(name))){
-     known.delete(tagKey(name));
-     Array.from(existing.options).find(o=>o.value===name)?.remove();
-    }
-    update(current,entry,false,'已取消添加「'+name+'」');
-   },'chip');
-   chip.title='取消本次添加';
-   additions.append(chip);
-  }
-  $('singleStatus').textContent=entry?.trash?'待移动 · 再按 Delete 可取消':
-   '分类状态 · '+reviewStatus(current)+'　'+current.width+' × '+current.height;
+  const row=current,id=row.version;
+  const value=local.get(id)||structuredClone(drafts.get(id)||initial(row));
+  local.set(id,value);
+  editor($('singleEditor'),row,value,entry=>{
+   local.set(id,entry);drafts.set(id,structuredClone(entry));
+   message('请按 E 或 P 确认标签和目标');
+  });
+  if(pending.get(id)?.action)$('singleEditor').prepend(el('b',pending.get(id).action==='deny'?'已否认':pending.get(id).action==='skip'?'已跳过':'已确认'));
+  $('singleStatus').textContent=pending.get(id)?.trash?'待移动 · 再按 Delete 可取消':
+    (pending.has(id)?'待确认 · 等待保存':row.width+' × '+row.height);
   controls();
- }
- function rememberTag(name,persisted=false){
-  const key=tagKey(name);
-  if(persisted)stored.add(key);
-  if(known.has(key)||roles.has(key))return;
-  known.set(key,name);
-  existing.add(new Option(name,name));
- }
- function addTag(value){
-  if(!current||closing||writing.has(current.version)||moved.has(current.version))return;
-  const {version,sha256}=current;
-  const entry=pending.get(version)||{version,sha256,votes:{}};
-  if(entry.trash)return;
-  const key=tagKey(value),name=known.get(key)||value.trim();
-  if(!name||Array.from(name).length>40||/[\x00-\x1f]/.test(name)){
-   message('标签名称请填写 1 至 40 个字符',true);return;
-  }
-  if(roles.has(key)){message('角色标签请在角色分组中管理',true);return}
-  // Judge the empty state before inserting the first manual label. Leave
-  // images with outstanding AI suggestions in place for separate review.
-  const empty=!current.aiTags.length&&!current.tags.length&&!entry.add?.length;
-  const suggested=current.aiTags.find(t=>tagKey(t.name)===key);
-  if(suggested){
-   const verdict=entry.votes[suggested.id]??suggested.present;
-   if(verdict!==0&&verdict!==false){
-    message('这个标签已在 AI 标签中');return;
-   }
-   entry.votes[suggested.id]=true;
-  }else{
-   entry.add??=[];
-   if(current.tags.some(t=>tagKey(t.name)===key)||entry.add.some(n=>tagKey(n)===key)){
-    message('当前图片已有这个标签');return;
-   }
-   if(entry.add.length>=20){message('每张图一次最多补充 20 个标签',true);return}
-   entry.add.push(name);
-   rememberTag(name);
-  }
-  custom.value='';custom.blur();
-  update(current,entry,empty&&auto.checked,'已确认手动标签「'+name+'」');
- }
- existing.onchange=()=>{
-  const name=existing.value;
-  existing.value='';existing.blur();
-  if(name)addTag(name);
- };
- $('singleAddButton').onclick=()=>addTag(custom.value);
- custom.onkeydown=e=>{
-  if(e.isComposing)return;
-  if(e.key==='Enter'){e.preventDefault();if(!e.repeat)addTag(custom.value)}
-  if(e.key==='Escape'){e.preventDefault();custom.value='';custom.blur()}
- };
- function mergeTags(row,added){
-  for(const t of added)if(!row.tags.some(old=>old.id===t.id))row.tags.push(t);
  }
  function discard(id){
   const entry=cache.get(id);
@@ -148,8 +66,6 @@ $('singleStart').onclick=async()=>{
     const row=await api('detail',{version:id});
     if(cache.get(id)!==entry)return;
     entry.row=row;
-    if(entry.added)mergeTags(row,entry.added);
-    for(const t of row.aiTags)if(entry.saved&&t.id in entry.saved)t.present=entry.saved[t.id];
     if(!['pending','confirmed'].includes(row.status))throw Error('图片已隐藏，请退出并刷新图库');
     const blob=await api('thumb',{version:id,sha256:row.sha256,large:true});
     if(cache.get(id)!==entry)return;
@@ -166,7 +82,7 @@ $('singleStart').onclick=async()=>{
   if(closing||position<0||position>=ids.length)return;
   const ticket=++generation;
   index=position;current=null;controls();
-  custom.value='';$('singleAdded').replaceChildren();
+  $('singleEditor').replaceChildren();
   const id=ids[index];
   const keep=new Set(ids.slice(Math.max(0,index-1),index+3));
   for(const key of cache.keys())if(!keep.has(key))discard(key);
@@ -181,7 +97,7 @@ $('singleStart').onclick=async()=>{
   $('singleCount').textContent=(index+1)+' / '+ids.length;
   if(!item||item.error){
    discard(id);picture.replaceChildren('无法加载图片');
-   for(const field of ['singleName','singleStatus','singleClass','singleTags','singleOther'])$(field).textContent='';
+   for(const field of ['singleName','singleStatus','singleEditor'])$(field).textContent='';
    message(item?.error?.message||'请退出后刷新图库',true);
    return;
   }
@@ -189,13 +105,8 @@ $('singleStart').onclick=async()=>{
   dialog.querySelector('.single-info').scrollTop=0;
   picture.replaceChildren(item.img);
   $('singleName').textContent=current.name;
-  $('singleClass').textContent='主分类 · '+(classes[current.category]||'未分类');
-  if(current.candidate&&current.candidate!==current.category)
-   $('singleClass').append(el('small','　AI 建议 · '+classes[current.candidate]));
-  const votes=pending.get(id)?.votes||{};
-  selectedTags=new Set(current.aiTags.filter(t=>t.present==null&&votes[t.id]==null).map(t=>t.id));
   renderTags();
-  message(note||'判定只影响所选标签，主分类保持不变。');
+  message(note||'E / P 确认目标 · Q 否认所选建议 · Delete 暂存待删除');
   for(const next of ids.slice(index+1,index+3))prepare(next);
  }
  function confirmMoves(plan){
@@ -209,30 +120,25 @@ $('singleStart').onclick=async()=>{
    document.body.append(preview);preview.showModal();
   });
  }
- function savedTags(entry,added){
-  for(const t of added)rememberTag(t.name,true);
-  const cached=cache.get(entry.version);
-  if(cached){
-   if(cached.row)mergeTags(cached.row,added);
-   else cached.added=added;
-   // A prefetch can still hold the read snapshot from before this commit.
-   if(!cached.row)cached.saved={...cached.saved,...entry.votes};
-   else for(const t of cached.row.aiTags)if(t.id in entry.votes)t.present=entry.votes[t.id];
-  }
-  if(scope.tag&&String(scope.tag) in entry.votes){
-   if(entry.votes[scope.tag])filteredOut.delete(entry.version);else filteredOut.add(entry.version);
-  }
-  entry.votes={};
-  entry.add=[];
-  if(!entry.trash)pending.delete(entry.version);
- }
  async function submit(entries){
-  const labels=entries.filter(e=>Object.keys(e.votes).length||e.add?.length);
+  const labels=entries.filter(e=>e.action);
   const trash=entries.filter(e=>e.trash);
   if(labels.length){
-   const result=await api('review/tags',{revision,session:sessionKey,entries:labels});
+   const result=await api('board',{revision,session:sessionKey,entries:labels});
    revision=result.revision;sessionKey=result.session;dirty=true;
-   for(const entry of labels)savedTags(entry,result.added?.[entry.version]||[]);
+   for(const entry of labels){
+    const id=entry.version;
+    drafts.delete(id);local.delete(id);
+    if(scope.status==='pending'&&entry.action!=='deny')filteredOut.add(id);
+    if(cache.has(id)){
+     const cached=cache.get(id);
+     const detail=await api('detail',{version:id});
+     if(cached.row)Object.assign(cached.row,detail);
+     if(current?.version===id)current=detail;
+    }
+    delete entry.action;
+    if(!entry.trash)pending.delete(id);
+   }
   }
   if(!trash.length)return;
   const preview=await api('organize/preview',{action:'trash',ids:trash.map(e=>e.version),revision});
@@ -255,7 +161,7 @@ $('singleStart').onclick=async()=>{
   if(!ids.length){
    current=null;index=-1;picture.replaceChildren('本轮已结束');
    $('singleCount').textContent='0 / 0';
-   for(const field of ['singleName','singleClass','singleStatus','singleTags','singleOther'])$(field).textContent='';
+   for(const field of ['singleName','singleStatus','singleEditor'])$(field).textContent='';
   }else if(moved.has(id)){
    current=null;index=Math.min(pos,ids.length-1);
    if(!closing)await display(index);
@@ -276,14 +182,14 @@ $('singleStart').onclick=async()=>{
    dirty=true;problem=error.message;
   }).finally(()=>{
    writing.clear();flight=null;
-   if(current)renderTags();else controls();
+   if(current&&entries.some(x=>x.version===current.version))renderTags();else controls();
    if(!problem&&!closing&&pending.size>=limit)flush();
   });
   controls();
   return flight;
  }
  function update(row,entry,advance,note){
-  if(entry.trash||entry.add?.length||Object.keys(entry.votes).length)pending.set(row.version,entry);
+  if(entry.trash||entry.action)pending.set(row.version,entry);
   else pending.delete(row.version);
   if(advance&&index+1<ids.length)display(index+1,note);
   else{renderTags();message(note+(index===ids.length-1?' · 已到最后一张':''))}
@@ -291,21 +197,20 @@ $('singleStart').onclick=async()=>{
  }
  function decide(yes){
   if(!current||closing||writing.has(current.version))return;
-  const {version,sha256}=current;
-  const entry=pending.get(version)||{version,sha256,votes:{}};
-  if(entry.trash)return;
-  if(!selectedTags.size){
-   if(yes&&(entry.add?.length||current.tags.some(t=>t.manual))){
-    message('手动标签已确认，无需重复提交');return;
-   }
-   if(!current.aiTags.length){
-    message('请在右侧选择已有标签或添加新标签，添加即确认');return;
-   }
-   message('请先选择要审核的 AI 标签',true);return;
+  const {version,board:b}=current;
+  if(pending.get(version)?.trash||b.state!=='pending'){message(phases[b.state]);return}
+  const entry=structuredClone(local.get(version));
+  if(yes&&!entry.target){message('请先补选标签并确认唯一目标，或跳过',true);return}
+  if(!yes){
+   entry.selected=entry.selected.filter(n=>b.evidence.matches.includes(n)||b.evidence.extras.includes(n));
+   if(!entry.selected.length){message('请先勾选 AI 建议',true);return}
   }
-  for(const id of selectedTags)entry.votes[id]=yes;
-  update(current,entry,auto.checked,(yes?'确认':'否认')+' '+selectedTags.size+' 个标签');
+  entry.action=yes?'accept':'deny';
+  update(current,entry,auto.checked,yes?'已确认标签和目标':'已否认建议');
  }
+ $('singleSkip').onclick=()=>{
+  if(current&&!$('singleSkip').disabled)update(current,{...initial(current),action:'skip'},true,'已跳过');
+ };
  function trash(){
   if(!current||closing||writing.has(current.version))return;
   const {version,sha256}=current;
@@ -328,7 +233,9 @@ $('singleStart').onclick=async()=>{
  auto.onchange=size.onchange=optionsChanged;
  $('singleAll').onclick=()=>{
   if(!current)return;
-  selectedTags=selectedTags.size===current.aiTags.length?new Set():new Set(current.aiTags.map(t=>t.id));
+  const draft=local.get(current.version),ev=current.board.evidence;
+  draft.selected=[...new Set([...draft.selected,...ev.matches])];
+  if(!draft.target)draft.target=current.board.labels.find(t=>t.path&&draft.selected.includes(t.name))?.name;
   renderTags();
  };
  $('singleSave').onclick=flush;
@@ -358,7 +265,7 @@ $('singleStart').onclick=async()=>{
  // Disabling the focused button during a save can move focus to document.body.
  function shortcutKey(e){
   if(!dialog.open||previewOpen||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
-     e.target===size||e.target===custom||e.target===existing)return;
+     e.target.matches('input,select,textarea'))return;
   const key=e.key.toLowerCase();
   if(!['p','e','q','delete','arrowleft','arrowright'].includes(key))return;
   e.preventDefault();
@@ -392,10 +299,6 @@ $('singleStart').onclick=async()=>{
   if(!dialog.open)return;
   if(queue.revision!==revision||!queue.ids.includes(first))throw Error('图库已变化，请退出并刷新');
   ids=queue.ids;auto.checked=savedAuto=queue.autoNext;size.value=limit=queue.batchSize;
-  existing.add(new Option('选择已有标签…',''));
-  for(const id of queue.roleTags)if(origin.tags[id])roles.add(tagKey(origin.tags[id]));
-  const collator=new Intl.Collator('zh-CN');
-  for(const name of Object.values(origin.tags).sort(collator.compare))rememberTag(name,true);
   await display(ids.indexOf(first));
  }catch(error){
   if(dialog.open){picture.replaceChildren('暂时无法开始审核');message(error.message,true)}
