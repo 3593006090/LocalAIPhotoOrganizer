@@ -56,6 +56,19 @@ def upgrade(db,folder):
             raise
 
 
+    if db.execute("PRAGMA user_version").fetchone()[0]==5:
+        from ..organize import snapshots
+        snapshots.save(db,folder,"升级至 v6 前")
+        migrate_six(db)
+
+
+def migrate_six(db):
+    from ..organize.snapshots import verify
+    with db:
+        db.executescript(Path(__file__).parents[1].joinpath("006.sql").read_text(encoding="utf8"))
+        verify(db)
+
+
 def views(db):
     # Connection-local views keep filtering, display and confirmation consistent.
     db.executescript("""

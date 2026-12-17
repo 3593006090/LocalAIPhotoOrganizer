@@ -27,7 +27,7 @@ def reader(folder,*,shared=False):
     db=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2,check_same_thread=not shared)
     try:
         db.row_factory=sqlite3.Row
-        if db.execute("PRAGMA application_id").fetchone()[0]!=APP_ID or db.execute("PRAGMA user_version").fetchone()[0]!=5:
+        if db.execute("PRAGMA application_id").fetchone()[0]!=APP_ID or db.execute("PRAGMA user_version").fetchone()[0]!=6:
             raise ValueError("图库数据库类型或版本不匹配")
         yield db
     finally:
@@ -49,7 +49,7 @@ def database(folder):
             if fresh or path.stat().st_size == 0:
                 db.executescript(Path(__file__).with_name("001.sql").read_text(encoding="utf8"))
             if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or
-                    db.execute("PRAGMA user_version").fetchone()[0] not in (1,2,3,4,5)):
+                    db.execute("PRAGMA user_version").fetchone()[0] not in (1,2,3,4,5,6)):
                 raise ValueError("数据库类型或版本不匹配，拒绝写入")
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=FULL")

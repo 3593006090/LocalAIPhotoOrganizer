@@ -12,7 +12,7 @@ from ..organize import IN_TRASH
 
 def upgrade(db, folder):
     version=db.execute("PRAGMA user_version").fetchone()[0]
-    if version in (2,3,4,5):
+    if version in (2,3,4,5,6):
         return
     if version!=1:
         raise ValueError("不支持的数据库版本")

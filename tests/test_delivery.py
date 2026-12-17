@@ -62,7 +62,7 @@ class Delivery(unittest.TestCase):
         launcher.initialize(folder)
         with storage.database(folder) as db:
             self.assertEqual(db.execute("SELECT name FROM tags").fetchone()[0],"自定义")
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],6)
 
     def test_shortcuts(self):
         for code,page in launcher.PAGES.items():

@@ -17,7 +17,7 @@ def checksum(path):
 
 
 def verify(db):
-    if db.execute("PRAGMA application_id").fetchone()[0]!=storage.APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (4,5):
+    if db.execute("PRAGMA application_id").fetchone()[0]!=storage.APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (4,5,6):
         raise ValueError("快照版本不匹配")
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("快照完整性检查失败")
@@ -114,9 +114,12 @@ def restore(db,folder,data):
             with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as src:
                 verify(src)
                 src.backup(dest)
-            if dest.execute("PRAGMA user_version").fetchone()[0]==4 and db.execute("PRAGMA user_version").fetchone()[0]==5:
+            if dest.execute("PRAGMA user_version").fetchone()[0]==4 and db.execute("PRAGMA user_version").fetchone()[0]>=5:
                 from pathlib import Path
                 dest.executescript(Path(__file__).parents[1].joinpath("005.sql").read_text(encoding="utf8"))
+            if dest.execute("PRAGMA user_version").fetchone()[0]==5:
+                from ..web.review import migrate_six
+                migrate_six(dest)
             if checksum(path)!=data["sha"]:
                 raise ValueError("备份读取期间变化")
             with dest:

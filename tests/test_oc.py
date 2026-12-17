@@ -143,10 +143,10 @@ class CharacterTests(unittest.TestCase):
         self.assertNotIn("示例",review.snapshot(self.db,1)["tags"])
 
     def test_restore_v4_and_manual_furry_before_ai(self):
-        old,=snapshots.listing(self.folder)
+        old,=(s for s in snapshots.listing(self.folder) if s["reason"]!="升级至 v6 前")
         self.assertEqual(old["counts"]["files"],0)
         snapshots.restore(self.db,self.folder,old)
-        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0],5)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0],6)
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(),[])
         self.assertFalse(self.panel()["groups"])
         review.apply(self.db,self.folder,dict(action="create",name="fUrRy",revision=self.panel()["revision"]))
@@ -161,4 +161,4 @@ class CharacterTests(unittest.TestCase):
         snapshots.restore(self.db,self.folder,snapshots.check(self.folder,backup.name))
         self.assertEqual(self.panel()["groups"][0]["name"],"原名")
         self.assertEqual(self.panel()["groups"][0]["references"],[1,2])
-        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0],5)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0],6)
