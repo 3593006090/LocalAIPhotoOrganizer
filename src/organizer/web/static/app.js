@@ -395,121 +395,6 @@ function tagOption(id,title,checked){
  label.append(box,title);
  return label;
 }
-$('ai').onclick=async()=>{
- const initial=await api('ai/tasks'),d=modal('AI 打标签');
- if(!initial.tasks.length){
-  d.append(el('p','还没有可打标签的图片。请先完成索引，或检查图片是否被忽略或排除。'),button('目录设置',settings));
-  return;
- }
- let data=initial,requestId=0,timer;
- const choices=el('div'),count=el('strong'),name=el('input'),addRow=el('div'),toolbar=el('div');
- choices.id='tagChoices';count.id='choiceCount';name.id='newTagName';name.maxLength=40;
- name.placeholder='新标签，例如 食物';name.setAttribute('aria-label','新标签名称');
- addRow.className='tag-add';toolbar.className='tag-toolbar';
- const add=button('新建并勾选',createTag);
- addRow.append(name,add);
- name.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();add.click()}};
- toolbar.append(count,button('全选',()=>selectAll(true)),button('清空',()=>selectAll(false)));
- d.append(el('h3','1. 选择本轮允许 AI 建议的标签'),toolbar,choices,addRow,
-  el('small','新建会立即保存到标签库。重新识别会替换旧 AI 建议，未选标签不再建议。人工判定保留。'));
- const model=el('select'),hint=el('p'),profile=el('select');
- model.id='tagModel';profile.id='tagProfile';
- options(model,tagModels);model.value=initial.tagModel;
- model.querySelector('[value="qwen4"]').disabled=!initial.largeReady;
- options(profile,{standard:'标准 · GPU 批量处理',light:'低占用 · 逐张复判，减少 CPU 线程'});
- profile.value=lowUsage?'light':'standard';
- profile.onchange=()=>{lowUsage=profile.value==='light'};
- const label=el('label','标签模型'),mode=el('label','运行模式');
- label.htmlFor=model.id;mode.htmlFor=profile.id;
- d.append(el('h3','2. 选择模型和索引'),label,model,hint);
- if(!initial.largeReady)d.append(el('p','如需启用 4B，请先运行 install_qwen4.bat，完成后重新打开此窗口。'));
- const list=el('div');
- d.append(mode,profile,tagOption('forceTags','强制重新打标签（仅本次，跳过识别缓存）',false),list);
- const force=$('forceTags');
- let boxes=[];
- function renderTags(selected){
-  choices.replaceChildren();boxes=[];
-  for(const [title,keys] of Object.entries(data.options)){
-   const label=tagOption('candidate'+boxes.length,title,selected(title,keys));
-   const box=label.firstChild;
-   boxes.push({box,keys,title});
-   box.onchange=update;choices.append(label);
-  }
-  showCount();
- }
- function showCount(){
-  const n=boxes.filter(x=>x.box.checked).length;
-  count.textContent='已选 '+n+' / '+boxes.length;
-  return n;
- }
- function selectAll(value){
-  for(const {box} of boxes)box.checked=value;
-  update();
- }
- function omitted(){return boxes.filter(x=>!x.box.checked).flatMap(x=>x.keys)}
- function draw(){
-  const descriptions={
-   qwen:'标准模式最多 4 张并行选标签，适合日常照片。',
-   qwen4:'输入长边最高 672 像素，标准模式最多 4 张并行。需要 NVIDIA 显卡，处理较慢。',
-   siglip:'按画面与标签文字的相似度快速匹配。疑难分类由 Qwen 复判。'
-  };
-  hint.textContent=descriptions[model.value];
-  list.replaceChildren();
-  if(!showCount()){list.append(el('p','请至少勾选一个标签。'));return}
-  for(const row of data.tasks){
-   const when=new Date(row.started.replace(' ','T')+'Z').toLocaleString();
-   const suffix={partial:' · 部分异常',cancelled:' · 已取消，仅已保存部分'}[row.state]||'';
-   const pending=force.checked?row.total:row.pending;
-   list.append(el('h3','索引 #'+row.task+' · '+when+suffix),
-    el('pre',row.roots.join('\n')),el('p','共 '+row.total+' 张'+(row.heic?'（含 HEIC / HEIF '+row.heic+' 张）':'')+' · 待处理 '+pending+' 张 · 可复用 '+(row.total-pending)+' 张'),
-    button('预览打标签 #'+row.task,()=>analyzeTask(row.task,null,{tagModel:model.value,useCustom:true,omitTags:omitted(),revision:data.revision,force:force.checked}),pending?'primary':''));
-  }
- }
- function update(){
-  const id=++requestId;
-  clearTimeout(timer);showCount();
-  list.textContent='正在核对已有结果…';force.disabled=true;
-  timer=setTimeout(async()=>{
-   try{
-    const result=await api('ai/tasks',{tagModel:model.value,useCustom:true,omitTags:omitted()});
-    if(id!==requestId)return;
-    if(result.revision!==data.revision)throw Error('图库已更新，请重新打开 AI 打标签');
-    data=result;model.value=result.tagModel;force.disabled=false;draw();
-   }catch(e){if(id===requestId)list.replaceChildren(el('p',e.message),button('重试',update))}
-  },120);
- }
- async function createTag(){
-  const title=name.value.trim();
-  if(!title)return name.focus();
-  const same=boxes.find(x=>x.title.toLowerCase()===title.toLowerCase());
-  if(same){same.box.checked=true;same.box.focus();name.value='';update();return}
-  add.disabled=name.disabled=force.disabled=true;
-  ++requestId;clearTimeout(timer);list.textContent='正在保存新标签…';
-  try{
-   const saved=await api('edit',{action:'create',name:title,ids:[],revision:data.revision});
-   const result=await api('ai/tasks');
-   if(result.revision!==saved.revision)throw Error('图库已更新，请重新打开 AI 打标签');
-   const selected=new Set(boxes.filter(x=>x.box.checked).map(x=>x.title));
-   data=result;
-   renderTags(t=>t===title||selected.has(t));
-   choices.scrollTop=choices.scrollHeight;name.value='';
-   if(!taskView)await refresh();
-  }finally{
-   add.disabled=name.disabled=false;name.focus();update();
-  }
- }
- model.onchange=update;force.onchange=draw;
- renderTags((title,keys)=>keys.some(k=>!initial.omitTags.includes(k)&&(initial.useCustom||!/^\d+$/.test(k))));
- draw();
-};
-async function analyzeTask(task,retry=null,settings={}){
- const request={task,retry,lowUsage,...settings};
- const plan=await api('ai/preview',request);
- const reuse=plan.force?'强制重新打标签，跳过所有识别缓存。':'仅复用模型和候选标签一致的结果。';
- if(!confirm('为索引 #'+task+' 中的 '+plan.count+' 张图片执行 AI 分类和打标签？\n'+tagModels[plan.tagModel]+' · '+(plan.lowUsage?'低占用模式':'标准模式')+
-  '\n已选 '+plan.tagCount+' 个标签 · '+plan.examples.join('、')+(plan.tagCount>12?' 等':'')+'\n'+reuse+'\n'+plan.roots.join('\n')+'\n保留人工修改并保存本地报告，不修改原图。'))return;
- await startTask('ai/start',{...request,plan});
-}
 function reportErrors(parent,errors,labels){
  if(!errors.length)return;
  const pageSize=20, pages=Math.ceil(errors.length/pageSize);
@@ -548,7 +433,8 @@ async function reports(){
       video:'跳过视频',system_file:'跳过系统文件',unreadable_cache:'跳过无法识别的缓存文件'};
     more.append(el('pre',Object.entries(data.counts).map(([k,v])=>(labels[k]||k)+' '+v).join('，')||'暂无统计'));
     if(type==='ai')more.append(el('p','主类建议 · '+Object.entries(data.classes).map(([k,v])=>k+' '+v).join('，')));
-    if(type==='ai'&&data.counts.failed)more.append(button('仅重试失败图片',()=>analyzeTask(row.task,row.id),'write-action'));
+    if(type==='ai'&&row.scheme&&['interrupted','running'].includes(row.state))more.append(button('按原方案继续',()=>analyzeTask(row.task,null,{resume:row.id}),'write-action'));
+    if(type==='ai'&&row.scheme&&data.counts.failed)more.append(button('仅重试失败图片',()=>analyzeTask(row.task,row.id),'write-action'));
     if(type==='ai'&&['done','partial'].includes(row.state))more.append(button('重新生成报告',async()=>{
      if(!confirm('在本机索引目录生成新的 HTML 文件，包含本次任务图片的当前 AI 建议，不重新推理。'))return;
      const result=await api('report/write',{id:row.id});

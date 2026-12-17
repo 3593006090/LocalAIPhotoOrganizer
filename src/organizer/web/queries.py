@@ -192,7 +192,7 @@ def reports(db):
                  (SELECT count(*) FROM work_items w WHERE w.task=t.id) total,
                  (SELECT count(*) FROM errors e WHERE e.task=t.id) errors
                  FROM tasks t ORDER BY t.id DESC LIMIT 50""")],
-        runs=[dict(r) for r in db.execute(f"""SELECT a.id,a.task,a.state,a.started,
+        runs=[dict(r) for r in db.execute(f"""SELECT a.id,a.task,a.state,a.started,json_extract(a.config,'$.scheme.name') scheme,
                (SELECT count(*) FROM ai_items i WHERE i.run=a.id) total,
                (SELECT count(*) FROM ai_items i WHERE i.run=a.id AND {repository.ITEM_ERROR}) errors
                FROM ai_runs a ORDER BY a.id DESC LIMIT 50""")],

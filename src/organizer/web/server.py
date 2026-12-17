@@ -21,7 +21,7 @@ READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/confi
 ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
-ASSETS={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+ASSETS={"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/single.js":("single.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             # Up to 100 images with 20 additional Unicode tag names each.
-            if not 0<length<=(524288 if self.path in ("/review/tags","/organize/preview") else 65536):
+            if not 0<length<=(524288 if self.path in ("/review/tags","/organize/preview","/schemes/save","/ai/start") else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
@@ -226,6 +226,28 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok":True}
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
+        if self.path.startswith("/schemes"):
+            from .. import schemes
+            from ..ai import tagging,candidates,repository,download
+            if self.path=="/schemes/save":
+                review.backup(db,state.folder)
+                return schemes.change(db,data)
+            if self.path=="/schemes/import":
+                review.backup(db,state.folder)
+                return dict(count=schemes.import_history(db,data["id"],data["task"]))
+            entries=schemes.all_schemes(db)
+            last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
+            active=next((s for s in entries if last and s["id"]==last[0]),None)
+            selection=candidates.Candidates(active) if active and all("id" in t for t in active["labels"]) else None
+            if active:
+                catalog={v:k for k,v in review.catalog(db).items()}
+                if all(t["name"] in catalog for t in active["labels"]):
+                    selection=candidates.Candidates(dict(active,labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
+            tasks=repository.indexed_tasks(db,selection)
+            return dict(list=entries,last=last and last[0],options=list(tagging.options(db)),
+                        largeReady=download.large_ready(),tasks=[dict(t,key=active["id"] if selection else None) for t in tasks])
+        if self.path in ("/ai/start","/ai/preview") and not any(data.get(k) for k in ("scheme","retry","resume")):
+            raise ValueError("请先选择分类方案")
         if self.path=="/ai/tasks":
             return jobs.ai_tasks(db,data)
         if self.path=="/ai/preview":
