@@ -12,12 +12,6 @@ from . import snapshots,tag_routes
 from .winfiles import safe,locked
 
 
-def folders(target,trash=False):
-    if trash:
-        return [target/"待删除"]
-    return [target/f"{code}_{name}" for code,name in review.CATEGORIES.items()]
-
-
 def free_name(path,reserved):
     n=1
     candidate=path
@@ -65,12 +59,17 @@ def destination(db,folder):
 
 
 def forward(db,folder,data,action):
+    from ..schemes import directory
     trash=action=="trash"
     config,target=destination(db,folder)
-    tagged="routing" in data and not trash
-    if tagged:
-        rules=tag_routes.rules(db,data["routing"])
-    if tagged and "filter" in data:
+    if "routing" in data:
+        raise ValueError("旧版规则不能授权整理，请在工作台确认唯一目标")
+    if data.get("retry") and not trash:
+        op=db.execute("SELECT * FROM operations WHERE id=? AND state='error' AND kind=?",(data["retry"],action)).fetchone()
+        if not op or not matches_operation(review.item(db,op["version"]),op):
+            raise ValueError("原记录已失效，请核对")
+        ids=[op["version"]]
+    elif "filter" in data and not trash:
         from ..web import queries
         if "ids" in data or not isinstance(data["filter"],dict):
             raise ValueError("请重新选择整理范围")
@@ -81,66 +80,56 @@ def forward(db,folder,data,action):
         ids=data.get("ids")
         if not isinstance(ids,list) or not 1<=len(ids)<=100 or any(type(i)!=int for i in ids) or len(set(ids))!=len(ids):
             raise ValueError("请选择本页 1 至 100 张图片")
-    for directory in ([] if tagged else folders(target,trash)):
-        if safe(directory).exists() and not directory.is_dir():
-            raise ValueError(f"分类目录已被文件占用：{directory}")
-    items=[]
-    reserved=set()
-    skipped={}
-    usage={}
-    def skip(reason):
-        skipped[reason]=skipped.get(reason,0)+1
+    mode="once" if action=="move" and data.get("once") is True else "twice" if action=="move" else action
+    items,skipped,reserved=[],{},set()
+    usage=0
     for version in ids:
-        row=review.item(db,version) if trash or tagged else source(db,version)
-        if trash and row["status"] not in ("pending","confirmed"):
-            raise ValueError("请先恢复已忽略或排除的图片")
-        if tagged:
-            routes=tag_routes.match(db,row,rules,action)
-            if not routes:
-                skip("未命中已选规则或尚未审核")
-                continue
+        row=review.item(db,version)
         src=safe(row["path"])
-        if not scan.within(src,list(map(Path,config["roots"]))) or scan.within(src,[target,folder,*map(Path,config["exclude"])]):
-            if tagged:
-                skip("已整理或不在当前来源中")
-                continue
-            raise ValueError(f"图片不在当前可整理的来源中：{src}")
-        pending=db.execute("SELECT * FROM operations WHERE version=? AND state IN ('ready','registered','writing')",(version,))
-        if any(matches_operation(row,op) for op in pending):
-            if tagged:
-                skip("已有未结束的操作")
-                continue
-            raise ValueError("该图片仍有未结束的操作，请查看整理记录")
+        reason=None
+        if row["status"] not in ("pending","confirmed"):
+            reason="已忽略或排除"
+        elif not scan.within(src,list(map(Path,config["roots"]))) or scan.within(src,[target,folder,*map(Path,config["exclude"])]):
+            reason="已整理或不在来源中"
+        elif any(matches_operation(row,op) for op in db.execute("""SELECT * FROM operations
+                 WHERE version=? AND state IN ('ready','registered','writing')""",(version,))):
+            reason="已有未结束的操作"
+        if not trash:
+            rule=tag_routes.confirmed(db,version)
+            if not rule:
+                reason=reason or "未确认有效归档目标"
+        if reason:
+            if trash:
+                raise ValueError(reason)
+            skipped.setdefault(reason,[]).append(str(src))
+            continue
         with locked(src,signature(row),row["sha256"]):
             pass
-        if not tagged:
-            category=row["category"]
-            directory="待删除" if trash else f"{category}_{review.CATEGORIES[category]}"
-            routes=[dict(path=directory)]
-        seen=set()
-        for rule in routes:
-            directory,anchor=tag_routes.resolve(target,rule["path"],config,folder) if tagged else (target/rule["path"],target)
-            if directory in seen:
-                continue
-            seen.add(directory)
-            dst=free_name(directory/src.name,reserved)
-            item=dict(image=row["image"],version=version,src=str(src),dst=str(dst),
-                      src_sig=signature(row),digest=row["sha256"])
-            if tagged:
-                item["route"]=dict(rule,base=str(anchor),identity=scan.identity(anchor.stat()))
-            items.append(item)
-            usage[anchor.anchor]=usage.get(anchor.anchor,0)+row["size"]
+        relative="待删除" if trash else directory(rule["name"],rule["path"])
+        dest=safe(target/relative)
+        if dest==target or not dest.is_relative_to(target):
+            raise ValueError("目标超出结果根目录")
+        anchor=dest
+        while not anchor.exists() and anchor!=target:
+            anchor=anchor.parent
+        if not anchor.is_dir():
+            raise ValueError("目录不可用或已被文件占用")
+        dst=free_name(dest/src.name,reserved)
+        item=dict(image=row["image"],version=version,src=str(src),dst=str(dst),
+                  src_sig=signature(row),digest=row["sha256"],renamed=dst.name!=src.name)
+        if not trash:
+            item["route"]=dict(rule,base=str(anchor),identity=scan.identity(anchor.stat()),
+                               root=str(target),mode=mode)
+        items.append(item)
+        usage+=row["size"]
     if not items:
-        raise ValueError("没有可整理的图片。请确认标签、选择对应规则，并检查来源和未完成的操作。")
-    size=sum(i["src_sig"][1] for i in items)
-    if any(amount>shutil.disk_usage(drive).free for drive,amount in usage.items()):
+        raise ValueError("没有可整理的图片。"+"、".join(skipped))
+    if usage>shutil.disk_usage(target).free:
         raise ValueError("目标磁盘空间不足")
-    result=dict(items=items,target=str(target),identity=scan.identity(target.stat()),size=size)
-    if tagged:
-        if any(parent in reserved for item in items for parent in map(scan.key,Path(item["dst"]).parents)):
-            raise ValueError("计划中的文件和目录同名，请调整标签目录")
-        result.update(routing=rules,skipped=skipped,total=len(ids))
-    return result
+    if any(parent in reserved for item in items for parent in map(scan.key,Path(item["dst"]).parents)):
+        raise ValueError("计划中的文件和目录同名，请调整标签目录")
+    return dict(items=items,target=str(target),identity=scan.identity(target.stat()),size=usage,
+                mode=mode,skipped=skipped,total=len(ids))
 
 
 def reverse(db,action,op_id,metadata=None):
@@ -189,13 +178,19 @@ def reverse(db,action,op_id,metadata=None):
     if action=="finish":
         undo=row["kind"]=="undo_move"
         trash=row["kind"]=="trash"
+        archive=row["batch"].startswith("archive-")
         tagged=row["batch"].startswith("tags-")
-        current=review.item(db,row["version"],allow_trash=undo) if undo or trash or tagged else source(db,row["version"])
+        current=review.item(db,row["version"],allow_trash=undo) if undo or trash or tagged or archive else source(db,row["version"])
         if current["path"]!=str(src) or signature(current)!=original:
             raise ValueError("源文件索引发生变化")
         if trash and (dst.parent.name!="待删除" or current["status"] not in ("pending","confirmed")):
             raise ValueError("待删除图片状态变化，请撤回副本后重新选择")
-        if tagged:
+        if archive:
+            if metadata is None:
+                metadata=tag_routes.metadata(db,row["batch"])
+            item["route"]=metadata.get(op_id)
+            tag_routes.validate(db,current,item["route"],dst)
+        elif tagged:
             if metadata is None:
                 metadata=tag_routes.metadata(db,row["batch"])
             tag_routes.verify(db,current,metadata.get(op_id),dst)
@@ -225,7 +220,7 @@ def build(db,folder,data):
             raise ValueError("无效的整理批次")
         rows=db.execute("""SELECT id,state,kind FROM operations WHERE batch=?
             AND kind IN ('copy','move') AND state IN ('ready','done') ORDER BY rowid""",(batch,))
-        metadata=tag_routes.metadata(db,batch) if batch.startswith("tags-") else {}
+        metadata=tag_routes.metadata(db,batch) if batch.startswith(("tags-","archive-")) else {}
         items=[]
         for op,state,kind in rows:
             if action=="finish" and (kind!="move" or state!="ready"):

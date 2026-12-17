@@ -8,7 +8,7 @@ from PIL import Image
 
 from organizer import storage,scan
 from organizer.organize import executor,plans,snapshots
-from organizer.web import review
+from organizer.web import review,board
 
 
 class Safety(unittest.TestCase):
@@ -38,6 +38,29 @@ class Safety(unittest.TestCase):
     def choose(self,action="class"):
         revision=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
         review.apply(self.db,self.folder,dict(action=action,ids=[1],revision=revision,category="01"))
+        if action=="class":
+            self.accept([1],"照片","01_照片")
+        elif action=="pending":
+            self.reopen(1)
+
+    def reopen(self,v):
+        self.save([dict(version=v,sha256=review.item(self.db,v)["sha256"],stamp=board.info(self.db,v)["stamp"],action="reopen")])
+
+    def save(self,entries):
+        rev=self.db.execute("SELECT revision FROM review_settings").fetchone()[0]
+        board.save(self.db,self.folder,dict(entries=entries,revision=rev))
+
+    def accept(self,ids,name,path=None):
+        entries=[]
+        for v in ids:
+            b=board.info(self.db,v)
+            if b["state"]=="confirmed":
+                self.reopen(v)
+                b=board.info(self.db,v)
+            add=[] if name in {t["name"] for t in b["labels"]} else [dict(name=name,path=path)]
+            entries.append(dict(version=v,sha256=review.item(self.db,v)["sha256"],stamp=b["stamp"],
+                                selected=[name],target=name,add=add))
+        self.save(entries)
 
     def preview(self,action,**data):
         return self.auth.preview(self.db,self.folder,dict(action=action,**data))["token"]
@@ -66,11 +89,16 @@ class Safety(unittest.TestCase):
         external.mkdir()
         rules["tags"][1]["path"]=str(external)
         rules["tags"][2]["path"]="旅行"
-        preview=self.auth.preview(self.db,self.folder,dict(action="copy",routing=rules,ids=[1]))
-        self.assertEqual(len(preview["plan"]["items"]),2)
+        with self.assertRaises(ValueError):
+            self.preview("copy",routing=rules,ids=[1])
+        self.accept([1],"旅行")
+        preview=self.auth.preview(self.db,self.folder,dict(action="copy",ids=[1]))
+        self.assertEqual(len(preview["plan"]["items"]),1)
+        self.assertFalse(list(external.iterdir()))
         self.assertFalse(list(self.dst.iterdir()))
         batch=self.commit(preview["token"])["batch"]
-        copies=[self.dst/"旅行"/self.pic.name,external/self.pic.name]
+        copies=[self.dst/"旅行"/self.pic.name]
+        self.assertFalse(list(external.iterdir()))
         self.assertTrue(all(p.read_bytes()==self.payload for p in copies))
         self.act("undo",batch=batch)
         self.assertFalse(any(p.exists() for p in copies))
@@ -81,7 +109,8 @@ class Safety(unittest.TestCase):
         rules=self.route("海边","旅行")
         rules["tags"][0]["path"]="假期/海边"
         output=self.dst/"假期"/"海边"/self.pic.name
-        batch=self.act("move",routing=rules,filter={"tag":rules["tags"][1]["id"]},total=1)["batch"]
+        self.accept([1],"海边","假期/海边")
+        batch=self.act("move",filter={"tag":rules["tags"][1]["id"]},total=1)["batch"]
         self.assertEqual(output.read_bytes(),self.pic.read_bytes())
         self.assertFalse((self.dst/"旅行").exists())
         self.act("finish",batch=batch)
@@ -93,7 +122,8 @@ class Safety(unittest.TestCase):
 
     def test_tag_recheck_before_remove(self):
         rules=self.route("食物")
-        batch=self.act("move",ids=[1],routing=rules)["batch"]
+        self.accept([1],review.catalog(self.db)[rules["tags"][0]["id"]])
+        batch=self.act("move",ids=[1])["batch"]
         with self.db:
             self.db.execute("UPDATE manual_tags SET present=0")
         with self.assertRaisesRegex(ValueError,"标签"):
@@ -109,18 +139,20 @@ class Safety(unittest.TestCase):
                                           tags={"食物":["Y",2]}))
         tag=review.tags(self.db,1)[0]["id"]
         rules=dict(tags=[dict(id=tag)])
-        with self.assertRaisesRegex(ValueError,"没有可整理"):
+        with self.assertRaisesRegex(ValueError,"旧版规则"):
             self.preview("move",routing=rules,ids=[1])
         rules["includeAI"]=True
-        self.preview("move",routing=rules,ids=[1])
+        with self.assertRaisesRegex(ValueError,"旧版规则"):
+            self.preview("move",routing=rules,ids=[1])
         self.choose("pending")
-        with self.assertRaisesRegex(ValueError,"没有可整理"):
+        with self.assertRaisesRegex(ValueError,"旧版规则"):
             self.preview("move",routing=rules,ids=[1])
         self.assertFalse(list(self.dst.iterdir()))
 
     def test_tag_batch_keeps_originals_after_stale_confirmation(self):
         rules=self.route("旅行")
-        batch=self.act("move",ids=[1],routing=rules)["batch"]
+        self.accept([1],review.catalog(self.db)[rules["tags"][0]["id"]])
+        batch=self.act("move",ids=[1])["batch"]
         token=self.preview("finish",batch=batch)
         (self.dst/"旅行"/self.pic.name).write_bytes(b"changed")
         with self.assertRaises(ValueError):
@@ -134,7 +166,7 @@ class Safety(unittest.TestCase):
             with self.subTest(path=path),self.assertRaises(ValueError):
                 self.preview("move",ids=[1],routing=rules)
         with self.assertRaisesRegex(ValueError,"筛选结果"):
-            self.preview("copy",filter={"q":"不存在"},total=1,routing=rules)
+            self.preview("copy",filter={"q":"不存在"},total=1)
         self.assertFalse(list(self.dst.iterdir()))
 
     def test_tag_untagged_and_mixed_undo(self):
@@ -144,11 +176,15 @@ class Safety(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO review_state(version,category,confirmed) VALUES(2,'01',1)")
         rules=dict(tags=[],untagged=True)
-        batch=self.act("move",routing=rules,filter={},total=2)["batch"]
+        with self.assertRaises(ValueError):
+            self.preview("move",routing=rules,filter={},total=2)
+        self.accept([1,2],"手动指定")
+        batch=self.act("move",filter={},total=2)["batch"]
         self.act("finish",id=self.operation()["id"])
         self.assertEqual(len(list(self.src.iterdir())),1)
         self.act("undo",batch=batch)
-        self.assertFalse(list((self.dst/"未分类").iterdir()))
+        self.assertFalse((self.dst/"未分类").exists())
+        self.assertFalse(list((self.dst/"手动指定").iterdir()))
         self.assertEqual(self.pic.read_bytes(),pic2.read_bytes())
 
     def test_tag_filter_more_than_one_page(self):
@@ -158,7 +194,9 @@ class Safety(unittest.TestCase):
         scan.run(self.db,self.config,progress=lambda _:None)
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO manual_tags SELECT id,?,1 FROM versions",(rules["tags"][0]["id"],))
-        args=dict(routing=rules,filter={"tag":rules["tags"][0]["id"],"pageSize":10},total=101)
+        self.accept([1],"旅行")
+        self.accept(list(range(2,102)),"旅行")
+        args=dict(filter={"tag":rules["tags"][0]["id"],"pageSize":10},total=101)
         batch=self.act("move",**args)["batch"]
         self.assertEqual(len(list(self.src.iterdir())),101)
         self.act("finish",batch=batch)
@@ -243,6 +281,7 @@ class Safety(unittest.TestCase):
                 queries.library(self.db,dict(pageSize=size))
         ids=[x["version"] for x in page["items"]]
         review.apply(self.db,self.folder,dict(action="class",ids=ids,category="03",revision=page["revision"]))
+        self.accept(ids,"插画")
         self.preview("move",ids=ids)
         with self.assertRaises(ValueError):
             self.preview("trash",ids=ids+[1])
@@ -270,7 +309,7 @@ class Safety(unittest.TestCase):
             self.commit(token)
         saved=self.out.with_name("测试_2.png")
         self.assertEqual(saved.read_bytes(),self.payload)
-        self.assertEqual(len(list(self.dst.iterdir())),5)
+        self.assertEqual(len(list(self.dst.iterdir())),1)
         self.act("undo",id=self.operation()["id"])
         self.assertFalse(saved.exists())
         self.assertEqual(self.out.read_bytes(),b"existing")
@@ -491,7 +530,8 @@ class Safety(unittest.TestCase):
         nested.mkdir()
         (nested/self.pic.name).write_bytes(self.payload)
         scan.run(self.db,self.config,progress=lambda _:None)
-        review.apply(self.db,self.folder,dict(action="class",category="01",ids=[2],revision=1))
+        review.apply(self.db,self.folder,dict(action="class",category="01",ids=[2],revision=2))
+        self.accept([2],"照片","01_照片")
         self.act("copy",ids=[1,2])
         self.assertEqual(self.out.read_bytes(),self.payload)
         self.assertEqual(self.out.with_name("测试_2.png").read_bytes(),self.payload)

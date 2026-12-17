@@ -209,3 +209,61 @@ class CrossPage(Prepared):
         self.assertEqual(board.info(db,5)["destination"],"插画")
         self.assertEqual(self.scalar("select count(*) from decisions where state='confirmed'"),101)
         self.assertFalse(self.scalar("select destination from decisions where version=102"))
+
+from organizer.organize import executor,plans
+
+
+class Move(Prepared):
+    def setUp(self):
+        super().setUp()
+        self.out.mkdir()
+        self.auth=plans.Authorizations()
+        self.save(self.entry(1),self.entry(2))
+
+    def run_plan(self,action,**opts):
+        result=self.auth.preview(self.db,self.folder,dict(action=action,**opts))
+        return executor.execute(self.db,self.folder,self.auth.consume(self.db,self.folder,result["token"]))
+
+    def test_one_partial_retry(self):
+        real=executor.publish
+        def publish(source,temp,target,sha):
+            if target.name=="001.png":
+                raise OSError("test interruption")
+            return real(source,temp,target,sha)
+        with patch.object(executor,"publish",publish):
+            result=self.run_plan("move",ids=[1,2,3],once=True)
+        self.assertEqual(len(result["errors"]),1)
+        self.assertTrue((self.src/"001.png").exists())
+        self.assertFalse((self.src/"000.png").exists())
+        self.assertTrue((self.src/"002.png").exists())
+        op=self.scalar("select id from operations where state='error'")
+        self.run_plan("move",retry=op)
+        self.assertTrue((self.src/"001.png").exists())
+        self.assertEqual(self.scalar("select count(*) from operations where state='ready'"),1)
+        self.run_plan("undo",batch=result["batch"])
+        self.assertTrue((self.src/"000.png").exists())
+
+    def test_registered_rescan(self):
+        with patch.object(executor,"dispose",side_effect=PermissionError("busy")):
+            result=self.run_plan("move",ids=[1],once=True)
+        self.assertEqual(len(result["errors"]),1)
+        op=self.scalar("select id from operations where state='registered'")
+        scan.run(self.db,self.cfg,progress=lambda _:None)
+        self.assertEqual(self.scalar("select count(*) from files"),3)
+        self.run_plan("recheck",id=op)
+        self.assertTrue((self.src/"000.png").exists())
+        self.run_plan("finish",id=op)
+        self.assertFalse((self.src/"000.png").exists())
+        self.run_plan("undo",id=op)
+        self.assertTrue((self.src/"000.png").exists())
+
+    def test_reopen_blocks_both_steps(self):
+        token=self.auth.preview(self.db,self.folder,dict(action="move",ids=[1],once=True))["token"]
+        self.save(self.entry(1,action="reopen"))
+        with self.assertRaises(ValueError):
+            self.auth.consume(self.db,self.folder,token)
+        result=self.run_plan("move",ids=[2])
+        self.save(self.entry(2,action="reopen"))
+        with self.assertRaises(ValueError):
+            self.run_plan("finish",batch=result["batch"])
+        self.assertEqual(len(list(self.src.iterdir())),3)

@@ -14,67 +14,17 @@ const warnings={
 };
 operations.undo_batch='撤销本批';
 
-function tagOrganizer(draft){
- const d=modal('按标签整理'),panel=el('div',null,'route-panel');
- d.append(panel);
- const saved=draft?.routing||state.config.organizeTags;
- const scope=el('select'),rules=el('div',null,'route-rows'),count=el('strong');
- scope.setAttribute('aria-label','整理范围');
+function archiveOptions(d){
+ const scope=el('select'),mode=el('select');
+ scope.setAttribute('aria-label','整理范围');mode.setAttribute('aria-label','整理方式');
  if(selected.size)scope.add(new Option('已勾选的 '+selected.size+' 张','selected'));
  scope.add(new Option('全部筛选结果 · '+state.total+' 张（跨页）','all'));
- if(draft)scope.value=draft.scope;
- panel.append(el('h3','1. 整理范围'),scope,el('small','默认只用人工确认或添加的标签，包括已确认的角色。未命中的图片留在原处。'),
-  tagOption('routeAI','也使用已确认主分类图片上仍有效的 AI 建议',!!draft?.routing.includeAI),
-  tagOption('routeEmpty','无标签且主分类已确认的图片放入「未分类」',!!saved?.untagged),
-  el('h3','2. 标签与目标目录'),el('p','整理目标 · '+state.config.target),
-  el('small','留空时按标签名建文件夹。也可填写子目录，或选择独立于图片来源的已有目录。上方优先，执行后记住规则。'));
- const entries=[],known=new Set();
- function add(id,path,checked){
-  const name=state.tags[id];
-  if(!name||known.has(id))return;
-  known.add(id);
-  const row=el('div',null,'route-row'),label=tagOption('route-'+id,name,checked);
-  const box=label.firstChild,input=el('input');
-  input.value=path;input.placeholder=name;input.setAttribute('aria-label',name+' 的目标目录');
-  const pick=button('选择',async()=>{
-   const {path}=await api('pick');
-   if(path){input.value=path;box.checked=true;update()}
-  });
-  const up=button('↑',()=>{if(row.previousElementSibling)rules.insertBefore(row,row.previousElementSibling)});
-  const down=button('↓',()=>{if(row.nextElementSibling)rules.insertBefore(row.nextElementSibling,row)});
-  for(const [b,title] of [[up,'上移'],[down,'下移'],[pick,'选择目录']]){
-   b.title=title;b.setAttribute('aria-label',title+' · '+name);
-  }
-  input.oninput=()=>{box.checked=true;update()};
-  box.onchange=update;
-  row.append(label,input,pick,up,down);
-  const entry={id,box,input};
-  entries.push(entry);row.entry=entry;rules.append(row);
- }
- for(const r of saved?.tags||[])if(state.tags[r.id]===r.name)add(r.id,r.path,true);
- for(const [id] of Object.entries(state.tags).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')))
-  add(Number(id),'',!saved&&(!filter.tag||Number(filter.tag)===Number(id)));
- function update(){count.textContent='已选 '+entries.filter(e=>e.box.checked).length+' / '+entries.length+' 个标签'}
- function check(value){for(const e of entries)e.box.checked=value;update()}
- update();
- const bar=el('div',null,'line');
- bar.append(count,button('全选标签',()=>check(true)),button('清空标签',()=>check(false)));
- panel.append(bar,rules,el('h3','3. 选择操作'),el('p','复制到所有命中的不同目录。移动只取最靠上的命中标签，校验后还需确认移除源文件。'));
- const actions=el('div',null,'route-actions'),status=el('small');
- async function preview(action){
-  const tags=[...rules.children].map(r=>r.entry).filter(e=>e.box.checked)
-   .map(e=>({id:e.id,name:state.tags[e.id],path:e.input.value.trim()}));
-  const routing={tags,includeAI:$('routeAI').checked,untagged:$('routeEmpty').checked};
-  const range=scope.value==='all'?{filter:{...filter},total:state.total}:{ids:[...selected]};
-  const current={scope:scope.value,routing};
-  status.textContent='正在核对图片和目标路径…';
-  for(const b of actions.children)b.disabled=true;
-  try{await previewAction(action,{...range,revision:state.revision,routing},()=>tagOrganizer(current))}
-  finally{status.textContent='';for(const b of actions.children)b.disabled=false}
- }
- actions.append(button('预览按标签复制',()=>preview('copy'),'primary'),button('预览按标签移动',()=>preview('move')));
- panel.append(status,actions);
- $('modal').scrollTop=0;
+ options(mode,{move:'移动 · 默认两次确认',copy:'复制 · 保留来源'});
+ d.append(el('h3','预览已确认结果'),el('p','根目录 · '+state.config.target),scope,mode,
+  button('预览整理',()=>{
+   const range=scope.value==='all'?{filter:{...filter},total:state.total}:{ids:[...selected]};
+   return previewAction(mode.value,{...range,revision:state.revision});
+  },'primary'));
 }
 
 function paged(parent,items,render){
@@ -97,30 +47,37 @@ async function previewAction(action,extra={},back){
   extra.revision=state.revision;
  }
  const {token,plan}=await api('organize/preview',{action,...extra});
- const kind=plan.action,title=(plan.routing?'按标签':'')+operations[kind],d=modal('操作预览 · '+title);
+ const kind=plan.action,title=plan.mode==='once'?'一次确认移动':operations[kind],d=modal('操作预览 · '+title);
  $('modal').scrollTop=0;
- d.append(el('p',warnings[kind]));
+ const warning=plan.mode==='once'?'本批 '+plan.items.length+' 张，逐项校验成功后立即移除对应来源文件。':warnings[kind];
+ d.append(el('p',warning,plan.mode==='once'?'risk':''));
+ if(kind==='move'){
+  const once=tagOption('moveOnce','仅本批一次确认 · 校验后立即移除来源',plan.mode==='once');
+  once.firstChild.onchange=()=>{accept.disabled=true;previewAction(action,{...extra,once:once.firstChild.checked},back)};
+  d.append(once);
+ }
  if(plan.current)d.append(el('p','现有数据：'+summaryCounts(plan.current)));
  if(plan.backup)d.append(el('pre',plan.backup.created+'\n恢复到：'+summaryCounts(plan.backup.counts)));
- if(plan.routing){
+ if(plan.mode&&kind!=='trash'){
+  d.append(el('p','结果根目录 · '+plan.target));
   const images=new Set(plan.items.map(i=>i.version)).size;
   d.append(el('strong','范围 '+plan.total+' 张 · 处理 '+images+' 张 · 生成 '+plan.items.length+' 个文件 · '+(plan.size/1048576).toFixed(2)+' MiB'));
-  for(const [reason,n] of Object.entries(plan.skipped))d.append(el('p','跳过 '+n+' 张 · '+reason));
+  for(const [reason,files] of Object.entries(plan.skipped))section(d,'跳过 '+files.length+' 张 · '+reason).append(el('pre',files.join('\n')));
   const grouped=new Map();
   for(const i of plan.items){
    const path=i.dst.slice(0,i.dst.lastIndexOf('\\'));
    grouped.set(path,(grouped.get(path)||0)+1);
   }
   for(const [path,n] of grouped)d.append(el('p',n+' 张 → '+path));
- }else if(plan.target)d.append(el('p','整理目标：'+plan.target+' · '+plan.items.length+' 张 · '+(kind==='trash'?'待删除':'创建五个分类目录')+' · '+(plan.size/1048576).toFixed(2)+' MiB'));
+ }else if(plan.target)d.append(el('p','整理目标：'+plan.target+' · '+plan.items.length+' 张 · '+ '待删除'+' · '+(plan.size/1048576).toFixed(2)+' MiB'));
  if(plan.batch)d.append(el('strong','本批共 '+plan.items.length+' 项 · '+plan.batch));
  if(plan.items)paged(d,plan.items,(box,i)=>{
   const remove=(i.step||kind)==='undo_copy';
   const label=i.route?'标签 · '+i.route.name+'\n':'';
-  box.append(el('pre',label+(remove?'移除副本：':'来源：')+i.src+'\n'+(remove?'保留原图：':'目标：')+i.dst+'\n大小：'+i.src_sig[1]+' 字节'));
+  box.append(el('pre',label+(i.renamed?'重名已编号\n':'')+(remove?'移除副本：':'来源：')+i.src+'\n'+(remove?'保留原图：':'目标：')+i.dst+'\n大小：'+i.src_sig[1]+' 字节'));
  });
  const accept=button('确认执行',async()=>{
-  if(!confirm(title+(plan.items?'（'+plan.items.length+' 项）':'')+'？\n'+warnings[kind]))return;
+  if(!confirm(title+(plan.items?'（'+plan.items.length+' 项）':'')+'？\n'+warning))return;
   accept.disabled=true;accept.textContent='执行中，请勿关闭';
   $('close').disabled=true;
   try{
@@ -144,13 +101,8 @@ async function organizePanel(backups=false){
   return;
  }
  if(state?.config.target&&state.total&&filter.status!=='hidden'){
-  d.append(button('按标签整理',()=>tagOrganizer(),'primary'),el('small',' 可处理全部筛选结果，支持批量撤销'));
- }
- d.append(el('h3','按主分类整理'),el('p','请先确认主分类，再勾选本页图片。'));
- if(selected.size){
-   d.append(el('p','已勾选 '+selected.size+' 张'),button('预览复制',()=>previewAction('copy',{ids:[...selected]}),'primary'),
-   button('预览移动',()=>previewAction('move',{ids:[...selected]})));
- }else d.append(el('p','请关闭窗口，勾选图片左上角的方框后再打开文件整理。'));
+  archiveOptions(d);
+ }else d.append(el('p','请建立索引并确认图片的唯一归档目标。'));
  d.append(el('h3','操作记录与撤销'));
  if(!data.records.length)d.append(el('p','暂无操作记录'));
  const labels={done:'已完成',ready:'已复制，待完成移动',registered:'待重新核对',undone:'已撤销',planned:'尚未开始',writing:'中断，需人工检查',error:'异常，需人工检查'};
@@ -162,7 +114,7 @@ async function organizePanel(backups=false){
  let firstActionable=true;
  paged(d,[...batches.values()],(box,rows)=>{
   const {batch,kind,started}=rows[0];
-  const multi=rows.length>1||batch.startsWith('tags-');
+  const multi=rows.length>1||batch.startsWith('tags-')||batch.startsWith('archive-');
   const group=multi?section(box,(batch.startsWith('tags-')?'按标签':'')+operations[kind]+' · '+rows.length+' 项 · '+started+' UTC'):box;
   const pending=rows.filter(o=>o.kind==='move'&&o.state==='ready').length;
   const reversible=rows.filter(o=>['move','copy'].includes(o.kind)&&['done','ready'].includes(o.state)).length;
@@ -174,9 +126,10 @@ async function organizePanel(backups=false){
    if(reversible)firstActionable=false;
   }
   const render=(container,op)=>{
-  const item=section(container,operations[op.kind]+' · '+labels[op.state]+' · '+op.src.split('\\').pop());
+  const item=section(container,(op.mode==='once'?'一次确认移动':operations[op.kind])+' · '+labels[op.state]+' · '+op.src.split('\\').pop());
   item.append(el('pre',op.started+' UTC\n'+op.src+'\n→ '+op.dst+'\n批次 '+op.batch+'\nSHA-256 '+op.digest));
   if(op.error||op.state==='writing')item.append(el('p',(op.error||'上次操作未结束')+'。请核对两处文件及临时路径 '+op.stage));
+  if(op.state==='error'&&['move','copy'].includes(op.kind))item.append(button('重新预览此项',()=>previewAction(op.kind,{retry:op.id,revision:state.revision})));
   if(op.state==='registered')item.append(button('重新核对',()=>previewAction('recheck',{id:op.id})));
   if(op.state==='ready'&&['move','trash'].includes(op.kind))item.append(button('完成移动',()=>previewAction('finish',{id:op.id}),'primary'));
   if(op.state==='ready'&&op.kind==='undo_move')item.append(button('继续撤销移动',()=>previewAction('finish',{id:op.id}),'primary'));

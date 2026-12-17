@@ -4,7 +4,8 @@ import logging
 from uuid import uuid4
 
 from .. import scan
-from . import plans,snapshots
+from . import plans,snapshots,tag_routes
+from ..web import review
 from .winfiles import safe,locked,dispose,publish
 
 
@@ -24,6 +25,8 @@ def relocate(db,task,path,sig):
 
 
 def transfer(db,op,item,src,dst,sig,undo_of=None):
+    if item.get("route"):
+        tag_routes.validate(db,review.item(db,item["version"]),item["route"],dst)
     with locked(dst,sig,item["digest"]):
         with locked(src,item["src_sig"],item["digest"],remove=True) as original:
             with db:
@@ -77,17 +80,20 @@ def execute_one(db,op,item,action,stage,plan):
             anchor=safe(route["base"])
             if scan.identity(anchor.stat())!=route["identity"] or not dst.is_relative_to(anchor):
                 raise ValueError("标签目录发生变化")
+            tag_routes.validate(db,review.item(db,item["version"]),route,dst)
             safe(dst.parent).mkdir(parents=True,exist_ok=True)
+            route["folderIdentity"]=scan.identity(safe(dst.parent).stat())
         else:
-            for directory in plans.folders(target,action=="trash"):
-                safe(directory).mkdir(exist_ok=True)
+            safe(target/"待删除").mkdir(exist_ok=True)
     with locked(src,item["src_sig"],item["digest"]) as original:
         sig=publish(original,stage,dst,item["digest"])
         with locked(dst,sig,item["digest"]):
             with db:
                 db.execute("UPDATE operations SET dst_sig=? WHERE id=?",(json.dumps(sig),op))
+                if "route" in item:
+                    event(db,op,"verified",json.dumps(item["route"]))
                 event(db,op,"done" if action=="copy" else "ready")
-    if action in ("undo_move","trash"):
+    if action in ("undo_move","trash") or (action=="move" and plan["mode"]=="once"):
         transfer(db,op,item,src,dst,sig,parent)
 
 
@@ -98,12 +104,9 @@ def execute(db,folder,plan):
     backup=snapshots.save(db,folder,"手动备份" if action=="backup" else "文件操作前 · "+action)
     if action=="backup":
         return {"message":"备份已校验："+backup.name}
-    batch=("tags-" if "routing" in plan else "")+uuid4().hex
+    batch=("archive-" if action in ("move","copy") else "")+uuid4().hex
     entries=[]
     with db:
-        if "routing" in plan:
-            db.execute("""UPDATE review_settings SET config=json_set(config,'$.organizeTags',json(?))""",
-                       (json.dumps(plan["routing"]),))
         for item in plan["items"]:
             op=uuid4().hex
             stage=safe(item["dst"]).parent/(".organizer-"+op+".part")
@@ -128,11 +131,13 @@ def execute(db,folder,plan):
                 state=db.execute("SELECT state FROM operations WHERE id=?",(op,)).fetchone()[0]
                 event(db,op,state if state in ("ready","registered") else "error",str(exc))
     text=f"共 {len(entries)} 项，成功 {len(entries)-len(failures)} 项。"
-    if action=="move":
+    if action=="move" and plan["mode"]=="once":
+        text+="一次确认批次。请核对逐项结果，异常项请先对账。"
+    elif action=="move":
         text+="已验证的目标副本已保留。请在记录中按批次或逐张确认完成移动。"
     return {"message":text,"errors":failures,"batch":batch}
 
 
 def history(db,folder):
-    return {"records":[dict(r) for r in db.execute("SELECT * FROM operations ORDER BY rowid DESC")],
+    return {"records":[dict(r) for r in db.execute("SELECT o.*,(SELECT json_extract(detail,'$.mode') FROM operation_events         WHERE op=o.id AND state='planned' AND json_valid(detail)) mode FROM operations o ORDER BY o.rowid DESC")],
             "backups":snapshots.listing(folder)}
