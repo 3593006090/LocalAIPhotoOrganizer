@@ -38,6 +38,8 @@ def check():
                 route.abort()
             page.route("**/*",restrict)
             page.goto(server.origin+"/#"+server.token+":settings")
+            expect(page.locator("#empty button")).to_have_text("设置图片目录")
+            expect(page.locator("#detailTab")).to_be_disabled()
             roots=page.get_by_label("1. 图片目录（必填）",exact=True)
             target=page.get_by_label("2. 整理目标目录（必填）",exact=True)
             for width,height in [(1024,480),(390,640),(1360,840)]:

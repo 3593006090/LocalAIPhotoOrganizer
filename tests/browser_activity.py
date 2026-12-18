@@ -151,6 +151,20 @@ def check():
                 expect(page.locator("#elapsed")).to_be_hidden()
                 expect(page.locator("#ai")).to_be_enabled()
                 expect(task.locator("#logLines")).to_contain_text("AI 已暂停")
+                # The selection toolbar must leave room to operate the gallery above it.
+                page.set_viewport_size(dict(width=568, height=320))
+                expect(page.locator("#logLines")).to_be_visible()
+                page.click('[aria-controls="gallery"]')
+                page.click("#select")
+                expect(page.locator("#bulk")).to_be_visible()
+                page.select_option("#operation","add")
+                expect(page.locator("#value")).to_be_visible()
+                page.locator("#gallery").evaluate("node=>node.scrollTop=0")
+                page.click("#search", timeout=3000)
+                expect(page.locator("#search")).to_be_focused()
+                page.click("#singleStart", trial=True, timeout=3000)
+                page.click("#clear", timeout=3000)
+                expect(page.locator("#bulk")).to_be_hidden()
                 assert not errors,errors
                 print("Concurrent gallery + task tab OK")
             finally:

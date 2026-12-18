@@ -18,7 +18,8 @@ async function searchNow(){
   $('queryInfo').hidden=false;
   $('queryInfo').textContent='正在本地匹配图片，首次加载模型需要一点时间…';
  }
- try{await reset()}catch(err){$('queryInfo').textContent=err.message;throw err}
+ // A thumbnail may have been opened while the filename debounce was pending.
+ try{await reset({preserveFocus:!text})}catch(err){$('queryInfo').textContent=err.message;throw err}
 }
 $('resetFilters').onclick=clearFilters;
 $('find').onsubmit=event=>{event.preventDefault();searchNow()};
@@ -35,6 +36,7 @@ $('search').oninput=()=>{
 };
 function similarTo(row){
  if(!row.searchable)return toast('这张图还没有特征向量，请先运行“AI 打标签”。');
+ pane('gallery');
  clearTimeout(searchTimer);$('search').value='';referenceName=row.name;
  Object.assign(filter,{q:'',semantic:'',similar:row.version});return reset();
 }

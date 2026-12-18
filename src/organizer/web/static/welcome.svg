@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 200">
+  <rect x="18" y="48" width="304" height="114" rx="57" fill="#F0F5FF"/>
+  <path d="M72 128V71a14 14 0 0 1 14-14h32l17 15h70v65H72Z" fill="#FBBC04" transform="rotate(-16 75 118)"/>
+  <rect x="70" y="57" width="169" height="114" rx="15" fill="#FDE293" transform="rotate(-13 157 114)"/>
+  <g transform="rotate(9 189 99)">
+    <rect x="109" y="33" width="165" height="129" rx="19" fill="#D3E3FD"/>
+    <rect x="108" y="29" width="165" height="129" rx="19" fill="white"/>
+    <clipPath id="photo"><rect x="118" y="39" width="145" height="109" rx="11"/></clipPath>
+    <g clip-path="url(#photo)">
+      <rect x="118" y="39" width="145" height="109" fill="#D7E9FF"/>
+      <circle cx="222" cy="69" r="16" fill="#FBBC04"/>
+      <path d="M150 148 234 95q10-7 21 0l11 8v49Z" fill="#34A853"/>
+      <path d="m111 131 49-49q9-9 19 1l67 67H111Z" fill="#4285F4"/>
+      <path d="m150 148 57.55-36.31L244 148Z" fill="#1967D2"/>
+    </g>
+  </g>
+  <path fill="#EA4335" d="M65 110q2 16 17 18-15 2-17 18-2-16-17-18 15-2 17-18Z"/>
+  <path fill="#4285F4" d="M266 8q2 14 15 16-13 2-15 16-2-14-15-16 13-2 15-16Z"/>
+  <circle cx="288" cy="44" r="5" fill="#34A853"/>
+  <circle cx="78" cy="186" r="4" fill="#FBBC04"/>
+</svg>

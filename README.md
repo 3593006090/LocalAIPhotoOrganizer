@@ -1,4 +1,4 @@
-# 拾光 · Local AI Photo Organizer
+# <img src="src/organizer/web/static/lpo.svg" width="36" alt=""> 拾光 · Local AI Photo Organizer（LPO）
 
 在 Windows 11 上用本地 AI 整理照片、截图、插画和学习资料。拾光读取指定文件夹，给出分类和标签建议，让你在浏览器里核对，再按确认结果复制或移动文件。
 
@@ -8,13 +8,17 @@
 
 ## 快速开始
 
-### Windows 单文件版 v2.0.0
+### Windows 单文件版 v2.0.1
 
-将 **拾光-2.0.0-win-x64.exe** 放在本地可写短路径，核对同名 .sha256 校验值。双击启动，无需预装 Python。首次联网下载依赖与约 5.8 GB 基础模型，建议预留 20 GB，图库、备份和可选 4B 另计。EXE 未签名。数据与运行环境保存在同级 ShiGuang-v1。安装失败可先使用基础图库。
+将 **拾光-2.0.1-win-x64.exe** 放在本地可写短路径，核对同名 .sha256 校验值。双击启动，无需预装 Python。首次联网下载依赖与约 5.8 GB 基础模型，建议预留 20 GB，图库、备份和可选 4B 另计。EXE 未签名。数据与运行环境保存在同级 ShiGuang-v1。安装失败可先使用基础图库。
+
+**从 v2.0.0 升级**　备份并退出旧版，将新 EXE 放在旧版旁运行。首次运行会更新界面和手册，保留 SQLite v6、模型和审核结果。
 
 **从 v1.x 升级**　先备份数据库，退出旧版，独立保存旧 EXE 和完整 ShiGuang-v1。将新版放在旧 EXE 旁运行，复用已有环境与模型。进入图库时自动校验备份并升级至 SQLite v6。旧分类只可主动导入为建议。回退请用升级前独立目录，已发生的移动需要先对账。详见[中文手册](docs/中文使用手册.md)。
 
 从源码自行打包时，在带 Tcl/Tk 的标准 Python 3.14 x64、Pillow、pip、Git 和 .NET Framework 4.8 环境中运行 `.venv\Scripts\python.exe packaging\build.py`，成品位于 `dist\`。构建时可用 `--wheels 目录` 指向本地基础依赖 wheel。运行 `.venv\Scripts\python.exe tests\exe_smoke.py` 检查成品。源码 ZIP 不含构建产物。
+
+仅在修改 [SVG 图标](src/organizer/web/static/lpo.svg) 后，使用装有 Playwright 和 Edge 的开发环境运行 `.venv\Scripts\python.exe packaging\render_icon.py`，同步生成 [Windows 图标](packaging/lpo.ico)。
 
 ### 1. 准备环境（源码版）
 
@@ -38,6 +42,8 @@
 源码升级请保留 .local-index、.stage8、weights 及 .venv 的独立备份，旧版退出后再升级。不要将源码版和单文件版数据直接混用。
 
 ## 五步整理
+
+在工作台点缩略图看详情，点左上角圆圈多选。窗口较窄时，用顶栏下方的「筛选与工具」「图库」「图片详情」切换视图。界面使用本地图标和系统字体。
 
 ![工作台中的合成样本](docs/确认工作台示例.png)
 

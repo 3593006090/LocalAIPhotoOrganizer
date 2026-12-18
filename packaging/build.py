@@ -7,22 +7,11 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = Path(sys.base_prefix)
 CSC = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 CORE = {"ExifRead", "numpy", "pillow", "pillow_heif", "psutil", "rawpy"}
-
-
-def app_icon(path):
-    # Match the landscape mark in web/static/index.html.
-    icon = Image.new("RGBA", (400, 400))
-    draw = ImageDraw.Draw(icon)
-    draw.rounded_rectangle((0, 0, 399, 399), radius=120, fill="#157260")
-    draw.ellipse((220, 90, 300, 170), fill="#fad588")
-    draw.polygon([(60, 290), (160, 140), (250, 260), (300, 210), (350, 290)], fill="white")
-    icon.save(path, sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
 
 
 def add_tree(archive, folder, prefix, ignore=()):
@@ -56,7 +45,7 @@ def payload(archive, work, wheels):
     # Only tracked application files. Never recurse through the working directory.
     files = subprocess.check_output(["git", "ls-files", "-z", "--", "src/organizer"], cwd=ROOT)
     for name in files.decode("utf8").split("\0"):
-        if Path(name).suffix in {".py", ".sql", ".js", ".css", ".html", ".json"}:
+        if Path(name).suffix in {".py", ".sql", ".js", ".css", ".html", ".json", ".svg"}:
             archive.write(ROOT / name, name)
     for name in ("requirements.txt", "setup_local.py", "install_qwen4.bat", "docs/中文使用手册.md",
                  "docs/目录设置示例.png", "docs/索引与打标签.png", "docs/任务日志示例.png",
@@ -78,11 +67,11 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "拾光-2.0.0-win-x64.exe"
-        app_icon(work / "app.ico")
+        exe = "拾光-2.0.1-win-x64.exe"
+        icon = ROOT / "packaging/lpo.ico"
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
-                        "/resource:app.zip,app.zip", "/win32icon:app.ico", "/out:" + exe,
+                        "/resource:app.zip,app.zip", "/win32icon:" + str(icon), "/out:" + exe,
                         str(ROOT / "packaging/Launcher.cs")],
                        cwd=work, check=True)
         (work / exe).replace(dist / exe)

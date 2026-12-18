@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "拾光-2.0.0-win-x64.exe"
+EXE = "拾光-2.0.1-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -50,6 +50,11 @@ with Server(home / '.local-index') as server:
         conn.request('GET', '/')
         response = conn.getresponse()
         assert response.status == 200 and '拾光' in response.read().decode()
+        for name in ('lpo.svg', 'welcome.svg'):
+            conn.request('GET', '/' + name)
+            response = conn.getresponse()
+            assert response.status == 200 and response.getheader('Content-Type').startswith('image/svg+xml')
+            assert response.read().startswith(b'<svg')
         conn.close()
     finally:
         server.shutdown()
@@ -76,8 +81,11 @@ def main():
         subprocess.run([py, "-X", "utf8", "-m", "organizer", "--root", str(work / "样本"),
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
-        # Simulate the installed layout of 1.0, with a populated index.
-        (home / ".shiguang-2.0.0").unlink()
+        # A populated 2.0.0 installation needs a one-time UI refresh.
+        (home / ".shiguang-2.0.1").unlink()
+        (home / ".shiguang-2.0.0").touch()
+        mark = home / "src/organizer/web/static/lpo.svg"
+        mark.unlink()
         ui = home / "src/organizer/web/static/organize.js"
         ui.write_text("old", encoding="utf8")
         (home / "weights").mkdir()
@@ -85,6 +93,7 @@ def main():
         sentinel.write_bytes(b"unchanged")
         subprocess.run([exe, "--menu"], input=b"14\nY\n12\n", stdout=subprocess.PIPE, check=True)
         assert "预览已确认结果" in ui.read_text(encoding="utf8")
+        assert mark.read_bytes() == (ROOT / "src/organizer/web/static/lpo.svg").read_bytes()
         assert sentinel.read_bytes() == b"unchanged" and (home / ".ai-ready").exists()
         db = sqlite3.connect(home / ".local-index/index.sqlite3")
         try:

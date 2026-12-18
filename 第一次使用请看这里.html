@@ -1,13 +1,15 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>拾光 2.0 · 第一次使用</title>
+<link rel="icon" href="src/organizer/web/static/lpo.svg">
 <style>
-body{background:#f2f6f4;color:#183936;font:16px/1.8 "Microsoft YaHei",sans-serif;margin:auto;max-width:970px;padding:4vw}
-article{background:white;padding:4vw;border-radius:18px}img{width:100%;height:auto;border-radius:10px}h1,h2,a{color:#096653}
-b{color:#135b4b}aside{background:#fff2dd;padding:14px;border-radius:10px}small{letter-spacing:2px}
+body{background:#f5f8fd;color:#202124;font:16px/1.8 "Segoe UI","Microsoft YaHei UI",sans-serif;margin:auto;max-width:1120px;padding:3vw}
+article{background:white;padding:4vw;border-radius:26px}img{width:100%;height:auto;border-radius:16px}h2,a,b{color:#0b57d0}
+h1{margin:12px 0}h2{margin:32px 0 0;font-size:21px}aside{background:#fef0cd;padding:16px;border-radius:16px}
+small{display:flex;align-items:center;gap:10px;font-weight:600;color:#50565e}small img{width:34px;border-radius:0}
 </style>
 <article>
-<small>拾光 2.0.0　 /　 本机练习</small><h1>从三张副本开始</h1>
+<small><img src="src/organizer/web/static/lpo.svg" alt="">拾光 LPO 2.0.1　 /　 本机练习</small><h1>从三张副本开始</h1>
 <p>双击新版 EXE。首次需要联网安装依赖并校验模型，之后可离线运行。旧版用户请先备份并退出，保留完整旧目录副本。源码版使用 install.bat 和 start.bat。</p>
 <img src="docs/拾光使用流程.svg" alt="建立索引、分类方案、AI 识别、确认工作台、文件整理">
 <h2>1　建立索引</h2><p>先选装有三张练习副本的文件夹，再选另一个空文件夹保存结果。点「预览索引」并确认。扫描完成后可以直接浏览，原图和目标目录都不会改变。</p>
@@ -15,7 +17,8 @@ b{color:#135b4b}aside{background:#fff2dd;padding:14px;border-radius:10px}small{l
 <h2>2　分类方案</h2><p>复制五类预设并改名为「练习」。新增「旅行」，子目录填「相册/旅行」，移到首位。另加「海边」并选择「仅用于搜索」。按需要填写识别说明和排除条件，保存方案。</p>
 <h2>3　AI 识别</h2><p>点「预览打标签」，核对来源、数量、模型和候选范围后启动。任务日志会更新进度。识别有误时可在下一步纠正。</p>
 <h2>4　确认工作台</h2><p>左侧挑目录，中间点缩略图，右侧勾选标签和唯一目标。可同时勾选多项。额外建议默认不选。没有匹配时手动补选「旅行」，点「确认标签和目标」。按 E 或 P 可在逐张模式确认。试着跳过第三张。</p>
-<img src="docs/确认工作台示例.png" alt="两张合成练习图与右侧建议">
+<p>窗口较窄时，点「筛选与工具」选目录，点「图库」看图片。点缩略图打开详情，点左上角圆圈可多选。</p>
+<img src="docs/确认工作台示例.png" alt="合成风景练习图与右侧建议">
 <h2>5　文件整理</h2><p>练习时先选<b>复制</b>，预览后执行。检查「相册/旅行」中的成品，再到操作记录预览撤销，确认只移除本批副本。</p>
 <aside><b>默认移动需要两次确认。</b>首次确认仅创建并校验副本，再次确认完成移动才移除来源。主动选择「仅本批一次确认」后，校验成功会立即移除对应来源。数据库快照不包含图片。请另行备份重要原图。</aside>
 <p><a href="docs/中文使用手册.md">中文手册</a>　<a href="使用说明.md">详细练习</a></p>

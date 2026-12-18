@@ -22,6 +22,8 @@ ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢�
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+        "/lpo.svg":("lpo.svg","image/svg+xml"),
+        "/welcome.svg":("welcome.svg","image/svg+xml"),
         "/single.js":("single.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
@@ -127,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; img-src blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+        self.send_header("Content-Security-Policy","default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(payload)
 

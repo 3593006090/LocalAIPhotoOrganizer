@@ -86,7 +86,7 @@ function lockWrites(){
 async function loadWorkspace(){
  if(!taskView)return refresh();
  state=await api('config');
- $('settings').textContent=state.config.roots?'更新索引':'建立索引';
+ indexLabel(state.config);
 }
 let starting=false;
 async function startTask(route,data){

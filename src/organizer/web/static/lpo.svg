@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>拾光 LPO</title>
+  <path fill="#EA4335" d="M3 44V19A16 16 0 0 1 19 3h12a6 6 0 0 1 0 12H19a4 4 0 0 0-4 4v25Z"/>
+  <circle fill="#FBBC04" cx="51" cy="13" r="10"/>
+  <clipPath id="frame"><rect x="3" y="3" width="58" height="58" rx="16"/></clipPath>
+  <g clip-path="url(#frame)">
+    <path fill="#34A853" d="M22 61 51 32c3.7-3.7 10-1.1 10 4.2V61Z"/>
+    <path fill="#4285F4" d="M3 43 21 25a6 6 0 0 1 8.5 0L61 56.5V61H3Z"/>
+    <path fill="#1967D2" d="m22 61 21.75-21.75L61 56.5V61Z"/>
+  </g>
+</svg>

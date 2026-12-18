@@ -148,7 +148,7 @@ def main():
         db.close()
         rollback=base/"rollback"
         shutil.copytree(home,rollback/"ShiGuang-v1")
-        exe=menu(base,"2.0.0")
+        exe=menu(base,"2.0.1")
         with sqlite3.connect(dbfile) as db:
             assert db.execute("pragma user_version").fetchone()==(6,)
             assert db.execute("select name from tags").fetchone()==("保留",)

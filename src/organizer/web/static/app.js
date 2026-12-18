@@ -21,6 +21,25 @@ function el(type,text,cls){
  if(cls)node.className=cls;
  return node;
 }
+function icon(name){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ const use=document.createElementNS(svg.namespaceURI,'use');
+ svg.setAttribute('class','icon');
+ svg.setAttribute('aria-hidden','true');
+ svg.setAttribute('viewBox','0 0 24 24');
+ use.setAttribute('href','#i-'+name);
+ svg.append(use);
+ return svg;
+}
+for(const node of document.querySelectorAll('[data-icon]'))node.prepend(icon(node.dataset.icon));
+function indexLabel(config){
+ $('settings').replaceChildren(icon('index'),config.roots?'更新索引':'建立索引');
+}
+function pane(id){
+ $('layout').dataset.pane=id;
+ for(const b of $('panes').children)b.setAttribute('aria-pressed',String(b.getAttribute('aria-controls')===id));
+}
+for(const b of $('panes').children)b.onclick=()=>pane(b.getAttribute('aria-controls'));
 function button(label,fn,cls){
  const b=el('button',label,cls);b.onclick=fn;return b;
 }
@@ -44,6 +63,7 @@ async function api(route,data={}){
 function modal(title){
  $('heading').textContent=title;$('body').replaceChildren();
  if(!$('modal').open)$('modal').showModal();
+ $('modal').scrollTop=0;
  return $('body');
 }
 $('close').onclick=()=>$('modal').close();
@@ -83,12 +103,18 @@ function photo(id,priority=false){
 }
 function nav(id,field,items){
  const group=$(id);group.replaceChildren();
+ const symbols={'':'gallery',pending:'clock',confirmed:'done',hidden:'hidden'};
  for(const [key,name,count] of items){
-  const b=button(name,()=>{filter[field]=key;reset()},filter[field]===key?'active':'');
-  b.append(el('span',count));group.append(b);
+  const b=button(null,()=>{filter[field]=key;pane('gallery');reset()});
+  b.setAttribute('aria-pressed',String((filter[field]||'')===key));
+  b.append(icon(id==='statuses'?symbols[key]:'folder'),el('span',name),el('span',count,'count'));group.append(b);
  }
 }
-function reset(){filter.page=0;focus=null;selected.clear();return refresh()}
+function reset({preserveFocus=false}={}){
+ filter.page=0;
+ if(!preserveFocus)focus=null;
+ return refresh();
+}
 // Keep one in-flight read and only the latest pending interaction per route.
 function latestRead(route){
  let active=null;
@@ -109,6 +135,9 @@ function releasePhotos(visible){
 }
 function failedPage(){
  // Do not leave the previous page selectable under a different filter.
+ $('layout').classList.remove('fresh');
+ $('detailTab').disabled=true;
+ pane('gallery');
  detailSerial++;focus=null;
  selected.clear();
  if(state)state={...state,items:[],total:0};
@@ -144,9 +173,9 @@ async function refresh(){
  state=r;filter.page=r.page;
  $('reviewProgress').max=Math.max(1,r.statuses.visible);
  $('reviewProgress').value=r.statuses.confirmed;
- $('guidance').textContent=!r.statuses.visible?'第一步 · 选择来源和整理结果目录，建立本地索引':
- r.statuses.confirmed?'已确认 '+r.statuses.confirmed+' / '+r.statuses.visible+' 张 · 可随时预览整理，审核不会移动原图':
- Object.keys(r.schemes).length?'第四步 · 按目录核对建议，或进入逐张审核。确认后再整理。':'索引已就绪 · 选择分类方案开始识别，也可在详情中手动添加标签。';
+ $('progressText').textContent=r.statuses.confirmed+' / '+r.statuses.visible;
+ $('guidance').textContent=r.statuses.confirmed?'已确认的图片可在「文件整理」中预览。审核不会移动原图。':
+ Object.keys(r.schemes).length?'按目录核对建议，或进入逐张审核。审核不会移动原图。':'选择分类方案开始识别，也可在详情中手动添加标签。';
  updateSearchInfo();
  const s=r.statuses,n=s.visible;
  for(const x of r.items)if(drafts.has(x.version)&&drafts.get(x.version).stamp!==x.stamp)drafts.delete(x.version);
@@ -158,40 +187,54 @@ async function refresh(){
  options($('filter'),r.tags,'全部标签');$('filter').value=filter.tag;
  $('total').textContent='共 '+r.total+' 张';$('page').textContent=(r.page+1)+' / '+Math.max(1,Math.ceil(r.total/r.pageSize));
  $('prev').disabled=!r.page;$('next').disabled=(r.page+1)*r.pageSize>=r.total;
- $('settings').textContent=r.config.roots?'更新索引':'建立索引';
+ indexLabel(r.config);
  const grid=$('grid');grid.replaceChildren();
- if(!r.items.some(x=>x.version===focus))focus=r.items[0]?.version;
+ if(!r.items.some(x=>x.version===focus)){
+  // Never leave a narrow detail view open on an unrelated replacement image.
+  if($('layout').dataset.pane==='detail')pane('gallery');
+  focus=r.items[0]?.version;
+ }
  const visible=new Map(r.items.filter(x=>x.status!=='excluded').map(x=>[x.version,x.sha256]));
  releasePhotos(visible);
  const cards=document.createDocumentFragment();let group=null;
  for(const row of r.items){
   if(filter.grouped&&!filter.folder&&!filter.semantic&&!filter.similar&&group!==row.group){
    group=row.group;
-   const label=button(folderName(group)+'  ·  '+(r.groups[group]||0)+' 张',()=>{filter.folder=row.group;reset()},'directory');
+   const label=button(null,()=>{filter.folder=row.group;reset()},'directory');
+   label.append(icon('folder'),el('span',folderName(group)),el('small',(r.groups[group]||0)+' 张'));
    label.hidden=filter.status==='hidden';cards.append(label);
   }
   const id=row.version,card=el('article',null,'card'),box=el('input');
   card.dataset.id=id;card.tabIndex=0;box.type='checkbox';box.setAttribute('aria-label','选择 '+row.name);
   box.onclick=e=>e.stopPropagation();
   box.onchange=()=>{if(loadingPage||state!==r)return;if(box.checked)selected.add(id);else selected.delete(id);bulk()};
-  card.onclick=()=>show(id);card.onkeydown=e=>{if(e.key==='Enter')show(id)};
-  card.append(row.status==='excluded'?el('p','已排除'):photo(id,id===focus),box,el('p',row.name),el('small',(row.folder||'待补选')+' · '+phases[row.phase]+(row.conflict?' · 冲突':row.low?' · 低把握':'')));cards.append(card);
+  card.onclick=()=>{pane('detail');show(id)};
+  card.onkeydown=e=>{if(e.key==='Enter'&&e.target===card)card.click()};
+  const caption=el('p',row.name);
+  caption.title=row.name;
+  const meta=el('small',(row.folder?row.folder+' · ':'')+phases[row.phase]+(row.conflict?' · 冲突':row.low?' · 低把握':''),'phase');
+  meta.title=meta.textContent;
+  meta.dataset.state=row.conflict||row.low?'warning':row.phase;
+  card.append(row.status==='excluded'?el('div','已排除','excluded'):photo(id,id===focus),box,caption,meta);cards.append(card);
   if(row.score!=null)card.append(el('small','相似度 '+row.score.toFixed(3),'match'));
   if(filter.fromDate||filter.toDate)card.append(el('small',row.day+' · '+row.dateSource));
  }
  grid.append(cards);
  const empty=$('empty');empty.hidden=!!r.items.length;
+ $('detailTab').disabled=!r.items.length;
  const start=!n&&!s.ignored&&!s.excluded;
+ $('layout').classList.toggle('fresh',start&&!s.trash);
  if(start&&s.trash){
   empty.replaceChildren(el('h2','图库中的图片已移至待删除'),el('p','可在文件整理记录中撤销移动。'),
    button('查看整理记录',()=>organizePanel(),'primary'));
  }else empty.replaceChildren(el('h2',start?'从一个图片目录开始':'没有符合条件的图片'),
- el('p',start?'先建立索引即可浏览图片。需要识别时，先设置分类方案。':'试试其他筛选条件。'),
+ el('p',start?'建立索引后即可浏览和标注，不会移动原图。':'试试其他筛选条件。'),
  button(start?'设置图片目录':'清除筛选',start?settings:clearFilters,'primary'));
  bulk();lockWrites();await show(focus);
 }
 function clearFilters(){
  clearTimeout(searchTimer);
+ pane('gallery');
  Object.assign(filter,{folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
@@ -218,7 +261,7 @@ function section(parent,name){
 async function show(id){
  focus=id;const ticket=++detailSerial;
  for(const c of $('grid').querySelectorAll('.card'))c.classList.toggle('focus',Number(c.dataset.id)===id);
- const d=$('detail');d.replaceChildren(el('h2','图片详情'));
+ const d=$('detail');d.replaceChildren(el('h2','图片详情'));d.scrollTop=0;
  if(!id){d.append(el('p','选择图片查看分类和审核记录','blank'));return}
  const item=state.items.find(x=>x.version===id);
  const preview=item&&!['excluded','ignored'].includes(item.status)?photo(id,true):null;
@@ -239,8 +282,12 @@ async function show(id){
  }
  if(!preview)d.append(el('h3',row.name),photo(id,true));
  else d.querySelector('h3').textContent=row.name;
- d.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+reviewStatus(row)),
- el('p',row.dateSource+' · '+(row.day||'未知')),button('查找相似图片',()=>similarTo(row),'similar') );
+ const metadata=el('div',null,'metadata');
+ const similar=button('查找相似图片',()=>similarTo(row),'similar');
+ similar.prepend(icon('search'));
+ metadata.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+reviewStatus(row)),
+ el('p',row.dateSource+' · '+(row.day||'未知')),similar);
+ d.append(metadata);
  boardDetail(d,row);
  const heading=el('div',null,'tag-heading');
  heading.append(el('h3','当前标签'),button('＋ 自定义标签',()=>customTags([id]),'quick-tags'));

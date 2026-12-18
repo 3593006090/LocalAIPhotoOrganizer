@@ -12,6 +12,58 @@ from organizer.web import review
 from organizer.web.server import Server
 
 
+def responsive_board(page):
+    expect(page.locator('link[rel=icon]')).to_have_attribute("href", "/lpo.svg")
+    assert page.locator("header img").evaluate("img=>img.complete && img.naturalWidth>0")
+    for width, height in [(320, 600), (390, 760), (860, 680), (861, 650), (1050, 700), (1280, 800)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        assert page.evaluate("""() => [...document.querySelectorAll(
+            'html,body,header,#panes,#layout,main,nav,aside,#activity'
+        )].every(node=>node.scrollWidth<=node.clientWidth+1)"""), width
+        if width > 860:
+            expect(page.locator("#panes")).to_be_hidden()
+            expect(page.locator("#detail")).to_be_visible()
+            continue
+        expect(page.locator("#detail")).to_be_hidden()
+        page.locator(".card input").first.check()
+        expect(page.locator("#bulk")).to_be_visible()
+        page.click("#clear")
+        page.locator(".card").last.click()
+        expect(page.locator("#detail")).to_be_visible()
+        expect(page.locator("#detail h3").first).to_have_text(page.locator(".card p").last.text_content())
+        page.click('[aria-controls="filters"]')
+        expect(page.locator("#filters")).to_be_visible()
+        page.locator("#statuses button").first.click()
+        expect(page.locator("#gallery")).to_be_visible()
+        page.fill("#search", "no-such-item")
+        expect(page.locator("#detailTab")).to_be_disabled()
+        expect(page.locator("#empty")).to_be_visible()
+        page.click("#resetFilters")
+        expect(page.locator(".card")).to_have_count(2)
+        expect(page.locator("#detailTab")).to_be_enabled()
+        if width == 390:
+            # Type and open a thumbnail in the same turn, before the 300 ms lookup.
+            for query, matched in [(".png", True), (page.locator(".card p").first.inner_text(), False)]:
+                card = page.locator(".card").last.element_handle()
+                name = card.query_selector("p").inner_text()
+                card.evaluate("""(card, value) => {
+                    const search = document.getElementById('search');
+                    search.value = value;
+                    search.dispatchEvent(new Event('input'));
+                    card.click();
+                }""", query)
+                page.wait_for_function("card => !card.isConnected", arg=card)
+                if matched:
+                    expect(page.locator("#detail")).to_be_visible()
+                    expect(page.locator("#detail h3").first).to_have_text(name)
+                    page.click('[aria-controls="gallery"]')
+                else:
+                    expect(page.locator("#detail")).to_be_hidden()
+                    expect(page.locator("#gallery")).to_be_visible()
+            page.click("#resetFilters")
+            expect(page.locator(".card")).to_have_count(2)
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(dir=root) as work:
@@ -52,9 +104,7 @@ def main():
                 expect(page.locator(".card")).to_have_count(2)
                 expect(page.locator(".steps button")).to_have_count(5)
                 expect(page.locator("#detail .destination")).to_have_value("海边")
-                for width,height in [(390,760),(1050,700),(1280,800)]:
-                    page.set_viewport_size(dict(width=width,height=height))
-                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                responsive_board(page)
                 if __import__("os").environ.get("V2_CAPTURE"):
                     page.screenshot(path=str(root/"tmp-v2/board.png"))
                 def click(label):
