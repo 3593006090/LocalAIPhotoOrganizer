@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "拾光-2.0.1-win-x64.exe"
+EXE = "拾光-2.0.2-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -81,9 +81,9 @@ def main():
         subprocess.run([py, "-X", "utf8", "-m", "organizer", "--root", str(work / "样本"),
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
-        # A populated 2.0.0 installation needs a one-time UI refresh.
-        (home / ".shiguang-2.0.1").unlink()
-        (home / ".shiguang-2.0.0").touch()
+        # A populated 2.0.1 installation needs a one-time UI refresh.
+        (home / ".shiguang-2.0.2").unlink()
+        (home / ".shiguang-2.0.1").touch()
         mark = home / "src/organizer/web/static/lpo.svg"
         mark.unlink()
         ui = home / "src/organizer/web/static/organize.js"

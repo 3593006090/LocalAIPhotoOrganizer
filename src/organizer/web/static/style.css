@@ -60,7 +60,6 @@ input[type=checkbox] {width:17px;height:17px;flex:none;margin:0}
 /* Application bar */
 header {padding:14px clamp(14px,1.8vw,32px);gap:6px}
 header strong {font-size:23px;font-weight:600;white-space:nowrap}
-header small {font-size:16px;letter-spacing:.04em;font-weight:500;margin-left:-4px}
 header button,.toolbar button,.gallery-title button:not(.primary),#panes button,nav button,.task-bar button,#close {
   background:transparent;color:#444746;border-color:transparent;
 }
@@ -320,7 +319,6 @@ body:not(.tasks-only) #activity:has(.log-row:only-child) :is(#logLines,#follow,#
 @media(max-width:1180px) {
   :root {--pad:14px}
   header {padding:12px}
-  header small {display:none}
   header button,.steps button {padding:8px;font-size:13px}
   #layout,#layout:has(#empty:not([hidden])) {gap:8px;padding-inline:2px 8px;grid-template-columns:182px minmax(0,1fr) 274px}
   #layout:has(#empty:not([hidden])) main {grid-column:2/-1}

@@ -141,6 +141,7 @@ def check():
                     task=new.value
                     expect(task.locator("#layout")).to_be_hidden()
                     expect(task.locator("#job")).to_contain_text("21 张")
+                    expect(task.locator("header strong")).to_have_text("LPO")
                     task.reload()
                     expect(task.locator("#layout")).to_be_hidden()
                     task.click("#pause")
