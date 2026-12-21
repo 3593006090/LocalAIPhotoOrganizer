@@ -8,7 +8,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-NAME = "返回拾光图库.url"
+NAME = "返回LPO图库.url"
 HEADER = "[InternetShortcut]\r\nURL="
 ADDRESS = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/#[A-Za-z0-9_-]{43}(?::[a-z]+)?")
 
@@ -50,7 +50,7 @@ def shortcut(url, root=ROOT):
     except (OSError, ValueError):
         print("未能更新图库快捷方式，请使用启动窗口中的地址。")
     else:
-        print("浏览器关闭后，可双击项目文件夹里的「返回拾光图库.url」。请勿分享此文件。")
+        print("浏览器关闭后，可双击项目文件夹里的「返回LPO图库.url」。请勿分享此文件。")
     try:
         yield
     finally:
@@ -79,7 +79,7 @@ def main():
     path = ROOT / NAME
     url = read_link(path)
     if not active(url):
-        print("若拾光未运行，请关闭此窗口并双击 start.bat。")
+        print("若LPO未运行，请关闭此窗口并双击 start.bat。")
         print("若旧版仍在运行，请从原黑色窗口复制完整本机会话地址。仅在本机粘贴，请勿分享。")
         url = input("粘贴地址并按回车（直接回车退出）：").strip()
         if not url:
@@ -88,7 +88,7 @@ def main():
             raise ValueError("无法连接此会话，请核对完整地址和启动窗口。")
         save_link(path, url)
     if not webbrowser.open(url):
-        raise ValueError("浏览器未打开，请双击「返回拾光图库.url」。")
+        raise ValueError("浏览器未打开，请双击「返回LPO图库.url」。")
 
 
 if __name__ == "__main__":

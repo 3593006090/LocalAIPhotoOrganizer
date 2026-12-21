@@ -75,7 +75,7 @@ def write(db,run,folder,config):
         scheme=config["scheme"]
         out.write("""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline'">
-<title>拾光 · 方案报告</title><style>body{font:15px/1.6 Microsoft YaHei,sans-serif;color:#173934;margin:3vw}
+<title>LPO · 方案报告</title><style>body{font:15px/1.6 Microsoft YaHei,sans-serif;color:#173934;margin:3vw}
 table{border-collapse:collapse;width:100%}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left;overflow-wrap:anywhere}
 th{background:#ecf6ef}a{color:#157260}</style>""")
         out.write(f'<h1>{escape(scheme["name"])} v{scheme["revision"]} · 任务 #{run}</h1>')

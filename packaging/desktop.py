@@ -35,7 +35,7 @@ if ($s.Status -ne 'Valid' -or $s.SignerCertificate.GetNameInfo('SimpleName',$fal
                         "-NonInteractive", "-Command", verify], cwd=temp, check=True)
         result = subprocess.run([exe, "/install", "/norestart"], cwd=temp)
         if result.returncode == 3010:
-            raise RuntimeError("运行库安装完成，请重启电脑后再打开拾光")
+            raise RuntimeError("运行库安装完成，请重启电脑后再打开LPO")
         result.check_returncode()
 
 
@@ -82,7 +82,7 @@ def main():
             url = reopen.read_link(HOME / reopen.NAME)
             if reopen.active(url) and webbrowser.open(url):
                 return 0
-            print("拾光正在启动或安装，请查看原窗口。")
+            print("LPO正在启动或安装，请查看原窗口。")
             return 1
         return launch(sys.argv[1] if len(sys.argv) > 1 else "")
 

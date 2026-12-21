@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "拾光-2.0.2-win-x64.exe"
+EXE = "LPO-2.0.2-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -49,7 +49,7 @@ with Server(home / '.local-index') as server:
         conn = http.client.HTTPConnection(server.host, timeout=5)
         conn.request('GET', '/')
         response = conn.getresponse()
-        assert response.status == 200 and '拾光' in response.read().decode()
+        assert response.status == 200 and 'LPO' in response.read().decode()
         for name in ('lpo.svg', 'welcome.svg'):
             conn.request('GET', '/' + name)
             response = conn.getresponse()

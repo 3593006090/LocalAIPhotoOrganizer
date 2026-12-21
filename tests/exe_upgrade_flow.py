@@ -14,9 +14,12 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 def menu(base,version):
-    name=f"拾光-{version}-win-x64.exe"
+    name=f"LPO-{version}-win-x64.exe"
     exe=base/name
-    shutil.copyfile(ROOT/"dist"/name,exe)
+    source=ROOT/"dist"/name
+    if version=="1.1.0" and not source.exists():
+        source,=(ROOT/"dist").glob("*-1.1.0-win-x64.exe")
+    shutil.copyfile(source,exe)
     subprocess.run([exe,"--menu"],cwd=base,input=b"14\nY\n12\n",capture_output=True,check=True,timeout=150)
     return exe
 

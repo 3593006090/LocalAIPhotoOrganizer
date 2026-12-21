@@ -19,7 +19,7 @@ def tag_settings(db,data):
 
 def ai_tasks(db,data):
     if os.environ.get("SHIGUANG_BASIC")=="1":
-        raise ValueError("AI 尚未安装完成。请退出拾光，联网后重新双击 EXE 自动补齐。")
+        raise ValueError("AI 尚未安装完成。请退出LPO，联网后重新双击 EXE 自动补齐。")
     model,use_custom,omit=tag_settings(db,data)
     ready=download.large_ready()
     if not ready and model=="qwen4":

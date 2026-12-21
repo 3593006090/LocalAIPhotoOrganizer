@@ -49,7 +49,7 @@ def payload(archive, work, wheels):
             archive.write(ROOT / name, name)
     for name in ("requirements.txt", "setup_local.py", "install_qwen4.bat", "docs/中文使用手册.md",
                  "docs/目录设置示例.png", "docs/索引与打标签.png", "docs/任务日志示例.png",
-                 "docs/拾光使用流程.svg", "docs/确认工作台示例.png",
+                 "docs/LPO使用流程.svg", "docs/确认工作台示例.png",
                  "使用说明.md", "第一次使用请看这里.html"):
         archive.write(ROOT / name, name)
     archive.write(ROOT / "packaging/desktop.py", "desktop.py")
@@ -67,7 +67,7 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "拾光-2.0.2-win-x64.exe"
+        exe = "LPO-2.0.2-win-x64.exe"
         icon = ROOT / "packaging/lpo.ico"
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",

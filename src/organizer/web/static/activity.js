@@ -158,7 +158,7 @@ async function poll(){
 window.addEventListener('DOMContentLoaded',()=>{
  if(taskView){
   document.body.classList.add('tasks-only');
-  document.title='拾光 · 任务中心';
+  document.title='LPO · 任务中心';
   $('workspace').textContent='打开图库 ↗';
   $('reports').before($('duplicates'));
   $('collapseLog').hidden=true;

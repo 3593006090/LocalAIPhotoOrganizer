@@ -20,7 +20,7 @@ class BlindReview:
         self.votes=labels.records(answers)
         self.keys=list(items)
         self.pos=next((i for i,k in enumerate(self.keys) if k not in self.votes),0)
-        root.title("拾光 · 本机盲评")
+        root.title("LPO · 本机盲评")
         self.title=ttk.Label(root,font=("Microsoft YaHei",14))
         self.title.pack(pady=8)
         self.picture=ttk.Label(root)

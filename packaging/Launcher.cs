@@ -5,8 +5,8 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 
-[assembly: AssemblyTitle("拾光 · 本地图片整理")]
-[assembly: AssemblyProduct("拾光")]
+[assembly: AssemblyTitle("LPO · 本地图片整理")]
+[assembly: AssemblyProduct("LPO")]
 [assembly: AssemblyVersion("2.0.2.0")]
 
 class Launcher
@@ -16,7 +16,7 @@ class Launcher
     static void Upgrade(string home)
     {
         // 2.0 reuses the 1.x runtime. Refresh only embedded application files.
-        Console.WriteLine("正在更新拾光程序和手册。若旧版仍在运行，请退出后重试。");
+        Console.WriteLine("正在更新LPO程序和手册。若旧版仍在运行，请退出后重试。");
         using (FileStream gate = File.Open(Path.Combine(home, ".running"), FileMode.OpenOrCreate,
                                            FileAccess.ReadWrite, FileShare.None))
         using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.zip"))
@@ -69,7 +69,7 @@ class Launcher
         if (args.Length > 1 || Array.IndexOf(new[] {"", "--basic", "--menu", "--install-only", "--check"}, mode) < 0)
             throw new ArgumentException("可用参数 --basic、--menu、--install-only、--check");
         string home = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShiGuang-v1");
-        Console.WriteLine("拾光 2.0.2  |  本地图片整理");
+        Console.WriteLine("LPO 2.0.2  |  本地图片整理");
         Console.WriteLine("数据目录  " + home);
         if (home.StartsWith(@"\\") || home.Length > 90)
             throw new IOException("请将 EXE 放到路径较短、可写的本地文件夹中。");
