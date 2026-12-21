@@ -222,7 +222,10 @@ class RuleTests(unittest.TestCase):
         model.torch=MagicMock()
         result=model.infer([([1],True),([2],False)],"group","cuda")
         self.assertEqual(result,[["03","Y"],["01","N"]])
-        chats=model.processor.apply_chat_template.call_args.args[0]
+        call=model.processor.apply_chat_template.call_args
+        self.assertNotIn("padding",call.kwargs)
+        self.assertTrue(call.kwargs["processor_kwargs"]["padding"])
+        chats=call.args[0]
         self.assertEqual([chat[0]["content"][0]["image"] for chat in chats],[1,2])
         self.assertIn(rules.BOUNDARY,chats[0][0]["content"][1]["text"])
         self.assertNotIn(rules.BOUNDARY,chats[1][0]["content"][1]["text"])

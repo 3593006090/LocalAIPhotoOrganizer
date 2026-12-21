@@ -98,7 +98,7 @@ class Models:
             question=BOUNDARY+"\n"+prompt if boundary else prompt
             content.append({"type":"text","text":question})
             conversations.append([{"role":"user","content":content}])
-        data=self.processor.apply_chat_template(conversations,padding=True,
+        data=self.processor.apply_chat_template(conversations,processor_kwargs={"padding":True},
             tokenize=True,add_generation_prompt=True,return_dict=True,return_tensors="pt").to(device)
         output=self.model.generate(**data,max_new_tokens=limit,do_sample=False)
         return self.processor.batch_decode(output[:,data.input_ids.shape[1]:],skip_special_tokens=True)
