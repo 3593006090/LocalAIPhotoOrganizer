@@ -4,7 +4,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
-from .. import scan, storage, schemes
+from .. import scan, storage, schemes, runtime
 from ..web import review
 from . import repository as repo
 from .engine import execute
@@ -28,6 +28,7 @@ def main():
     if not path.is_file():
         parser.error("请先建立扫描索引")
     preview=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
+    preview.execute("PRAGMA temp_store=MEMORY")
     preview.row_factory=sqlite3.Row
     try:
         scope=repo.select_task(preview,args.task)
@@ -47,6 +48,7 @@ def main():
         preview.close()
     if not args.confirm or not count:
         return
+    print("本次临时文件和 AI 缓存目录", runtime.configure(folder))
     with storage.database(folder) as db:
         if scope!=repo.select_task(db,args.task) or count!=repo.image_count(db,args.task):
             raise ValueError("扫描范围发生变化，请重新预览")

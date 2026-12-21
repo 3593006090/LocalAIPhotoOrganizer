@@ -3,6 +3,7 @@ from pathlib import Path
 from ..scan import local
 from .server import Server
 from .reopen import shortcut
+from .. import runtime
 
 
 def main(page=None):
@@ -12,6 +13,7 @@ def main(page=None):
     print("不会自动扫描、移动或删除图片。保持此窗口开启。")
     if page is None and input("按回车启动，输入其他内容退出：").strip():
         return
+    print("本次临时文件和 AI 缓存目录", runtime.configure(folder))
     with Server(folder) as server:
         url=server.origin+"/#"+server.token+(":"+page if page else "")
         print("若浏览器未打开，请使用此本机会话地址",url)

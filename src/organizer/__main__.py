@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import scan, storage
+from . import scan, storage, runtime
 
 
 def summary(report):
@@ -62,6 +62,7 @@ def main():
     if not args.confirm:
         print("未执行。核对后增加 --confirm，扫描时 Ctrl+C 暂停。")
         return
+    runtime.configure(folder)
     with storage.database(folder) as db:
         if args.cancel is not None:
             value = storage.cancel(db,args.cancel)
