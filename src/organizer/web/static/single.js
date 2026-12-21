@@ -1,7 +1,9 @@
 'use strict';
 
 // Keep the filter order fixed, even when a decision removes an item from it.
-$('singleStart').onclick=async()=>{
+$('singleStart').onclick=()=>startSingle(false);
+$('immersiveStart').onclick=()=>startSingle(true);
+async function startSingle(immersive){
  if(busy||starting||loadingPage||!focus||$('single'))return;
  clearTimeout(searchTimer);
  const origin=state,first=focus,scope={...filter};
@@ -9,6 +11,10 @@ $('singleStart').onclick=async()=>{
  document.body.append(dialog);
  const picture=$('singlePicture'),auto=$('singleAuto'),size=$('singleBatch');
  const local=new Map();
+ const quick=immersive?immersiveReview(dialog,origin.tags,entry=>{
+  local.set(entry.version,entry);
+  decide(true);
+ }):null;
  const cache=new Map(),pending=new Map(),writing=new Set(),moved=new Set(),filteredOut=new Set();
  let ids=[],index=-1,revision=origin.revision,current=null,dirty=false;
  let generation=0,limit=10,sessionKey=null,flight=null,problem='',closing=false;
@@ -33,6 +39,11 @@ $('singleStart').onclick=async()=>{
   const disabled=locked||marked||current.board.state!=='pending';
   $('singleAll').disabled=$('singleYes').disabled=$('singleNo').disabled=$('singleSkip').disabled=disabled;
   $('singleEditor').inert=!!disabled;
+  if(quick){
+   const value=local.get(current?.version);
+   $('singleYes').disabled=disabled||quick.correcting||!value?.target||!value.selected.includes(value.target);
+   $('singleSkip').disabled=disabled||quick.correcting;
+  }
   const counter=$('singlePending');
   counter.textContent=(problem?problem+' · ':'')+(flight?'保存中 · ':'')+'待保存 '+pending.size+' / '+limit+' 张';
   counter.classList.toggle('error',!!problem);
@@ -40,8 +51,14 @@ $('singleStart').onclick=async()=>{
  function renderTags(){
   if(!current)return;
   const row=current,id=row.version;
-  const value=local.get(id)||structuredClone(drafts.get(id)||initial(row));
+  const value=local.get(id)||structuredClone((!quick&&drafts.get(id))||initial(row));
   local.set(id,value);
+  if(quick){
+   $('singleStatus').textContent=row.width+' × '+row.height;
+   quick.render(row,value,pending.get(id)?.action,index,ids.length);
+   controls();
+   return;
+  }
   editor($('singleEditor'),row,value,entry=>{
    local.set(id,entry);drafts.set(id,structuredClone(entry));
    message('请按 E 或 P 确认标签和目标');
@@ -106,7 +123,7 @@ $('singleStart').onclick=async()=>{
   picture.replaceChildren(item.img);
   $('singleName').textContent=current.name;
   renderTags();
-  message(note||'E / P 确认目标 · Q 否认所选建议 · Delete 暂存待删除');
+  message(note||(quick?'空格确认 · Q 改选':'E / P 确认目标 · Q 否认所选建议 · Delete 暂存待删除'));
   for(const next of ids.slice(index+1,index+3))prepare(next);
  }
  function confirmMoves(plan){
@@ -130,6 +147,22 @@ $('singleStart').onclick=async()=>{
     const id=entry.version;
     drafts.delete(id);local.delete(id);
     if(scope.status==='pending'&&entry.action!=='deny')filteredOut.add(id);
+    if(quick){
+     // The whole batch is already committed. Don't queue another detail request
+     // per decision, or retry a committed write after a preview failure.
+     pending.delete(id);
+     const cached=cache.get(id)?.row;
+     if(cached){
+      const b=cached.board;
+      b.state=entry.action==='skip'?'skipped':'confirmed';
+      if(b.state==='confirmed'){
+       b.selected=entry.selected;b.target=entry.target;
+       b.labels.push(...entry.add);
+       b.destination=b.labels.find(t=>t.name===entry.target)?.path;
+      }
+     }
+     continue;
+    }
     if(cache.has(id)){
      const cached=cache.get(id);
      const detail=await api('detail',{version:id});
@@ -173,6 +206,7 @@ $('singleStart').onclick=async()=>{
  }
  // A single writer owns the revision. Continue displaying and judging other
  // images while the server validates originals and commits this batch.
+ let drain=false;
  function flush(){
   if(flight||!pending.size)return flight;
   const entries=[...pending.values()].slice(0,limit);
@@ -183,7 +217,8 @@ $('singleStart').onclick=async()=>{
   }).finally(()=>{
    writing.clear();flight=null;
    if(current&&entries.some(x=>x.version===current.version))renderTags();else controls();
-   if(!problem&&!closing&&pending.size>=limit)flush();
+   if(problem||!pending.size)drain=false;
+   if(!problem&&!closing&&(pending.size>=limit||drain))flush();
   });
   controls();
   return flight;
@@ -199,6 +234,11 @@ $('singleStart').onclick=async()=>{
   if(!current||closing||writing.has(current.version))return;
   const {version,board:b}=current;
   if(pending.get(version)?.trash||b.state!=='pending'){message(phases[b.state]);return}
+  if(quick&&!yes){
+   if(quick.correcting){renderTags();message('已取消改选')}
+   else{quick.correct(current);message('保留已有人工标签，新标签不会改动原方案')}
+   return;
+  }
   const entry=structuredClone(local.get(version));
   if(yes&&!entry.target){message('请先补选标签并确认唯一目标，或跳过',true);return}
   if(!yes){
@@ -222,7 +262,7 @@ $('singleStart').onclick=async()=>{
   const n=Number(size.value);
   if(!Number.isInteger(n)||n<1||n>100){size.value=limit;message('保存间隔为 1 至 100 张',true);return}
   const value=auto.checked;
-  preferences=api('review/options',{autoNext:value,batchSize:n}).then(()=>{
+  preferences=api('review/options',{autoNext:value,batchSize:n,immersive}).then(()=>{
    limit=n;message((value?'已开启':'已关闭')+'自动下一张 · 每 '+n+' 张保存');
    if(!problem&&pending.size>=limit)flush();
   }).catch(error=>{size.value=limit;auto.checked=savedAuto;message(error.message,true)})
@@ -238,7 +278,10 @@ $('singleStart').onclick=async()=>{
   if(!draft.target)draft.target=current.board.labels.find(t=>t.path&&draft.selected.includes(t.name))?.name;
   renderTags();
  };
- $('singleSave').onclick=flush;
+ $('singleSave').onclick=()=>{drain=true;flush()};
+ if(quick)size.addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();size.blur()}
+ });
  $('singleDiscard').onclick=()=>{
   if(!flight&&confirm('放弃本轮尚未保存的判定并退出？已经保存的批次不会撤销。')){
    pending.clear();dialog.close();
@@ -261,12 +304,37 @@ $('singleStart').onclick=async()=>{
  $('singleNo').onclick=()=>decide(false);
  $('singleTrash').onclick=trash;
  $('singleClose').onclick=finish;
- dialog.oncancel=e=>{e.preventDefault();finish()};
+ dialog.oncancel=e=>{
+  e.preventDefault();
+  if(quick?.correcting){renderTags();message('已取消改选');return}
+  finish();
+ };
  // Disabling the focused button during a save can move focus to document.body.
  function shortcutKey(e){
-  if(!dialog.open||previewOpen||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
+  if(!dialog.open||previewOpen||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||e.shiftKey)return;
+  if(quick&&e.ctrlKey&&e.key.toLowerCase()==='s'){
+   e.preventDefault();
+   if(!e.repeat&&!closing){
+    if(flight)drain=true;
+    else $('singleSave').click();
+   }
+   return;
+  }
+  if(e.ctrlKey||
      e.target.matches('input,select,textarea'))return;
   const key=e.key.toLowerCase();
+  if(quick){
+   if(quick.correcting){
+    if(!e.repeat&&!closing&&current&&quick.key(e))e.preventDefault();
+    return;
+   }
+   if(key==='delete')return;
+   if([' ','e','p','q'].includes(key)){
+    e.preventDefault();
+    if(!e.repeat&&!closing&&current)$(key==='q'?'singleNo':'singleYes').click();
+    return;
+   }
+  }
   if(!['p','e','q','delete','arrowleft','arrowright'].includes(key))return;
   e.preventDefault();
   if(e.repeat||closing)return;
@@ -287,20 +355,25 @@ $('singleStart').onclick=async()=>{
   // A reviewed item may no longer belong to the live status/category filter.
   let position=index;
   for(let i=0;i<index;i++)if(filteredOut.has(ids[i]))position--;
-  filter.page=Math.max(0,Math.floor(position/scope.pageSize));
+  if(!quick||scope.status==='pending')filter.page=Math.max(0,Math.floor(position/scope.pageSize));
   if(dirty||filter.page!==origin.page)await refresh();
   else await show(focus);
   $('grid').querySelector('.focus')?.scrollIntoView({block:'nearest'});
  };
  controls();
  dialog.showModal();
+ if(quick)dialog.focus();
  try{
-  const queue=await api('list',{...scope,reviewQueue:true});
+  const queue=await api('list',{...scope,status:quick?'pending':scope.status,reviewQueue:true});
   if(!dialog.open)return;
-  if(queue.revision!==revision||!queue.ids.includes(first))throw Error('图库已变化，请退出并刷新');
-  ids=queue.ids;auto.checked=savedAuto=queue.autoNext;size.value=limit=queue.batchSize;
-  await display(ids.indexOf(first));
+  if(queue.revision!==revision||(!quick&&!queue.ids.includes(first)))throw Error('图库已变化，请退出并刷新');
+  if(!queue.ids.length)throw Error('当前筛选范围内没有待确认图片');
+  ids=queue.ids;
+  quick?.setRoles(queue.roleTags);
+  auto.checked=savedAuto=quick?true:queue.autoNext;
+  size.value=limit=quick?queue.immersiveBatchSize:queue.batchSize;
+  await display(Math.max(0,ids.indexOf(first)));
  }catch(error){
   if(dialog.open){picture.replaceChildren('暂时无法开始审核');message(error.message,true)}
  }
-};
+}

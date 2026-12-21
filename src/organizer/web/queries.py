@@ -129,6 +129,7 @@ def library(db,data,stats=None,matches=None,features=None):
         settings=db.execute("SELECT revision,config FROM review_settings").fetchone()
         config=json.loads(settings["config"] or "{}")
         return dict(ids=ids,revision=settings["revision"],batchSize=config.get("reviewBatchSize",10),
+                    immersiveBatchSize=config.get("immersiveBatchSize",20),
                     roleTags=[t for t, in db.execute("SELECT tag FROM oc_groups WHERE tag IS NOT NULL")],
                     autoNext=bool(config.get("reviewAutoNext",True)))
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))

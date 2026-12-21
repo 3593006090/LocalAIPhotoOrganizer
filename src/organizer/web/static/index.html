@@ -71,7 +71,8 @@
   <button id="reloadGallery" data-icon="refresh" aria-label="刷新图库" title="刷新图库"></button>
   <div class="push"></div>
   <button id="resetFilters">清除筛选</button>
-  <button id="singleStart" data-icon="focus" disabled class="primary">逐张审核</button>
+  <button id="singleStart" disabled>逐张审核</button>
+  <button id="immersiveStart" data-icon="focus" disabled class="primary" title="连续判断当前筛选中的待确认图片">沉浸选图</button>
  </div>
  <form id="find">
   <div class="search-box" data-icon="search">
@@ -124,6 +125,7 @@
  </dialog>
 </template>
 <script defer src="/schemes.js"></script>
+<script defer src="/immersive.js"></script>
 <script defer src="/board.js"></script><script defer src="/single.js"></script>
 <script defer src="/tags.js"></script>
 <section id="activity" aria-label="后台任务">

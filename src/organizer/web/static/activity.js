@@ -71,6 +71,7 @@ function appendEntries(entries){
 }
 function lockWrites(){
  $('singleStart').disabled=busy||starting||loadingPage||!state?.items?.length||filter.status==='hidden';
+ $('immersiveStart').disabled=$('singleStart').disabled||filter.status==='confirmed'||!state?.statuses.pending;
  const selectors=['#ai','#plans','#groupConfirm','#organize','#backups','#settings','#manage','#clearTags','#characters','#duplicates',
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];

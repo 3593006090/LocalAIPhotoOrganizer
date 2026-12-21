@@ -25,6 +25,7 @@ ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","
         "/lpo.svg":("lpo.svg","image/svg+xml"),
         "/welcome.svg":("welcome.svg","image/svg+xml"),
         "/single.js":("single.js","text/javascript"),
+        "/immersive.js":("immersive.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
@@ -231,9 +232,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("保存间隔请填写 1 至 100 的整数")
             with db:
                 config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
-                config["reviewAutoNext"]=data["autoNext"]
-                if size is not None:
-                    config["reviewBatchSize"]=size
+                if data.get("immersive") is True and size is not None:
+                    config["immersiveBatchSize"]=size
+                else:
+                    config["reviewAutoNext"]=data["autoNext"]
+                    if size is not None:
+                        config["reviewBatchSize"]=size
                 db.execute("UPDATE review_settings SET config=?",(json.dumps(config),))
             return {"ok":True}
         if self.path=="/config":
