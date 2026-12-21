@@ -245,6 +245,18 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:var(--s
 .scheme-summary {background:var(--surface);border-radius:14px;padding:12px 16px}
 .scheme-summary details {padding:8px 0 0;max-height:25vh;overflow:auto}
 .ai-index {border-top:1px solid var(--line);padding:12px 0}
+.prompt-guide {border:0;background:var(--surface);border-radius:14px;padding:0 14px;margin:12px 0}
+.prompt-guide summary {color:var(--blue);padding:12px 0}
+.prompt-guide[open] {padding-bottom:12px}
+.prompt-topics,.prompt-heading {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.prompt-guide button {font-size:13px;padding:6px 11px;margin:0}
+.prompt-topics button[aria-pressed=true] {background:var(--selected);border-color:transparent;color:#0842a0}
+.prompt-field {background:white;border-radius:10px;padding:10px 14px;margin:10px 0}
+.prompt-heading {margin-bottom:4px}
+.prompt-heading b {margin-right:auto}
+.prompt-heading button {border:0;background:var(--pale)}
+.prompt-field p {line-height:1.75;user-select:text}
+.prompt-guide small {display:block}
 .candidate {
   display:grid;grid-template-columns:32px 2fr 140px 2fr auto auto auto;align-items:center;
   border-radius:14px;background:var(--subtle);margin:0 0 8px;padding:12px;gap:7px;

@@ -107,6 +107,49 @@ def pixel(page):
     }""")
 
 
+def check_prompt_guide(page):
+    guide=page.locator(".prompt-guide")
+    summary=guide.locator("summary")
+    expect(summary).to_have_text("提示词示例")
+    expect(guide.locator(".prompt-topics")).to_be_hidden()
+    page.fill("#hint0","保留我的说明")
+    page.fill("#exclude0","保留我的排除条件")
+    size=page.viewport_size
+    # Never touch the user's system clipboard.
+    page.evaluate("""() => Object.defineProperty(navigator,'clipboard',{
+        configurable:true,value:{writeText:async text=>{window.copied=text}}
+    })""")
+    try:
+        summary.click()
+        topics=guide.locator(".prompt-topics button")
+        expect(topics).to_have_count(5)
+        for i,word in enumerate(["配色色块","拟人化","站姿","环境背景","贴纸"]):
+            topics.nth(i).click()
+            expect(topics.nth(i)).to_have_attribute("aria-pressed","true")
+            fields=guide.locator(".prompt-field")
+            expect(fields.first).to_contain_text(word)
+            for j,title in enumerate(["识别说明","排除条件"]):
+                text=fields.nth(j).locator("p").inner_text()
+                assert 0<len(text)<=240
+                fields.nth(j).get_by_text("复制"+title,exact=True).click()
+                expect(guide.get_by_role("status")).to_have_text("已复制"+title)
+                assert page.evaluate("window.copied")==text
+        page.set_viewport_size({"width":360,"height":760})
+        assert guide.evaluate("node=>node.scrollWidth<=node.clientWidth")
+        page.evaluate("()=>{navigator.clipboard.writeText=async()=>{throw Error('denied')}}")
+        guide.get_by_text("复制识别说明",exact=True).click()
+        expect(guide.get_by_role("status")).to_contain_text("手动选中")
+        summary.click()
+        expect(guide.locator(".prompt-topics")).to_be_hidden()
+        expect(page.locator("#hint0")).to_have_value("保留我的说明")
+        expect(page.locator("#exclude0")).to_have_value("保留我的排除条件")
+    finally:
+        page.evaluate("()=>{delete navigator.clipboard;delete window.copied}")
+        page.set_viewport_size(size)
+        page.fill("#hint0","")
+        page.fill("#exclude0","")
+
+
 def check_cancelled_task(page,folder,config):
     with storage.database(folder) as db:
         task=scan.run(db,config,limit=3,progress=lambda _:None)["task"]
@@ -138,6 +181,7 @@ def check_cancelled_task(page,folder,config):
         page.get_by_text("新建并勾选",exact=True).click()
         expect(page.locator("#tagChoices .candidate")).to_have_count(1)
         expect(page.locator("#label0")).to_have_value("食物")
+        check_prompt_guide(page)
         page.select_option("#tagModel","qwen")
         expect(page.get_by_text("前往 AI 识别",exact=True)).to_be_hidden()
         page.get_by_text("保存方案",exact=True).click()

@@ -4,6 +4,58 @@ const examples={
  qwen:['选择展示角色不同视角或局部设计细节的图片','仅有单幅头像时不选'],
  qwen4:['结合多视图、局部结构细节及配色图例判断是否为角色设计资料','多个无关角色同框且没有设计分解时不选']
 };
+const promptExamples=[
+ ['角色设定图',
+  '以展示角色外观设计为主要目的的图片。包含同一角色的正面、侧面、背面、多角度视图、配色色块、身体局部细节、服装设计或角色资料说明。即使只有单个全身角色，只要具有明显的设定展示特征也可以选择。',
+  '普通单幅插画、具有完整故事场景的绘画、单独的角色头像、多个无关角色的合照、漫画分镜。'],
+ ['Furry（兽人）',
+  '具有明显动物头部、口鼻、毛发、兽耳、尾巴等动物特征，同时具有拟人化身体结构、表情、动作或社会行为的角色。包括拟人化的狼、狐狸、犬、猫、龙及其他动物角色。',
+  '普通野生动物、真实宠物、仅佩戴兽耳或尾巴的人类角色、保留完整人类面部的兽耳娘。'],
+ ['角色立绘',
+  '主要展示单个角色完整或接近完整的身体外观，角色轮廓清晰，通常采用站姿或展示性动作，背景为纯色、透明或简单装饰，重点突出角色本身及服装设计。',
+  '角色三视图、带有大量设计说明的设定图、仅展示头部的头像、具有复杂环境和叙事情节的场景插画。'],
+ ['场景插画',
+  '具有完整构图、明确环境背景、光影氛围或叙事情节的绘画作品。角色与周围环境存在明显互动，包括室内、城市、森林、自然风景和幻想世界等场景。',
+  '纯色背景角色立绘、角色设定表、聊天表情包、漫画分镜、软件界面截图。'],
+ ['表情包 / Sticker',
+  '用于聊天交流的贴纸或表情图片，通常具有夸张的面部表情、简化的身体比例、明确的情绪表达、透明或简单背景，可能包含短文字或白色描边。',
+  '普通角色头像、精细绘制的完整插画、角色设定图、连续剧情漫画、聊天软件界面截图。']
+];
+
+function promptGuide(){
+ const guide=el('details',null,'prompt-guide'),tabs=el('div',null,'prompt-topics'),content=el('div');
+ tabs.setAttribute('role','group');
+ tabs.setAttribute('aria-label','示例类别');
+ guide.append(el('summary','提示词示例'),tabs,content,
+  el('small','以上示例适用于 Qwen3-VL。使用 SigLIP 2 时，建议只保留简短的画面特征。'));
+ function field(title,text,status){
+  const row=el('div',null,'prompt-field');
+  const copy=button('复制'+title,async()=>{
+   try{
+    await navigator.clipboard.writeText(text);
+    status.textContent='已复制'+title;
+   }catch{
+    status.textContent='请手动选中上方的'+title+'并复制';
+   }
+  });
+  const heading=el('div',null,'prompt-heading');
+  heading.append(el('b',title),copy);
+  row.append(heading,el('p',text));
+  return row;
+ }
+ function show(index){
+  const [name,hint,exclude]=promptExamples[index];
+  Array.from(tabs.children).forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===index)));
+  const status=el('small');
+  status.setAttribute('role','status');
+  content.replaceChildren(field('识别说明',hint,status),field('排除条件',exclude,status),status);
+  if(name==='Furry（兽人）')content.append(el('small','Furry 标签还会经过内置的兽人特征判断。'));
+ }
+ promptExamples.forEach(([name],i)=>tabs.append(button(name,()=>show(i))));
+ show(0);
+ return guide;
+}
+
 let selectedScheme;
 function currentScheme(info){
  return info.list.find(x=>x.id===selectedScheme)||info.list.find(x=>x.id===info.last)||info.list[0];
@@ -86,7 +138,7 @@ async function schemesPanel(saved=false){
  const actions=el('div',null,'scheme-actions');
  actions.append(button('保存方案',save,'primary'),next,status);
  d.append(el('p','保存方案后，到「AI 识别」选择索引并启动任务。'),
-  row,name,el('b','识别模型'),model,note,el('h3','候选标签 · 归档顺序从上到下'),
+  row,name,el('b','识别模型'),model,note,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
   el('small','上排填写名称、用途和子目录，下排填写可选说明和排除条件。'),catalog,add,
   button('新建并勾选',addLabel),button('全选已有标签',()=>{
    for(const n of info.options)if(!draft.labels.some(t=>t.name===n))draft.labels.push({name:n});dirty();draw()
