@@ -1,0 +1,85 @@
+"""Exercise preview, recommendation and draft creation in a synthetic gallery."""
+from unittest.mock import patch
+from playwright.sync_api import expect
+
+from browser_single import check
+from organizer import storage
+from organizer.web import sampling
+
+
+class Demo:
+    def __init__(self,*a,**kw):
+        pass
+
+    def predict(self,images):
+        for i in range(len(images)):
+            scores=[-20]*len(self.extra_prompts)
+            scores[i%min(2,len(scores))]=-4
+            yield [0]*len(sampling.rules.PROMPTS)+scores,None
+
+    def release(self):
+        pass
+
+
+def run(page,server,folder,src,target):
+    errors=[]
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.goto(server.origin+"/#"+server.token)
+    page.click("#plans")
+    page.click(".sample-panel summary")
+    page.select_option("#sampleScope","1")
+    page.fill("#sampleCount","13")
+    page.click("#sampleDraw")
+    expect(page.locator(".sample-grid img")).to_have_count(12)
+    thumb=page.locator(".sample-grid img[src]").first
+    expect(thumb).to_be_visible()
+    assert thumb.evaluate("async img=>{await img.decode();return img.naturalWidth>0}")
+    page.get_by_text("下一组",exact=True).click()
+    expect(page.locator(".sample-grid img")).to_have_count(1)
+    page.set_viewport_size(dict(width=360,height=760))
+    assert page.locator(".sample-panel").evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+    page.set_viewport_size(dict(width=1280,height=800))
+    page.click("#sampleAnalyze")
+    expect(page.locator(".sample-types label")).to_have_count(2)
+    expect(page.locator(".sample-types label").first).to_contain_text("7 张")
+    page.locator(".sample-types input").last.uncheck()
+    page.fill("#hint0","保留原有说明")
+    page.click("#sampleAppend")
+    expect(page.locator(".candidate")).to_have_count(6)
+    expect(page.locator("#hint0")).to_have_value("保留原有说明")
+    page.click(".sample-panel summary")
+    page.click("#sampleAppend")
+    expect(page.locator(".candidate")).to_have_count(6)
+    expect(page.locator(".sample-panel")).to_contain_text("已在当前方案")
+    page.fill("#schemeName","保留草稿")
+    page.once("dialog",lambda d:d.dismiss())
+    page.click("#sampleUse")
+    expect(page.locator("#schemeName")).to_have_value("保留草稿")
+    page.once("dialog",lambda d:d.accept())
+    page.click("#sampleUse")
+    expect(page.locator("#schemeName")).to_have_value("抽样推荐方案")
+    expect(page.locator(".candidate")).to_have_count(1)
+    expect(page.locator("#hint0")).to_have_value("多人合照或集体照")
+    with storage.reader(folder) as db:
+        assert db.execute("SELECT count(*) FROM schemes").fetchone()[0]==1
+        assert db.execute("SELECT count(*) FROM ai_runs").fetchone()[0]==1
+        assert not db.execute("SELECT count(*) FROM decisions WHERE state='confirmed'").fetchone()[0]
+    page.get_by_text("保存方案",exact=True).click()
+    expect(page.locator("#schemePick")).to_have_value("2")
+    with storage.reader(folder) as db:
+        assert db.execute("SELECT count(*) FROM schemes").fetchone()[0]==2
+    page.click(".sample-panel summary")
+    page.click("#sampleDraw")
+    page.check("#sampleOnlyCurrent")
+    with page.expect_request("**/sample/analyze") as request:
+        page.click("#sampleAnalyze")
+    assert request.value.post_data_json["names"]==["人物合影"]
+    assert request.value.post_data_json["onlyCurrent"]
+    expect(page.locator(".sample-types label")).to_have_count(1)
+    assert not errors,errors
+    print("Edge sampling OK")
+
+
+if __name__=="__main__":
+    with patch.object(sampling.models,"Models",Demo):
+        check(run)

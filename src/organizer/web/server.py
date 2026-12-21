@@ -26,6 +26,7 @@ ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","
         "/welcome.svg":("welcome.svg","image/svg+xml"),
         "/single.js":("single.js","text/javascript"),
         "/immersive.js":("immersive.js","text/javascript"),
+        "/sampling.js":("sampling.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
@@ -153,6 +154,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):
                 raise ValueError("请求格式无效")
             jobs_state=self.server.jobs
+            if self.path=="/sample/result":
+                sample=jobs_state.sample
+                if not sample or data.get("token")!=sample["token"]:
+                    raise ValueError("抽样已过期，请重新抽取")
+                return self.send(200,dict(result=sample.get("result"),message=jobs_state.status["message"]))
             if self.path=="/status":
                 return self.send(200,jobs_state.activity.snapshot(data.get("after",0)))
             if self.path=="/pause":
@@ -242,6 +248,21 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok":True}
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
+        if self.path=="/sample/draw":
+            from . import sampling
+            state.sample=sampling.draw(db,data)
+            return state.sample
+        if self.path=="/sample/analyze":
+            from . import sampling
+            sample=state.sample
+            if not sample or sample["token"]!=data.get("token"):
+                raise ValueError("抽样已过期，请重新抽取")
+            if sample["revision"]!=db.execute("SELECT revision FROM review_settings").fetchone()[0]:
+                raise ValueError("图库已更新，请重新抽样")
+            self.server.search.discard()
+            sample["hints"]=sampling.vocabulary(data)
+            sample.pop("result",None)
+            return state.launch("抽样推荐","正在准备抽样分析",sampling.run,state,sample)
         if self.path.startswith("/schemes"):
             from .. import schemes
             from ..ai import tagging,candidates,repository,download
@@ -257,7 +278,8 @@ class Handler(BaseHTTPRequestHandler):
             last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
             info=dict(list=entries,last=last and last[0],largeReady=download.large_ready())
             if data.get("edit"):
-                return dict(info,options=list(tagging.options(db)))
+                from . import sampling
+                return dict(info,options=list(tagging.options(db)),scopes=sampling.scopes(db))
             active=next((s for s in entries if last and s["id"]==last[0]),None)
             selection=None
             if active:

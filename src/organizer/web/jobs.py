@@ -102,6 +102,7 @@ class Jobs:
         self.folder=folder
         self.activity=Activity()
         self.pause=threading.Event()
+        self.sample=None
         self.gate=threading.Lock()
         self.duplicate_result=None
 

@@ -135,10 +135,28 @@ async function schemesPanel(saved=false){
   button('删除方案',async()=>{if(draft.id&&confirm('仅删除此方案，保留图片和审核历史？')){
    await api('schemes/save',{...draft,delete:true});await schemesPanel()
   }}));
+ const survey=samplePanel(info.scopes,()=>draft.labels,(labels,append)=>{
+  if(append){
+   const names=new Set(draft.labels.map(t=>t.name.trim().toLowerCase()));
+   const missing=labels.filter(t=>!names.has(t.name.toLowerCase()));
+   if(!missing.length)return false;
+   draft.labels.push(...missing);
+   dirty();draw();
+   choices.lastElementChild?.scrollIntoView({block:'nearest'});
+   return true;
+  }
+  if(!discard())return false;
+  const used=new Set(info.list.map(s=>s.name));
+  let title='抽样推荐方案';
+  for(let i=2;used.has(title);i++)title='抽样推荐方案 '+i;
+  draft={...blank(),name:title,labels};
+  dirty();draw();name.focus();
+  return true;
+ });
  const actions=el('div',null,'scheme-actions');
  actions.append(button('保存方案',save,'primary'),next,status);
  d.append(el('p','保存方案后，到「AI 识别」选择索引并启动任务。'),
-  row,name,el('b','识别模型'),model,note,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
+  survey,row,name,el('b','识别模型'),model,note,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
   el('small','上排填写名称、用途和子目录，下排填写可选说明和排除条件。'),catalog,add,
   button('新建并勾选',addLabel),button('全选已有标签',()=>{
    for(const n of info.options)if(!draft.labels.some(t=>t.name===n))draft.labels.push({name:n});dirty();draw()
