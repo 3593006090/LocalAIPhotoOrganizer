@@ -139,9 +139,11 @@ class Inference(Library):
                 raise KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             run(scheme=self.plan,progress=pause)
+        self.assertEqual([(r["id"],r["resume"],r["failed"]) for r in queries.recognition_runs(self.db)],[(1,1,0)])
         self.assertEqual(self.scalar("select count(*) from suggestions"),1)
         self.plan["labels"].reverse()
         run(resume=1)
+        self.assertEqual(queries.recognition_runs(self.db),[])
         self.assertEqual(self.scalar("select count(*) from suggestions where recommended='绘画/设定'"),3)
         self.assertEqual(run(scheme=self.plan)["处理情况"],dict(cached=3))
         self.assertEqual(self.scalar("select count(*) from suggestions where recommended='插画'"),3)
@@ -150,6 +152,8 @@ class Inference(Library):
         self.assertEqual(run(scheme=self.plan)["处理情况"],dict(failed=3))
         self.assertEqual(self.scalar("select count(*) from decisions where state='failed'"),3)
         self.assertEqual(len(candidates.scope(self.db,1,3)),3)
+        self.assertEqual(queries.recognition_runs(self.db,1),[])
+        self.assertEqual([(r["id"],r["resume"],r["failed"]) for r in queries.recognition_runs(self.db,3)],[(3,0,1)])
 
 from organizer.web import board,queries
 

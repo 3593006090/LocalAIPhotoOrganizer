@@ -103,7 +103,7 @@ function boardDetail(parent,row){
   bar.append(button('确认标签和目标',()=>boardSave([entry]),'primary'),
     button('跳过',()=>boardSave([{...entry,action:'skip'}])));
  }else if(b.state==='failed'){
-  parent.append(button('重试本任务失败项',()=>analyzeTask(b.task,b.run)));
+  parent.append(button('前往 AI 识别重试失败项',()=>aiPanel(b.run)));
  }else parent.append(button(b.state==='skipped'?'重新打开':'重新审核',()=>boardSave([{...entry,action:'reopen'}])));
 }
 async function batch(group){

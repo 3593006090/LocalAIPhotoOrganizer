@@ -247,8 +247,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=="/schemes/import":
                 review.backup(db,state.folder)
                 return dict(count=schemes.import_history(db,data["id"],data["task"]))
+            if data.get("run"):
+                return dict(runs=queries.recognition_runs(db,data["run"]))
             entries=schemes.all_schemes(db)
             last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
+            info=dict(list=entries,last=last and last[0],largeReady=download.large_ready())
+            if data.get("edit"):
+                return dict(info,options=list(tagging.options(db)))
             active=next((s for s in entries if last and s["id"]==last[0]),None)
             selection=None
             if active:
@@ -256,8 +261,8 @@ class Handler(BaseHTTPRequestHandler):
                 if all(t["name"] in catalog for t in active["labels"]):
                     selection=candidates.Candidates(dict(active,labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
             tasks=repository.indexed_tasks(db,selection)
-            return dict(list=entries,last=last and last[0],options=list(tagging.options(db)),
-                        largeReady=download.large_ready(),tasks=[dict(t,key=active["id"] if selection else None) for t in tasks])
+            return dict(info,runs=queries.recognition_runs(db),
+                        tasks=[dict(t,key=active["id"] if selection else None) for t in tasks])
         if self.path in ("/ai/start","/ai/preview") and not any(data.get(k) for k in ("scheme","retry","resume")):
             raise ValueError("请先选择分类方案")
         if self.path=="/ai/tasks":

@@ -175,7 +175,7 @@ async function refresh(){
  $('reviewProgress').value=r.statuses.confirmed;
  $('progressText').textContent=r.statuses.confirmed+' / '+r.statuses.visible;
  $('guidance').textContent=r.statuses.confirmed?'已确认的图片可在「文件整理」中预览。审核不会移动原图。':
- Object.keys(r.schemes).length?'按目录核对建议，或进入逐张审核。审核不会移动原图。':'选择分类方案开始识别，也可在详情中手动添加标签。';
+ Object.keys(r.schemes).length?'按目录核对建议，或进入逐张审核。审核不会移动原图。':'保存分类方案后，到「AI 识别」启动任务，也可在详情中手动添加标签。';
  updateSearchInfo();
  const s=r.statuses,n=s.visible;
  for(const x of r.items)if(drafts.has(x.version)&&drafts.get(x.version).stamp!==x.stamp)drafts.delete(x.version);
@@ -447,7 +447,6 @@ function settings(){
  $('modal').scrollTop=0;
 }
 $('settings').onclick=settings;
-let lowUsage=false;
 const tagModels={siglip:'SigLIP 2 · 快速匹配',qwen:'Qwen3-VL 2B · 看图选标签',qwen4:'Qwen3-VL 4B · 4 位量化 · 高清识别'};
 function tagOption(id,title,checked){
  const label=el('label',null,'tag-option'),box=el('input');
@@ -493,8 +492,8 @@ async function reports(){
       video:'跳过视频',system_file:'跳过系统文件',unreadable_cache:'跳过无法识别的缓存文件'};
     more.append(el('pre',Object.entries(data.counts).map(([k,v])=>(labels[k]||k)+' '+v).join('，')||'暂无统计'));
     if(type==='ai')more.append(el('p',(row.scheme?row.scheme+' · 推荐目录 · ':'旧版主类建议 · ')+Object.entries(row.scheme?data.destinations:data.classes).map(([k,v])=>k+' '+v).join('，')));
-    if(type==='ai'&&row.scheme&&['interrupted','running'].includes(row.state))more.append(button('按原方案继续',()=>analyzeTask(row.task,null,{resume:row.id}),'write-action'));
-    if(type==='ai'&&row.scheme&&data.counts.failed)more.append(button('仅重试失败图片',()=>analyzeTask(row.task,row.id),'write-action'));
+    if(type==='ai'&&row.scheme&&(['interrupted','running'].includes(row.state)||data.counts.failed))
+     more.append(button('前往 AI 识别继续或重试',()=>aiPanel(row.id),'write-action'));
     if(type==='ai'&&['done','partial'].includes(row.state))more.append(button('重新生成报告',async()=>{
      if(!confirm('在本机索引目录生成报告？方案任务同时生成 HTML 和 CSV，含路径、缩略图或哈希，请勿公开分享。'))return;
      const result=await api('report/write',{id:row.id});

@@ -103,6 +103,10 @@ def exercise(home,base):
                 page.fill("#schemeName","升级练习")
                 click("保存方案")
                 expect(page.locator("#schemePick")).to_have_value("2")
+                page.click("#close")
+                page.click("#ai")
+                # The pinned 2.0.2 package still has the combined dialog.
+                page.locator("#aiScheme,#schemePick").select_option(label="升级练习")
                 click("预览打标签 #1")
                 expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=210000)
                 expect(page.locator("#detail")).to_contain_text("升级练习")

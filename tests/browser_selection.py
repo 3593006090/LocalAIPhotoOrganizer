@@ -111,11 +111,19 @@ def check_cancelled_task(page,folder,config):
     with storage.database(folder) as db:
         task=scan.run(db,config,limit=3,progress=lambda _:None)["task"]
         storage.cancel(db,task)
-    page.once("dialog",lambda dialog:dialog.accept())
+    requests=[]
+    def record(request):
+        if request.url.endswith(("/schemes/save","/ai/start","/ai/preview")):
+            requests.append(request.url.rsplit("/",1)[1])
+    page.on("request",record)
     model=fake()
     model.predict_tags.return_value=set()
     with patch("organizer.ai.models.Models",return_value=model) as create:
-        page.click("#ai")
+        page.click("#plans")
+        expect(page.locator("#heading")).to_have_text("分类方案")
+        expect(page.locator("#tagProfile,#forceTags,.ai-index")).to_have_count(0)
+        expect(page.locator("#body")).not_to_contain_text("预览打标签")
+        expect(page.locator("#body")).not_to_contain_text("导入旧确认")
         expect(page.locator("#tagModel")).to_have_value("siglip")
         page.get_by_text("复制",exact=True).click()
         page.fill("#schemeName","单标签")
@@ -131,12 +139,35 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#tagChoices .candidate")).to_have_count(1)
         expect(page.locator("#label0")).to_have_value("食物")
         page.select_option("#tagModel","qwen")
+        expect(page.get_by_text("前往 AI 识别",exact=True)).to_be_hidden()
+        page.get_by_text("保存方案",exact=True).click()
+        expect(page.locator("#schemePick")).to_have_value("2")
+        expect(page.locator("#heading")).to_have_text("分类方案")
+        assert requests==["save"]
+        page.get_by_text("前往 AI 识别",exact=True).click()
+        expect(page.locator("#heading")).to_have_text("AI 识别")
+        expect(page.locator("#aiScheme")).to_have_value("2")
+        expect(page.locator("#schemeName,#tagModel,#tagChoices")).to_have_count(0)
+        expect(page.locator("#body")).not_to_contain_text("保存方案")
+        page.select_option("#aiScheme","1")
+        expect(page.locator(".scheme-summary")).to_contain_text("SigLIP 2")
+        page.select_option("#aiScheme","2")
+        expect(page.locator(".scheme-summary")).to_contain_text("Qwen3-VL 2B")
+        expect(page.locator(".scheme-summary")).to_contain_text("食物")
         page.check("#forceTags")
         expect(page.locator("#tagProfile")).to_have_value("standard")
         page.select_option("#tagProfile","light")
         expect(page.locator("#body")).to_contain_text("已取消，仅已保存部分")
-        page.get_by_text(f"预览打标签 #{task}",exact=True).click()
+        preview=page.get_by_text(f"预览打标签 #{task}",exact=True)
+        page.once("dialog",lambda dialog:dialog.dismiss())
+        with page.expect_event("dialog") as cancelled:
+            preview.click()
+        assert "单标签 v1" in cancelled.value.message
+        assert requests==["save","preview"]
+        page.once("dialog",lambda dialog:dialog.accept())
+        preview.click()
         expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=15000)
+        assert requests==["save","preview","preview","start"]
         create.assert_called_once_with(4608,cpu_threads=2)
         assert model.predict_tags.call_count==3
         assert model.predict_tags.call_args.args[1]==["食物"]
@@ -148,12 +179,39 @@ def check_cancelled_task(page,folder,config):
         assert config["low_usage"] and config["batch"]==2 and config["force"]
         assert config["tagModel"]=="qwen"
     page.click("#ai")
-    expect(page.locator("#tagModel")).to_have_value("qwen")
+    expect(page.locator("#aiScheme")).to_have_value("2")
     expect(page.locator("#forceTags")).not_to_be_checked()
-    expect(page.locator("#tagChoices .candidate")).to_have_count(1)
+    expect(page.locator(".scheme-summary")).to_contain_text("1 个候选标签")
     expect(page.locator("#body")).to_contain_text("可复用 3 张")
     page.check("#forceTags")
     expect(page.locator("#body")).not_to_contain_text("可复用 3 张")
+    page.remove_listener("request",record)
+
+
+def check_history(page,folder):
+    page.click("#close")
+    with storage.database(folder) as db:
+        with db:
+            db.execute("DELETE FROM schemes")
+            db.execute("UPDATE ai_runs SET state='interrupted' WHERE id=1")
+            db.execute("UPDATE ai_items SET state='queued' WHERE run=1")
+            db.execute("UPDATE ai_items SET state='failed' WHERE version=(SELECT min(version) FROM ai_items WHERE run=1)")
+    page.click("#reports")
+    page.locator("#body summary").last.click()
+    page.get_by_text("前往 AI 识别继续或重试",exact=True).click()
+    expect(page.locator("#heading")).to_have_text("AI 识别")
+    expect(page.locator("#body")).to_contain_text("单标签 v1")
+    for action,count in [("按原方案继续",2),("仅重试失败图片",1)]:
+        page.once("dialog",lambda dialog:dialog.dismiss())
+        with page.expect_event("dialog") as preview:
+            page.get_by_text(action,exact=True).click()
+        assert f"单标签 v1 · {count} 张" in preview.value.message
+    page.get_by_text("查看全部识别任务",exact=True).click()
+    expect(page.locator("#body")).to_contain_text("还没有分类方案")
+    expect(page.locator("#body")).not_to_contain_text("预览打标签")
+    page.get_by_text("前往分类方案",exact=True).click()
+    expect(page.locator("#heading")).to_have_text("分类方案")
+    expect(page.locator("#schemeName")).to_have_value("")
 
 
 def check():
@@ -200,7 +258,8 @@ def check():
                 check_page(page,server)
                 page.unroute(server.origin+"/list")
                 check_cancelled_task(page,folder,cfg)
-                print("Edge restore + selection + cancelled index tagging (mock model) OK")
+                check_history(page,folder)
+                print("Edge restore + selection + tagging (mock model) + history OK")
             finally:
                 browser.close()
                 server.shutdown()

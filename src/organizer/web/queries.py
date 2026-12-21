@@ -231,6 +231,22 @@ def render_preview(row,payload,edge=448):
     return buf.getvalue()
 
 
+def recognition_runs(db, run=None):
+    """Keep recovery tied to the original snapshot, even for deleted schemes."""
+    return [dict(r) for r in db.execute("""
+        WITH recent AS (
+            SELECT id,task,state,config FROM ai_runs WHERE (? IS NULL OR id=?)
+            ORDER BY id DESC LIMIT 50
+        )
+        SELECT id,task,json_extract(config,'$.scheme.name') name,
+               json_extract(config,'$.scheme.revision') revision,
+               state IN ('interrupted','running') AND EXISTS(
+                   SELECT 1 FROM ai_items WHERE run=recent.id AND state IN ('queued','second')) resume,
+               EXISTS(SELECT 1 FROM ai_items WHERE run=recent.id AND state='failed') failed
+        FROM recent WHERE name IS NOT NULL AND (resume OR failed) ORDER BY id DESC
+    """,(run,run))]
+
+
 def reports(db):
     return dict(tasks=[dict(r) for r in db.execute("""SELECT t.id,t.state,t.started,
                  (SELECT count(*) FROM work_items w WHERE w.task=t.id) total,
