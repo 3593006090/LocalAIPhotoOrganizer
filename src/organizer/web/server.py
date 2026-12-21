@@ -334,6 +334,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/edit":
             if data.get("action") in ("class","confirm","reject","pending"):
                 raise ValueError("请在工作台确认标签与目标")
+            if data.get("action")=="clear_tags":
+                from .clear_tags import clear
+                result=clear(db,state.folder,data)
+                if "revision" in result:
+                    self.server.review_session=None
+                    state.activity.note("人工审核",f"已清除 {result['count']} 张图片的标签")
+                return result
             result=review.apply(db,state.folder,data)
             count=len(set(data.get("ids",[])))
             scope=f" · {count} 张图片" if count else ""

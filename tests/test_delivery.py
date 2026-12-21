@@ -65,13 +65,23 @@ class Delivery(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],6)
 
     def test_shortcuts(self):
-        for code,page in launcher.PAGES.items():
-            with patch("builtins.input",return_value=code),patch("organizer.web.__main__.main") as serve,patch("builtins.print"):
-                launcher.main()
-                serve.assert_called_once_with(page)
-        with patch("builtins.input",side_effect=["14","n","12"]),patch.object(launcher,"initialize") as init:
+        choices=iter([*launcher.PAGES,"","14","n","12"])
+        path=self.home/reopen.NAME
+        output=io.StringIO()
+        def choose(prompt):
+            url=reopen.read_link(path)
+            self.assertIn(url,output.getvalue())
+            self.assertTrue(reopen.active(url))
+            return next(choices)
+        with patch.object(launcher,"ROOT",self.home),patch("organizer.runtime.configure"), \
+             patch("builtins.input",side_effect=choose),patch.object(launcher,"initialize") as init, \
+             patch.object(launcher.webbrowser,"open") as opened,patch("sys.stdout",output):
             launcher.main()
             init.assert_not_called()
+        url=opened.call_args.args[0]
+        self.assertEqual([c.args[0] for c in opened.call_args_list],
+                         [url+(":"+page if page else "") for page in [*launcher.PAGES.values(),""]])
+        self.assertFalse(path.exists())
 
     def test_download_and_no_overwrite(self):
         url="https://example.invalid/model"

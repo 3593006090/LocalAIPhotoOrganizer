@@ -1,6 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
+title LPO - 本地图片整理
 cd /d "%~dp0" || exit /b 1
 set "PYTHONUTF8=1"
 set "PYTHONPATH=%CD%\src"

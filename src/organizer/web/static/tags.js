@@ -71,3 +71,46 @@ function customTags(ids){
  lockWrites();
  input.focus();
 }
+
+actions.clear_tags='清除全部标签';
+$('clearTags').onclick=async()=>{
+ if(busy||!state)return;
+ const request={action:'clear_tags',revision:state.revision};
+ const body=modal('清除全部标签');
+ const summary=el('h3','正在统计图库…');
+ body.append(summary);
+ try{
+  const preview=await api('edit',{...request,preview:true});
+  if(!summary.isConnected||!$('modal').open)return;
+  if(!preview.count){
+   summary.textContent='当前图库没有可清除的标签';
+   return;
+  }
+  summary.textContent='将清除 '+preview.count+' 张图片的标签，重置 '+preview.confirmed+' 个已确认的归档目标';
+  const cancel=button('取消',()=>$('modal').close());
+  const save=button('备份并清除全部标签',async()=>{
+   save.disabled=cancel.disabled=$('close').disabled=true;
+   body.inert=true;
+   save.textContent='正在备份并清除…';
+   try{
+    const result=await api('edit',{...request,confirm:preview.token});
+    drafts.clear();
+    selected.clear();
+    $('modal').close();
+    await clearFilters();
+    toast('已备份并清除 '+result.count+' 张图片的标签');
+   }catch(error){
+    save.remove();
+    summary.textContent=error.message+'，请关闭后重新预览';
+   }finally{
+    body.inert=false;
+    cancel.disabled=$('close').disabled=false;
+   }
+  },'write-action');
+  save.id='confirmClearTags';
+  body.append(el('p','范围是整个在线图库，包括已忽略和排除的图片，不受当前筛选或勾选限制。回收站除外。','risk'),
+   el('p','清除人工标签、当前 AI 建议和本页草稿。保留标签名称、分类方案、角色分组与历史记录。不会移动或删除原图。'),
+   el('p','操作前自动备份图库。之后可在「备份与恢复」中恢复整库。'),cancel,save);
+  cancel.focus();
+ }catch(error){summary.textContent=error.message}
+};

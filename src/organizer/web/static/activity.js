@@ -71,7 +71,7 @@ function appendEntries(entries){
 }
 function lockWrites(){
  $('singleStart').disabled=busy||starting||loadingPage||!state?.items?.length||filter.status==='hidden';
- const selectors=['#ai','#plans','#groupConfirm','#organize','#backups','#settings','#manage','#characters','#duplicates',
+ const selectors=['#ai','#plans','#groupConfirm','#organize','#backups','#settings','#manage','#clearTags','#characters','#duplicates',
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];
  for(const node of document.querySelectorAll(selectors.join(','))){
@@ -164,7 +164,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('collapseLog').hidden=true;
  }
  poll().then(()=>{
-  if(!busy&&['ai','settings','reports','organize','duplicates','characters','backups'].includes(shortcut))$(shortcut).click();
+  if(!busy&&['ai','settings','plans','manage','reports','organize','duplicates','characters','backups'].includes(shortcut))$(shortcut).click();
  }).catch(e=>toast(e.message));
  let nextIdle=0;
  setInterval(()=>{

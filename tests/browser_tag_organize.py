@@ -153,6 +153,17 @@ def main():
                 click("确认执行")
                 expect(page.locator("#body")).to_contain_text("成功 2 项")
                 assert len(list(src.iterdir()))==2
+                page.click("#close")
+                page.click("#clearTags")
+                expect(page.locator("#body")).to_contain_text("重置 2 个已确认")
+                page.locator("#body button").filter(has_text="取消").click()
+                page.click("#clearTags")
+                page.click("#confirmClearTags")
+                expect(page.locator("#modal")).not_to_be_visible()
+                expect(page.locator(".card")).to_have_count(2)
+                page.click("#clearTags")
+                expect(page.locator("#body")).to_contain_text("没有可清除")
+                assert len(list(src.iterdir()))==2
                 assert not errors, errors
                 print("Tag organization in Edge OK")
             finally:
