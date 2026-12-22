@@ -53,14 +53,16 @@ $('dates').onclick=()=>{
 
 async function startDuplicates(){
  if(!confirm('只读检查已索引的图片，跳过已忽略或排除的图片。将核对文件内容并计算视觉特征。不会移动或删除文件。是否继续？'))return;
- await startTask('duplicates/start',{});
+ await perform('启动重复图片检查',stage=>startTask('duplicates/start',{},stage));
 }
 async function downloadDuplicates(kind){
  if(!confirm('清单包含文件名、完整本地路径和哈希，将由浏览器保存到本机。请勿公开分享。继续导出 '+kind.toUpperCase()+'？'))return;
- const result=await api('duplicates/export',{kind});
- const url=URL.createObjectURL(new Blob([result.text],{type:'text/'+kind+';charset=utf-8'}));
- const link=el('a');link.href=url;link.download='重复图片清单-'+Date.now()+'.'+kind;link.click();
- setTimeout(()=>URL.revokeObjectURL(url),60000);
+ return perform('导出重复图片清单',async()=>{
+  const result=await api('duplicates/export',{kind});
+  const url=URL.createObjectURL(new Blob([result.text],{type:'text/'+kind+';charset=utf-8'}));
+  const link=el('a');link.href=url;link.download='重复图片清单-'+Date.now()+'.'+kind;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+ },'清单已生成，请查看浏览器下载记录');
 }
 function releaseDuplicatePhotos(){
  const visible=new Set((state?.items||[]).map(x=>x.version));
@@ -69,7 +71,10 @@ function releaseDuplicatePhotos(){
  }
 }
 $('modal').addEventListener('close',releaseDuplicatePhotos);
-async function duplicatesPanel(group=0,offset=0){
+function duplicatesPanel(group=0,offset=0){
+ return perform('加载重复图片',()=>showDuplicates(group,offset));
+}
+async function showDuplicates(group,offset){
  const r=await api('duplicates/list',{group,offset}),d=modal('重复图片检查');
  releaseDuplicatePhotos();
  d.append(el('p','完全重复按 SHA-256 判断。视觉近似只供对照，请手动核实。不会自动删除图片。'),

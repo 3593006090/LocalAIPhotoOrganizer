@@ -7,11 +7,11 @@ using System.Text;
 
 [assembly: AssemblyTitle("LPO · 本地图片整理")]
 [assembly: AssemblyProduct("LPO")]
-[assembly: AssemblyVersion("2.0.2.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
 
 class Launcher
 {
-    const string VersionMarker = ".shiguang-2.0.2";
+    const string VersionMarker = ".shiguang-2.1.0";
 
     static void Upgrade(string home)
     {
@@ -69,7 +69,7 @@ class Launcher
         if (args.Length > 1 || Array.IndexOf(new[] {"", "--basic", "--menu", "--install-only", "--check"}, mode) < 0)
             throw new ArgumentException("可用参数 --basic、--menu、--install-only、--check");
         string home = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShiGuang-v1");
-        Console.WriteLine("LPO 2.0.2  |  本地图片整理");
+        Console.WriteLine("LPO 2.1.0  |  本地图片整理");
         Console.WriteLine("数据目录  " + home);
         if (home.StartsWith(@"\\") || home.Length > 90)
             throw new IOException("请将 EXE 放到路径较短、可写的本地文件夹中。");

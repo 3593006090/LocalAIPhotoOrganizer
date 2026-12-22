@@ -49,24 +49,87 @@ function options(select,items,first){
  for(const [id,name] of Object.entries(items))fragment.append(new Option(name,id));
  select.replaceChildren(fragment);
 }
-function toast(msg){
- if($('modal').open){alert(msg);return}
- clearTimeout(noticeTimer);$('notice').textContent=msg;$('notice').hidden=false;
- noticeTimer=setTimeout(()=>$('notice').hidden=true,4500);
+let actionPending=false;
+function clearNotice(){
+ clearTimeout(noticeTimer);
+ $('notice').hidden=$('modalNotice').hidden=true;
 }
-window.onunhandledrejection=e=>{toast(e.reason.message);e.preventDefault()};
+function toast(msg,kind='info'){
+ clearNotice();
+ const node=$($('modal').open?'modalNotice':'notice');
+ node.dataset.kind=kind;node.textContent=msg;node.hidden=false;
+ if(kind!=='pending'&&!(kind==='error'&&$('modal').open))
+  noticeTimer=setTimeout(()=>node.hidden=true,kind==='error'?9000:4200);
+}
+// Keep feedback across the write and the following UI refresh. Background
+// polling and thumbnail requests must not replace the user's action.
+async function perform(label,work,success){
+ if(actionPending)return;
+ actionPending=true;
+ const dialog=$('modal'),inside=dialog.open,trigger=document.activeElement;
+ const start=performance.now();
+ let completed='';
+ if(inside){
+  $('body').inert=true;$('close').disabled=true;
+  $('body').setAttribute('aria-busy','true');
+ }
+ if(trigger?.matches('button'))trigger.setAttribute('aria-busy','true');
+ lockWrites();
+ const update=()=>{
+  const seconds=Math.floor((performance.now()-start)/1000);
+  toast(completed+'正在'+label+'…'+(seconds>=3?' 已等待 '+seconds+' 秒':''),'pending');
+ };
+ // A failed refresh must not suggest repeating a committed write.
+ function stage(next,done){
+  label=next;completed=done?done+'，':'';update();
+ }
+ update();
+ const timer=setInterval(update,3000);
+ try{
+  const result=await work(stage);
+  clearNotice();
+  if(result===false)return;
+  if(result?.errors?.length)toast(result.message||'部分操作失败，请查看详情','error');
+  else if(success)toast(typeof success==='function'?success(result):success,'success');
+ }catch(error){
+  toast(completed+label+'失败 · '+error.message,'error');
+ }finally{
+  clearInterval(timer);
+  actionPending=false;
+  if(inside){
+   $('body').inert=false;$('close').disabled=false;
+   $('body').removeAttribute('aria-busy');
+  }
+  trigger?.removeAttribute('aria-busy');
+  lockWrites();
+  if(inside&&dialog.open){
+   const invalid=$('body').querySelector('[aria-invalid=true]');
+   if(invalid)invalid.focus();
+   else if(trigger?.isConnected)trigger.focus({preventScroll:true});
+   else $('close').focus({preventScroll:true});
+  }
+ }
+}
+window.onunhandledrejection=e=>{toast(e.reason.message,'error');e.preventDefault()};
 async function api(route,data={}){
- const res=await fetch('/'+route,{method:'POST',headers:{'X-Review':token,'Content-Type':'application/json'},body:JSON.stringify(data)});
- if(!res.ok)throw Error((await res.json()).error);
+ let res;
+ try{res=await fetch('/'+route,{method:'POST',headers:{'X-Review':token,'Content-Type':'application/json'},body:JSON.stringify(data)})}
+ catch{throw Error('本地服务连接中断，请先核对操作结果再重试')}
+ if(!res.ok){
+  const failure=await res.json().catch(()=>null);
+  throw Error(failure?.error||'本地服务返回错误（'+res.status+'），请先核对操作结果');
+ }
  return route==='thumb'?res.blob():res.json();
 }
 function modal(title){
+ clearNotice();
  $('heading').textContent=title;$('body').replaceChildren();
  if(!$('modal').open)$('modal').showModal();
  $('modal').scrollTop=0;
  return $('body');
 }
 $('close').onclick=()=>$('modal').close();
+$('modal').oncancel=e=>{if($('body').inert)e.preventDefault()};
 // Leave browser connections available for navigation, status and pause during slow HEIC loads.
 const previewQueue=[];
 let loadingPreviews=0;
@@ -151,6 +214,8 @@ function failedPage(){
 }
 async function refresh(){
  const ticket=++serial;
+ $('gallery').setAttribute('aria-busy','true');
+ const waiting=setTimeout(()=>{if(ticket===serial)$('total').textContent='正在加载…'},180);
  loadingPage=true;
  selected.clear();
  for(const box of $('grid').querySelectorAll('input:checked')){
@@ -166,7 +231,8 @@ async function refresh(){
   failedPage();
   throw error;
  }finally{
-  if(ticket===serial){loadingPage=false;lockWrites()}
+  clearTimeout(waiting);
+  if(ticket===serial){$('gallery').removeAttribute('aria-busy');loadingPage=false;lockWrites()}
  }
  if(ticket!==serial)return;
  selected.clear();
@@ -272,6 +338,8 @@ async function show(id){
  const item=state.items.find(x=>x.version===id);
  const preview=item&&!['excluded','ignored'].includes(item.status)?photo(id,true):null;
  if(preview)d.append(el('h3',item.name),preview);
+ const progress=el('p','正在加载详情…');
+ d.append(progress);
  let row;
  try{row=await readDetail({version:id},()=>ticket===detailSerial)}
  catch(error){
@@ -279,6 +347,7 @@ async function show(id){
   return;
  }
  if(ticket!==detailSerial)return;
+ progress.remove();
  if(!item||item.sha256!==row.sha256){
   d.replaceChildren(el('p','图片已变更，请点击“刷新图库”重新选择。'));return;
  }
@@ -369,9 +438,11 @@ async function edit(action,ids,extra={}){
  const change=extra.name||state.tags[extra.target]||'';
  const text=actions[action]+' '+label+(change?' → '+change:'')+'\n'+(ids.length?ids.length+' 张：'+state.items.filter(r=>ids.includes(r.version)).map(r=>r.name).join('、'):'影响整个标签库')+'\n只修改索引，不改变原图。';
  if(!confirm(text))return;
- await api('edit',{action,ids,...extra,revision:state.revision});
- selected.clear();if(!ids.length)filter.tag='';
- $('modal').close();await refresh();toast('审核记录已保存');
+ return perform(actions[action]||'保存修改',async stage=>{
+  await api('edit',{action,ids,...extra,revision:state.revision});
+  selected.clear();if(!ids.length)filter.tag='';
+  $('modal').close();stage('刷新图库','修改已保存');await refresh();
+ },'修改已保存');
 }
 $('operation').onchange=bulk;
 $('clear').onclick=()=>{selected.clear();bulk()};
@@ -402,6 +473,7 @@ function settings(){
  warning.setAttribute('role','alert');
  warning.id='directory-warning';
  function clearWarning(){
+  clearNotice();
   warning.textContent='';
   for(const field of [roots,target])field.removeAttribute('aria-invalid');
  }
@@ -417,13 +489,16 @@ function settings(){
   clearWarning();
   if(!data.roots.length)return missing(roots,'请选择或粘贴图片目录。');
   if(!data.target)return missing(target,'请选择整理目标目录，用于存放以后整理好的图片。');
-  let plan;
-  try{plan=await api('plan',data)}
-  catch(error){return missing(error.message.includes('目标目录')?target:roots,error.message)}
-  const summary='读取：'+plan.roots.join('、')+'\n排除：'+[...plan.exclude,plan.target].join('、')+'\n内部备份与索引：'+plan.folder+'\n只建立或更新索引，不运行 AI，不更改原图。';
-  const mode=plan.deep?'深度检查会重新校验全部文件并解码 HEIC。':'快速索引仅读取 HEIC 文件信息。部分损坏可能在看图或打标签时才发现。';
-  if(!confirm(summary+'\n'+mode))return;
-  await startTask('start',{...data,plan});
+  return perform('预览索引',async stage=>{
+   let plan;
+   try{plan=await api('plan',data)}
+   catch(error){missing(error.message.includes('目标目录')?target:roots,error.message);throw error}
+   const summary='读取：'+plan.roots.join('、')+'\n排除：'+[...plan.exclude,plan.target].join('、')+'\n内部备份与索引：'+plan.folder+'\n只建立或更新索引，不运行 AI，不更改原图。';
+   const mode=plan.deep?'深度检查会重新校验全部文件并解码 HEIC。':'快速索引仅读取 HEIC 文件信息。部分损坏可能在看图或打标签时才发现。';
+   if(!confirm(summary+'\n'+mode))return;
+   stage('启动索引任务');
+   await startTask('start',{...data,plan},stage);
+  });
  }
  function directory(parent,field,id,label,action,hint){
   const row=el('div',null,'directory-row'),title=el('label',label);
@@ -434,13 +509,13 @@ function settings(){
    field.setAttribute('aria-describedby',warning.id);
    field.oninput=clearWarning;
   }
-  row.append(title,button(action,async()=>{
+  row.append(title,button(action,()=>perform('选择目录',async()=>{
    const {path}=await api('pick');
-   if(!path)return;
+   if(!path)return false;
    field.value=field===target?path:[...new Set([...lines(field),path])].join('\n');
    if(field!==exclude)clearWarning();
    field.focus();
-  }));
+  },'已选择目录')));
   parent.append(row,field);
  }
  directory(form,roots,'scan-roots','1. 图片目录（必填）','选择图片目录','粘贴图片所在的文件夹路径，每行一个');
@@ -493,7 +568,11 @@ async function reports(){
    const more=section(d,'#'+row.id+' · '+row.started+' UTC · '+row.total+' 项 · '+row.errors+' 条异常');
    more.ontoggle=async()=>{
     if(!more.open||more.children.length>1)return;
-    const data=await api('report',{type,id:row.id});
+    const loading=el('p','正在加载报告…');
+    more.append(loading);
+    let data;
+    try{data=await api('report',{type,id:row.id})}
+    finally{loading.remove()}
     const labels={new:'新增',unchanged:'无变化',updated:'更新',failed:'失败',pending:'待处理或待审核',cached:'复用结果',review:'需复核',moved:'位置变化',verified:'已校验',restored:'重新找到',
       video:'跳过视频',system_file:'跳过系统文件',unreadable_cache:'跳过无法识别的缓存文件'};
     more.append(el('pre',Object.entries(data.counts).map(([k,v])=>(labels[k]||k)+' '+v).join('，')||'暂无统计'));
@@ -502,15 +581,21 @@ async function reports(){
      more.append(button('前往 AI 识别继续或重试',()=>aiPanel(row.id),'write-action'));
     if(type==='ai'&&['done','partial'].includes(row.state))more.append(button('重新生成报告',async()=>{
      if(!confirm('在本机索引目录生成报告？方案任务同时生成 HTML 和 CSV，含路径、缩略图或哈希，请勿公开分享。'))return;
-     const result=await api('report/write',{id:row.id});
-     more.append(el('pre','已保存 '+result.path+(result.csv?'\nCSV · '+result.csv:'')));
+     await perform('生成报告',async()=>{
+      const result=await api('report/write',{id:row.id});
+      more.append(el('pre','已保存 '+result.path+(result.csv?'\nCSV · '+result.csv:'')));
+     },'报告已保存');
     },'write-action'));
     reportErrors(more,data.errors,labels);
-    if(type==='scan'&&['running','paused','enumerating'].includes(row.state))more.append(button('结束未完成扫描',async()=>{if(confirm('保留已提交记录，取消剩余工作？')){await api('cancel',{id:row.id});reports()}},'write-action'));
+    if(type==='scan'&&['running','paused','enumerating'].includes(row.state))more.append(button('结束未完成扫描',()=>{
+     if(confirm('保留已提交记录，取消剩余工作？'))return perform('结束扫描',async stage=>{
+      await api('cancel',{id:row.id});stage('刷新任务报告','扫描已结束');await reports()
+     },'已结束扫描，已提交的记录已保留')
+    },'write-action'));
     lockWrites();
    };
   }
  }
  d.append(el('h3','最近修改'));for(const r0 of r.edits)d.append(historyLine(r0));
 }
-$('reports').onclick=reports;
+$('reports').onclick=()=>perform('加载任务报告',reports);

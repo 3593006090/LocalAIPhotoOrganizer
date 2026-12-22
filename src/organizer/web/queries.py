@@ -243,7 +243,7 @@ def recognition_runs(db, run=None):
             ORDER BY id DESC LIMIT 50
         )
         SELECT id,task,json_extract(config,'$.scheme.name') name,
-               json_extract(config,'$.scheme.revision') revision,
+               json_extract(config,'$.scheme.revision') revision,json_extract(config,'$.scheme.model') model,
                state IN ('interrupted','running') AND EXISTS(
                    SELECT 1 FROM ai_items WHERE run=recent.id AND state IN ('queued','second')) resume,
                EXISTS(SELECT 1 FROM ai_items WHERE run=recent.id AND state='failed') failed

@@ -248,8 +248,23 @@ dialog button {margin:3px 2px}
 pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:var(--subtle);padding:14px;border-radius:12px;max-height:45vh;overflow:auto}
 #notice {
   position:fixed;bottom:26px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;
-  background:#303134;color:white;padding:12px 20px;border-radius:12px;z-index:50;overflow-wrap:anywhere;
+  background:#303134;color:white;padding:12px 20px;border-radius:12px;z-index:50;overflow-wrap:anywhere;pointer-events:none;
 }
+.feedback {display:flex;align-items:center;gap:9px;font-weight:500}
+#modalNotice {flex-basis:100%;padding:8px 12px;border-radius:10px;background:var(--pale);color:#12499b;max-height:24dvh;overflow:auto}
+#modalNotice[data-kind=success] {background:#e7f5ec;color:#116738}
+#modalNotice[data-kind=error] {background:#fcebea;color:var(--danger)}
+#notice[data-kind=error] {background:#9e2520}
+#notice[data-kind=success] {background:#146439}
+.feedback[data-kind=success]::before {content:"✓"}
+.feedback[data-kind=error]::before {content:"!";font-weight:700}
+.feedback[data-kind=pending]::before,button[aria-busy=true]::before {
+  content:"";flex:none;width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;
+  border-radius:50%;animation:waiting .8s linear infinite;
+}
+@keyframes waiting {to {transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce) {.feedback::before,button[aria-busy=true]::before {animation:none}}
+#body[inert] {opacity:.72;cursor:wait}
 .directory-row {gap:5px;flex-wrap:wrap}
 .directory-row label {color:var(--ink);font-weight:600;font-size:14px}
 .directory-row button {background:var(--pale);border-color:transparent;margin:0;padding:6px 12px}
@@ -317,7 +332,7 @@ dialog .candidate :is(input,select) {margin:0;padding:7px 9px}
 .candidate input:nth-last-child(2) {grid-column:2/4}
 .candidate input:last-child {grid-column:4/-1}
 #modal:has(.comparison) {width:min(860px,94vw)}
-#modal:has(.oc-grid) {width:min(950px,95vw)}
+
 .comparison,.oc-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px}
 .oc-grid {grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin:12px 0}
 .comparison article,.oc-item {padding:10px;border:1px solid var(--line);border-radius:14px}
@@ -328,6 +343,53 @@ dialog .candidate :is(input,select) {margin:0;padding:7px 9px}
 .oc-item:has(input:checked) {background:var(--pale);border-color:var(--blue)}
 .oc-controls {display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .oc-controls select {width:auto;max-width:min(245px,100%);margin:0}
+#modal:has(.oc-shell) {width:min(1170px,96vw)}
+.oc-shell {display:grid;grid-template-columns:192px minmax(0,1fr);gap:22px;min-height:min(550px,68dvh)}
+.oc-shell nav,.oc-side {align-self:start;background:var(--surface);border-radius:18px;padding:12px;position:sticky;top:56px}
+.oc-shell nav button {margin:2px 0}
+.oc-shell nav .primary {margin-bottom:14px;justify-content:center}
+.oc-shell nav .primary:hover {background:#0842a0;color:white}
+.oc-panel .oc-controls input[type=search] {margin:0;flex:1 1 190px}
+.oc-summary {color:var(--muted);margin:10px 0;font-size:13px}
+.oc-panel h3 {font-size:17px}
+.oc-empty {text-align:center;padding:60px 12px;color:var(--muted)}
+.oc-empty .icon {height:42px;width:42px;color:var(--blue)}
+.oc-albums {grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr))}
+.oc-albums .oc-item {text-align:left;margin:0;padding:8px 8px 12px}
+.oc-cover {display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:3px;height:152px;border-radius:10px;overflow:hidden;background:var(--subtle);place-items:center}
+.oc-cover img {height:100%;min-height:0;object-fit:cover;border-radius:0}
+.oc-cover :first-child,.oc-cover :last-child:nth-child(2) {grid-row:span 2}
+.oc-cover :only-child {grid-column:span 2;object-fit:contain}
+.oc-meta {display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 4px 4px;font-size:16px}
+.oc-meta span {flex:none;border-radius:16px;padding:2px 9px;font-size:12px}
+.oc-ok {background:#def5e8;color:#116738}
+.oc-wait {background:#fff1d5;color:#854d08}
+.oc-albums small {margin-left:4px}
+.oc-review {grid-template-columns:minmax(0,1fr) 230px}
+.oc-review b {color:var(--blue)}
+.oc-side .oc-controls {display:grid;grid-template-columns:1fr;gap:6px}
+.oc-side button,.oc-side select {width:100%;margin:0}
+.oc-side .oc-controls+.oc-controls {margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.oc-side button.danger {color:var(--danger)}
+.oc-review .oc-item {position:relative;padding:6px;overflow-wrap:anywhere}
+.oc-review .oc-item:has(:checked) {box-shadow:0 0 0 1px var(--blue)}
+.oc-review .oc-item input {width:18px;height:18px;position:absolute;left:6px;top:6px}
+.oc-review .oc-item small {color:#174ea6}
+.oc-review .oc-item span {display:block;margin:6px 2px}
+.oc-zoom {position:absolute;top:6px;right:6px;padding:6px;margin:0}
+dialog.oc-large {width:min(900px,95vw);text-align:center}
+.oc-large img {width:100%;height:65dvh;object-fit:contain;display:block}
+@media(max-width:800px){
+ .oc-shell {grid-template-columns:minmax(0,1fr);min-height:0;gap:10px}
+ .oc-shell nav,.oc-side {position:static;display:flex;flex-wrap:wrap;gap:4px;padding:6px}
+ .oc-shell nav button,.oc-shell nav .primary {width:auto;margin:0;padding:6px 9px;gap:5px}
+ .oc-shell nav h3 {display:none}
+ .oc-side .oc-controls {display:flex;width:100%}
+ .oc-side button,.oc-side select {width:auto;flex:1 1 110px}
+ .oc-review .oc-grid {grid-template-columns:repeat(auto-fill,minmax(min(132px,100%),1fr))}
+ .oc-review .oc-item img {height:135px}
+}
+.oc-review label {display:block;cursor:pointer;color:var(--ink)}
 
 /* Task log and dedicated tasks window */
 #activity {grid-row:4}

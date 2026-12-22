@@ -167,14 +167,9 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#tagProfile,#forceTags,.ai-index")).to_have_count(0)
         expect(page.locator("#body")).not_to_contain_text("预览打标签")
         expect(page.locator("#body")).not_to_contain_text("导入旧确认")
-        expect(page.locator("#tagModel")).to_have_value("siglip")
+        expect(page.locator("#tagModel")).to_have_count(0)
         page.get_by_text("复制",exact=True).click()
         page.fill("#schemeName","单标签")
-        page.fill("#hint0","有界面")
-        for key,example in [("qwen4","多个无关角色"),("qwen","仅有单幅"),("siglip","单幅场景")]:
-            page.select_option("#tagModel",key)
-            assert example in page.locator("#exclude0").get_attribute("placeholder")
-            expect(page.locator("#hint0")).to_have_value("有界面")
         page.get_by_text("清空",exact=True).click()
         expect(page.locator("#body")).to_contain_text("请至少勾选一个标签")
         page.fill("#newTagName","食物")
@@ -182,21 +177,49 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#tagChoices .candidate")).to_have_count(1)
         expect(page.locator("#label0")).to_have_value("食物")
         check_prompt_guide(page)
-        page.select_option("#tagModel","qwen")
+        page.fill("#hint0","餐盘中的披萨")
         expect(page.get_by_text("前往 AI 识别",exact=True)).to_be_hidden()
-        page.get_by_text("保存方案",exact=True).click()
+        save=page.locator(".scheme-actions .primary")
+        notice=page.locator("#modalNotice")
+        held=[]
+        page.route("**/schemes/save",lambda route:held.append(route),times=1)
+        with page.expect_request("**/schemes/save"):
+            save.click()
+        expect(notice).to_contain_text("正在保存方案")
+        expect(notice).to_be_in_viewport()
+        expect(save).to_be_disabled()
+        page.keyboard.press("Escape")
+        expect(page.locator("#modal")).to_be_visible()
+        save.evaluate("b=>b.click()")
+        expect(notice).to_contain_text("已等待")
+        assert requests==["save"]
+        held[0].fulfill(status=400,json={"error":"模拟保存失败"})
+        expect(notice).to_contain_text("模拟保存失败")
+        expect(notice).to_have_attribute("data-kind","error")
+        expect(save).to_be_enabled()
+        expect(page.locator("#schemeName")).to_have_value("单标签")
+        expect(page.locator("#hint0")).to_have_value("餐盘中的披萨")
+        requests.clear()
+        save.click()
+        expect(notice).to_have_text("方案已保存")
+        expect(notice).to_have_attribute("data-kind","success")
         expect(page.locator("#schemePick")).to_have_value("2")
         expect(page.locator("#heading")).to_have_text("分类方案")
         assert requests==["save"]
         page.get_by_text("前往 AI 识别",exact=True).click()
         expect(page.locator("#heading")).to_have_text("AI 识别")
         expect(page.locator("#aiScheme")).to_have_value("2")
-        expect(page.locator("#schemeName,#tagModel,#tagChoices")).to_have_count(0)
+        expect(page.locator("#schemeName,#tagChoices")).to_have_count(0)
         expect(page.locator("#body")).not_to_contain_text("保存方案")
+        expect(page.locator("#tagModel")).to_have_value("siglip")
+        for key,example in [("qwen4","多个无关角色"),("siglip","单幅场景"),("qwen","仅有单幅")]:
+            page.select_option("#tagModel",key)
+            expect(page.locator("#body")).to_contain_text(example)
+            expect(page.locator(".scheme-summary")).to_contain_text("餐盘中的披萨")
         page.select_option("#aiScheme","1")
-        expect(page.locator(".scheme-summary")).to_contain_text("SigLIP 2")
+        expect(page.locator(".scheme-summary")).to_contain_text("5 个候选标签")
         page.select_option("#aiScheme","2")
-        expect(page.locator(".scheme-summary")).to_contain_text("Qwen3-VL 2B")
+        expect(page.locator("#tagModel")).to_have_value("qwen")
         expect(page.locator(".scheme-summary")).to_contain_text("食物")
         page.check("#forceTags")
         expect(page.locator("#tagProfile")).to_have_value("standard")
@@ -206,7 +229,7 @@ def check_cancelled_task(page,folder,config):
         page.once("dialog",lambda dialog:dialog.dismiss())
         with page.expect_event("dialog") as cancelled:
             preview.click()
-        assert "单标签 v1" in cancelled.value.message
+        assert "单标签 v1" in cancelled.value.message and "Qwen3-VL 2B" in cancelled.value.message
         assert requests==["save","preview"]
         page.once("dialog",lambda dialog:dialog.accept())
         preview.click()
@@ -221,11 +244,17 @@ def check_cancelled_task(page,folder,config):
         assert db.execute("SELECT count(*) FROM ai_items WHERE state='pending'").fetchone()[0]==3
         config=json.loads(db.execute("SELECT config FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()[0])
         assert config["low_usage"] and config["batch"]==2 and config["force"]
-        assert config["tagModel"]=="qwen"
+        assert config["tagModel"]==config["scheme"]["model"]=="qwen"
+        assert db.execute("SELECT json_extract(settings,'$.model') FROM schemes WHERE id=2").fetchone()[0]=="siglip"
     page.click("#ai")
     expect(page.locator("#aiScheme")).to_have_value("2")
     expect(page.locator("#forceTags")).not_to_be_checked()
     expect(page.locator(".scheme-summary")).to_contain_text("1 个候选标签")
+    expect(page.locator("#body")).to_contain_text("可复用 3 张")
+    expect(page.locator("#tagModel")).to_have_value("qwen")
+    page.select_option("#tagModel","siglip")
+    expect(page.locator("#body")).not_to_contain_text("可复用 3 张")
+    page.select_option("#tagModel","qwen")
     expect(page.locator("#body")).to_contain_text("可复用 3 张")
     page.check("#forceTags")
     expect(page.locator("#body")).not_to_contain_text("可复用 3 张")
@@ -250,12 +279,30 @@ def check_history(page,folder):
         with page.expect_event("dialog") as preview:
             page.get_by_text(action,exact=True).click()
         assert f"单标签 v1 · {count} 张" in preview.value.message
+        assert "Qwen3-VL 2B" in preview.value.message
     page.get_by_text("查看全部识别任务",exact=True).click()
     expect(page.locator("#body")).to_contain_text("还没有分类方案")
     expect(page.locator("#body")).not_to_contain_text("预览打标签")
     page.get_by_text("前往分类方案",exact=True).click()
     expect(page.locator("#heading")).to_have_text("分类方案")
     expect(page.locator("#schemeName")).to_have_value("")
+
+    # A write can succeed even if the next gallery read fails.
+    page.set_viewport_size({"width":360,"height":640})
+    page.fill("#schemeName","刷新演练")
+    page.fill("#newTagName","风景")
+    page.get_by_text("新建并勾选",exact=True).click()
+    page.route("**/list",lambda route:route.fulfill(status=400,json={"error":"模拟刷新异常"}),times=1)
+    page.get_by_text("保存方案",exact=True).click()
+    expect(page.locator("#modalNotice")).to_contain_text("方案已保存，刷新图库失败")
+    expect(page.locator("#modalNotice")).to_be_in_viewport()
+    expect(page.locator("#schemeName")).to_have_value("刷新演练")
+    with storage.reader(folder) as db:
+        assert db.execute("SELECT name,revision FROM schemes").fetchone()[:]==("刷新演练",1)
+    page.click("#close")
+    page.click("#reloadGallery")
+    expect(page.locator("#notice")).to_have_text("图库已刷新")
+    expect(page.locator("#notice")).to_be_in_viewport()
 
 
 def check():

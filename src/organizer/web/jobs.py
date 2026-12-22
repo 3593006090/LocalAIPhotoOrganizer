@@ -44,8 +44,13 @@ def preview_ai(db,data):
             raise ValueError("该识别任务已经结束")
         with db:
             scheme=original.get("scheme") or schemes.freeze(db,data["scheme"])
+        if not original:
+            model=data.get("tagModel",scheme["model"])
+            if model not in schemes.MODELS:
+                raise ValueError("请选择有效的识别模型")
+            scheme["model"]=model
         if scheme["model"]=="qwen4" and not download.large_ready():
-            raise ValueError("请先安装 4B 模型，或修改方案切换模型")
+            raise ValueError("请先安装 4B 模型，或在 AI 识别中选择其他模型启动新任务")
         versions=candidates.scope(db,task,retry,resume)
         if not versions:
             raise ValueError("没有可识别项。已确认图片请先选中重审")

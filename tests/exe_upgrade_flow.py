@@ -20,7 +20,7 @@ def menu(base,version):
     if version=="1.1.0" and not source.exists():
         source,=(ROOT/"dist").glob("*-1.1.0-win-x64.exe")
     shutil.copyfile(source,exe)
-    subprocess.run([exe,"--menu"],cwd=base,input=b"14\nY\n12\n",capture_output=True,check=True,timeout=150)
+    subprocess.run([exe,"--menu"],cwd=base,input=b"14\nY\n12\n",stdout=subprocess.PIPE,check=True,timeout=150)
     return exe
 
 
@@ -108,8 +108,7 @@ def exercise(home,base):
                 expect(page.locator("#schemePick")).to_have_value("2")
                 page.click("#close")
                 page.click("#ai")
-                # The pinned 2.0.2 package still has the combined dialog.
-                page.locator("#aiScheme,#schemePick").select_option(label="升级练习")
+                page.locator("#aiScheme").select_option(label="升级练习")
                 click("预览打标签 #1")
                 expect(page.locator("#job")).to_have_text("AI 打标签完成",timeout=210000)
                 expect(page.locator("#detail")).to_contain_text("升级练习")
@@ -155,7 +154,7 @@ def main():
         db.close()
         rollback=base/"rollback"
         shutil.copytree(home,rollback/"ShiGuang-v1")
-        exe=menu(base,"2.0.2")
+        exe=menu(base,"2.1.0")
         with sqlite3.connect(dbfile) as db:
             assert db.execute("pragma user_version").fetchone()==(6,)
             assert db.execute("select name from tags").fetchone()==("保留",)

@@ -41,11 +41,14 @@ function paged(parent,items,render){
  parent.append(content);draw(0);
 }
 function summaryCounts(x){return x.files+' 个文件 · '+x.reviews+' 条审核记录 · '+x.operations+' 条操作记录'}
-async function previewAction(action,extra={},back){
+function previewAction(action,extra={},back){
  if(extra.ids){
   if(!validSelection(extra.ids))return;
   extra.revision=state.revision;
  }
+ return perform('准备操作预览',()=>showPreview(action,extra,back));
+}
+async function showPreview(action,extra,back){
  const {token,plan}=await api('organize/preview',{action,...extra});
  const kind=plan.action,title=plan.mode==='once'?'一次确认移动':operations[kind],d=modal('操作预览 · '+title);
  $('modal').scrollTop=0;
@@ -79,17 +82,22 @@ async function previewAction(action,extra={},back){
  const accept=button('确认执行',async()=>{
   if(!confirm(title+(plan.items?'（'+plan.items.length+' 项）':'')+'？\n'+warning))return;
   accept.disabled=true;accept.textContent='执行中，请勿关闭';
-  $('close').disabled=true;
-  try{
+  await perform('执行'+title,async stage=>{
    const result=await api('organize/confirm',{token});
+   stage('刷新记录',result.errors?.length?'操作有异常，请核对记录':'操作已完成');
    selected.clear();if(kind==='trash')await refresh();else await clearFilters();
-   await organizePanel(['backup','restore'].includes(kind));
+   await showOrganization(['backup','restore'].includes(kind));
    $('body').prepend(el('pre',[result.message,...(result.errors||[])].join('\n')));
-  }finally{$('close').disabled=false;accept.textContent='请重新预览'}
+   return result;
+  },'操作已完成，请核对下方结果');
+  accept.textContent='请重新预览';
  },'primary');
  d.append(button('返回',back||(()=>organizePanel(['backup','restore'].includes(kind)))),accept);
 }
-async function organizePanel(backups=false){
+function organizePanel(backups=false){
+ return perform(backups?'加载备份记录':'加载整理记录',()=>showOrganization(backups));
+}
+async function showOrganization(backups){
  const data=await api('organize/history'),d=modal(backups?'备份恢复':'文件整理');
  if(backups){
   backupList(d,data.backups);

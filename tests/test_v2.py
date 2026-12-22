@@ -9,7 +9,7 @@ from PIL import Image
 
 from organizer import scan, schemes, storage
 from organizer.organize import snapshots
-from organizer.web import review
+from organizer.web import jobs, review
 
 
 class Library(unittest.TestCase):
@@ -96,6 +96,26 @@ class Inference(Library):
         self.upgrade()
         entry = schemes.change(self.db, preset())
         self.plan = schemes.freeze(self.db,entry["id"])
+
+    def test_run_model_override(self):
+        args=dict(task=1,scheme=self.plan["id"],tagModel="qwen")
+        preview=jobs.preview_ai(self.db,args)
+        self.assertEqual(preview["scheme"]["model"],"qwen")
+        self.assertEqual(preview["tagModel"],"qwen")
+        self.assertEqual(schemes.load(self.db,args["scheme"])["model"],"siglip")
+        with self.assertRaisesRegex(ValueError,"有效的识别模型"):
+            jobs.preview_ai(self.db,dict(args,tagModel="unknown"))
+        with patch.object(jobs.download,"large_ready",return_value=False):
+            with self.assertRaisesRegex(ValueError,"4B"):
+                jobs.preview_ai(self.db,dict(args,tagModel="qwen4"))
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs(task,config,state) VALUES(1,?,'interrupted')",
+                            (schemes.dump(dict(scheme=preview["scheme"])),))
+            self.db.execute("INSERT INTO ai_items VALUES(1,1,'queued',NULL),(1,2,'failed',NULL)")
+        for mode in ("retry","resume"):
+            original=jobs.preview_ai(self.db,{"task":1,mode:1,"tagModel":"siglip"})
+            self.assertEqual(original["tagModel"],"qwen")
+            self.assertEqual(original["count"],1)
 
     def test_model_inputs(self):
         sel = candidates.Candidates(self.plan)

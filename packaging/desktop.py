@@ -55,12 +55,12 @@ def launch(mode):
         return 0
     ready = HOME / ".ai-ready"
     if mode == "--install-only" or (mode != "--basic" and not ready.exists()):
-        print("首次准备 AI，建议预留 20 GB。将从 PyPI、PyTorch 和 Hugging Face 下载依赖与模型。")
+        print("首次准备 AI，建议预留 15 GB，含可选 4B 时建议预留 25 GB。将从 PyPI、PyTorch 和 Hugging Face 下载依赖与模型。")
         print("不上传图片。下载失败后可重新双击 EXE 补齐。")
         prepare_vc()
         result = setup("--install")
         if result == 0:
-            ready.write_text("2.0.2", encoding="ascii")
+            ready.write_text("2.1.0", encoding="ascii")
         elif mode != "--install-only":
             print("AI 安装未完成。先打开基础图库，可建索引、浏览和手动标注。")
         if mode == "--install-only":

@@ -70,16 +70,16 @@ function appendEntries(entries){
  else scrollLatest(prior>0);
 }
 function lockWrites(){
- $('singleStart').disabled=busy||starting||loadingPage||!state?.items?.length||filter.status==='hidden';
+ $('singleStart').disabled=busy||starting||actionPending||loadingPage||!state?.items?.length||filter.status==='hidden';
  $('immersiveStart').disabled=$('singleStart').disabled||filter.status==='confirmed'||!state?.statuses.pending;
  const selectors=['#ai','#plans','#groupConfirm','#organize','#backups','#settings','#manage','#cleanCatalog','#clearTags','#characters','#duplicates',
   '#select','#bulk button','#bulk select','#grid input','#empty button','#detail select',
   '#detail button:not(.similar)','#mode option[value="text"]','#body .write-action'];
  for(const node of document.querySelectorAll(selectors.join(','))){
-  const blocked=busy||starting||loadingPage||(node.id==='select'&&!state?.items?.length);
+  const blocked=busy||starting||loadingPage||actionPending||(node.id==='select'&&!state?.items?.length);
   if(node.disabled!==blocked){
    node.disabled=blocked;
-   node.title=blocked?(loadingPage?'图库加载中':'后台任务进行中，完成后可用'):'';
+   node.title=blocked?(loadingPage?'图库加载中':actionPending?'正在处理，请稍候':'后台任务进行中，完成后可用'):'';
   }
  }
  document.body.classList.toggle('working',busy);
@@ -90,16 +90,17 @@ async function loadWorkspace(){
  indexLabel(state.config);
 }
 let starting=false;
-async function startTask(route,data){
+async function startTask(route,data,stage){
  if(starting||busy)return;
  starting=true;
- $('modal').close();
  selected.clear();
  if(!taskView)bulk();
  lockWrites();
  $('job').textContent='正在准备任务，请稍候…';
  try{
   await api(route,data);
+  $('modal').close();
+  stage('读取任务进度','任务已提交');
   window.checkingDuplicates=route==='duplicates/start';
   busy=true;
  }finally{
@@ -107,13 +108,14 @@ async function startTask(route,data){
   await poll();
  }
 }
-$('reloadGallery').onclick=()=>{selected.clear();refresh()};
+$('reloadGallery').onclick=()=>perform('刷新图库',refresh,'图库已刷新');
 $('workspace').onclick=()=>window.open('/#'+token+(taskView?'':':tasks'),'_blank','noopener');
 $('pause').onclick=async()=>{
  waitingForPause=true;
  $('pause').disabled=true;
+ $('pause').textContent='正在暂停…';
  try{await api('pause');await poll()}
- catch(e){waitingForPause=false;$('pause').disabled=false;toast(e.message)}
+ catch(e){waitingForPause=false;$('pause').disabled=false;toast(e.message,'error')}
 };
 async function poll(){
  const ticket=++pollTicket;
@@ -139,7 +141,7 @@ async function poll(){
  }
  $('pause').hidden=!busy;
  $('pause').disabled=waitingForPause;
- $('pause').textContent=status.kind==='重复检查'?'停止检查':'暂停';
+ $('pause').textContent=waitingForPause?'等待停止…':status.kind==='重复检查'?'停止检查':'暂停';
  lockWrites();
  if(busy&&$('mode').value==='text'){
   clearTimeout(searchTimer);
@@ -152,7 +154,7 @@ async function poll(){
   await loadWorkspace();
   if(finished&&window.checkingDuplicates){
    window.checkingDuplicates=false;
-   if(!$('modal').open)await duplicatesPanel();
+   if(!$('modal').open)await showDuplicates(0,0);
   }
  }else if(changed&&busy&&!taskView)bulk();
 }

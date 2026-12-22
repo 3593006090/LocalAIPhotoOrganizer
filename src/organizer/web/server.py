@@ -286,8 +286,10 @@ class Handler(BaseHTTPRequestHandler):
             hidden=choices.hidden(db)
             saved=schemes.all_schemes(db)
             entries=[s for s in saved if choices.scheme_key(s["id"]) not in hidden]
-            last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
-            info=dict(list=entries,last=last and last[0],largeReady=download.large_ready())
+            last=db.execute("""SELECT json_extract(config,'$.scheme.id'),json_extract(config,'$.scheme.model')
+                               FROM ai_runs WHERE json_extract(config,'$.scheme.id') IS NOT NULL
+                               AND json_extract(config,'$.history') IS NULL ORDER BY id DESC LIMIT 1""").fetchone()
+            info=dict(list=entries,last=last and last[0])
             if data.get("edit"):
                 from . import sampling
                 return dict(info,reservedNames=[s["name"] for s in saved],
@@ -298,9 +300,9 @@ class Handler(BaseHTTPRequestHandler):
             if active:
                 catalog={v:k for k,v in review.catalog(db).items()}
                 if all(t["name"] in catalog for t in active["labels"]):
-                    selection=candidates.Candidates(dict(active,labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
+                    selection=candidates.Candidates(dict(active,model=last[1],labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
             tasks=repository.indexed_tasks(db,selection)
-            return dict(info,runs=queries.recognition_runs(db),
+            return dict(info,runs=queries.recognition_runs(db),largeReady=download.large_ready(),lastModel=last and last[1],
                         tasks=[dict(t,key=active["id"] if selection else None) for t in tasks])
         if self.path in ("/ai/start","/ai/preview") and not any(data.get(k) for k in ("scheme","retry","resume")):
             raise ValueError("请先选择分类方案")

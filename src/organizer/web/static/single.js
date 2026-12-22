@@ -32,6 +32,7 @@ async function startSingle(immersive){
   $('singleNext').disabled=closing||index<0||index>=ids.length-1;
   auto.disabled=size.disabled=closing||!!preferences||!ids.length;
   $('singleSave').disabled=closing||!!flight||!pending.size;
+  $('singleSave').textContent=flight?'保存中…':'立即保存';
   $('singleDiscard').hidden=!problem||!pending.size||!!flight;
   $('singleTrash').disabled=locked;
   const marked=pending.get(current?.version)?.trash;
@@ -173,7 +174,7 @@ async function startSingle(immersive){
     if(!entry.trash)pending.delete(id);
    }
   }
-  if(!trash.length)return;
+  if(!trash.length){message('已保存 '+labels.length+' 张判定');return}
   const preview=await api('organize/preview',{action:'trash',ids:trash.map(e=>e.version),revision});
   if(preview.plan.items.some((item,i)=>item.digest!==trash[i].sha256||item.version!==trash[i].version))
    throw Error('文件内容已更改，请刷新图库');
@@ -262,6 +263,7 @@ async function startSingle(immersive){
   const n=Number(size.value);
   if(!Number.isInteger(n)||n<1||n>100){size.value=limit;message('保存间隔为 1 至 100 张',true);return}
   const value=auto.checked;
+  message('正在保存审核设置…');
   preferences=api('review/options',{autoNext:value,batchSize:n,immersive}).then(()=>{
    limit=n;message((value?'已开启':'已关闭')+'自动下一张 · 每 '+n+' 张保存');
    if(!problem&&pending.size>=limit)flush();

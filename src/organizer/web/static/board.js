@@ -89,10 +89,13 @@ function editor(node,row,draft,change){
  };
  paint();
 }
-async function boardSave(entries){
- await api('board',{entries,revision:state.revision});
- for(const x of entries)drafts.delete(x.version);
- await refresh();toast('判定已保存，原图未变');
+function boardSave(entries){
+ return perform('保存判定',async stage=>{
+  await api('board',{entries,revision:state.revision});
+  stage('刷新图库','判定已保存');
+  for(const x of entries)drafts.delete(x.version);
+  await refresh();
+ },'判定已保存，原图未变');
 }
 function boardDetail(parent,row){
  const b=row.board,panel=el('div',null,'editor'),entry=drafts.get(row.version)||initial(row);
@@ -116,16 +119,21 @@ async function batch(group){
    data.target=state.tags[$('value').value];if(!data.target)return toast('请选择目标标签');
   }
  }
+ return perform('核对批量判定',stage=>confirmBatch(data,stage),count=>'已保存 '+count+' 张');
+}
+async function confirmBatch(data,stage){
  const sum=await api('board',{...data,preview:true});
  const prompt='目录 · '+folderName(filter.folder||'')+'\n'+Object.entries(sum.paths).map(([k,n])=>k+' · '+n+' 张').join('\n')+
   '\n当前筛选 '+$('title').textContent+' · '+[$('filterScheme'),$('filterFlag'),$('filter')].map(s=>s.selectedOptions[0]?.text).join(' / ')+
   ' '+[filter.q,filter.semantic,filter.fromDate,filter.toDate,filter.similar].filter(Boolean).join(' ')+
   '\n涉及 '+sum.total+' 张 / '+sum.pages+' 页 · 可确认 '+sum.count+' 张 · 跳过 '+(sum.total-sum.count)+' 张\n'+
   Object.entries(sum.skipped).map(([k,n])=>k+' '+n).join('\n');
- if(!sum.count){alert(prompt);return}
- if(!confirm(prompt+'\n保存每张图各自的标签和唯一目标？不会移动文件。'))return;
+ if(!sum.count){alert(prompt);return false}
+ if(!confirm(prompt+'\n保存每张图各自的标签和唯一目标？不会移动文件。'))return false;
+ stage('保存 '+sum.count+' 张判定');
  await api('board',{...data,digest:sum.digest});
- await refresh();toast('已保存 '+sum.count+' 张');
+ stage('刷新图库','已保存 '+sum.count+' 张');
+ await refresh();return sum.count;
 }
 function applyBoard(){
  const action=$('operation').value;

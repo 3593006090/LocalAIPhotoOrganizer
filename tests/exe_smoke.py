@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "LPO-2.0.2-win-x64.exe"
+EXE = "LPO-2.1.0-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -74,16 +74,20 @@ def main():
         home.rmdir()
         (work / "样本").mkdir()
         (work / "目标").mkdir()
-        subprocess.run([exe, "--menu"], input=b"12\n", stdout=subprocess.PIPE, check=True)
+        # Extract without opening the menu, which now initializes the index.
+        result = subprocess.run([exe, "--check"], input=b"", capture_output=True)
+        assert result.returncode != 0  # No AI dependencies in a fresh install.
         py = home / "runtime/python.exe"
         subprocess.run([py, "-X", "utf8", "-c", PROBE], cwd=home, check=True)
         subprocess.run([py, "-I", "-m", "pip", "check"], cwd=home, check=True)
         subprocess.run([py, "-X", "utf8", "-m", "organizer", "--root", str(work / "样本"),
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
-        # A populated 2.0.1 installation needs a one-time UI refresh.
-        (home / ".shiguang-2.0.2").unlink()
-        (home / ".shiguang-2.0.1").touch()
+        # A populated 2.0.2 installation needs a one-time UI refresh.
+        (home / ".shiguang-2.1.0").unlink()
+        (home / ".shiguang-2.0.2").touch()
+        assert (home / "docs/图文教程.md").is_file()
+        assert len(list((home / "docs/tutorial").glob("*.png"))) == 6
         mark = home / "src/organizer/web/static/lpo.svg"
         mark.unlink()
         ui = home / "src/organizer/web/static/organize.js"
