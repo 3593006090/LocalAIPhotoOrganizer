@@ -69,8 +69,8 @@ def stratified(groups, count, rng):
 
 def draw(db, data):
     count, task = data.get("count"), data.get("task")
-    if type(count) is not int or not 1 <= count <= 1000:
-        raise ValueError("抽样数量请填写 1 至 1000 的整数")
+    if type(count) is not int or not 1 <= count <= 3000:
+        raise ValueError("抽样数量请填写 1 至 3000 的整数")
     if type(task) is not int or task < 0:
         raise ValueError("请选择索引范围")
     groups = defaultdict(list)

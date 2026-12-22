@@ -15,6 +15,12 @@ class Allocation(TestCase):
             self.assertEqual(sum(v>=80 for v in ids),2)
         self.assertNotEqual(samples[0],samples[1])
 
+    def test_large_sample(self):
+        groups={"a":list(range(3600)),"b":list(range(3600,4000))}
+        ids=sampling.stratified(groups,3000,random.Random(1))
+        self.assertEqual(len(set(ids)),3000)
+        self.assertEqual(sum(v>=3600 for v in ids),300)
+
     def test_custom_categories(self):
         current=dict(names=["自定义收藏","人像"],onlyCurrent=True)
         self.assertEqual(set(sampling.vocabulary(current)),set(current["names"]))
@@ -35,6 +41,20 @@ class Survey(test_v2.Library):
         super().setUp()
         self.upgrade()
 
+    def test_draw_three_thousand(self):
+        db=self.db
+        with db:
+            db.executemany("INSERT INTO images(id) VALUES(?)",[(i,) for i in range(4,4001)])
+            db.execute("""INSERT INTO versions(id,image,task,sha256)
+                       SELECT id,id,1,printf('%064x',id) FROM images WHERE id>3""")
+            db.execute("""INSERT INTO files(image,version,key,path,state,last_task,mtime_ns)
+                       SELECT id,id,'sample'||id,'folder'||(id%10)||'/'||id,'online',1,1000000000
+                       FROM images WHERE id>3""")
+        sample=sampling.draw(db,dict(task=1,count=3000))
+        self.assertEqual(sample["total"],4000)
+        self.assertEqual(len(sample["items"]),3000)
+        self.assertEqual(len({t["version"] for t in sample["items"]}),3000)
+
     def test_scope_and_visibility(self):
         with self.db:
             self.db.execute("INSERT INTO tasks(plan,state) SELECT plan,state FROM tasks WHERE id=1")
@@ -42,9 +62,9 @@ class Survey(test_v2.Library):
             self.db.execute("INSERT INTO excluded_images SELECT image,key FROM files WHERE version=2")
         self.assertEqual([r["total"] for r in sampling.scopes(self.db)],[1,1])
         for task,expected in [(1,[1]),(2,[3]),(0,[1,3])]:
-            result=sampling.draw(self.db,dict(task=task,count=20))
+            result=sampling.draw(self.db,dict(task=task,count=3000))
             self.assertCountEqual([r["version"] for r in result["items"]],expected)
-        for invalid in (0,1001,True,3.5,None):
+        for invalid in (0,3001,True,3.5,None):
             with self.assertRaises(ValueError):
                 sampling.draw(self.db,dict(task=0,count=invalid))
 

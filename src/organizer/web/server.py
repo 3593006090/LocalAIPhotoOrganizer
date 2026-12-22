@@ -21,7 +21,7 @@ READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/confi
 ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","delete_backups":"删除备份","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
-ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+ASSETS={"/catalog.js":("catalog.js","text/javascript"),"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/lpo.svg":("lpo.svg","image/svg+xml"),
         "/welcome.svg":("welcome.svg","image/svg+xml"),
         "/single.js":("single.js","text/javascript"),
@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             # Up to 100 images with 20 additional Unicode tag names each.
-            if not 0<length<=(524288 if self.path in ("/review/tags","/board","/organize/preview","/schemes/save","/ai/start") else 65536):
+            if not 0<length<=(524288 if self.path in ("/review/tags","/board","/organize/preview","/schemes/save","/schemes/cleanup","/ai/start") else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
@@ -270,6 +270,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/schemes"):
             from .. import schemes
             from ..ai import tagging,candidates,repository,download
+            from . import catalog as choices
+            if self.path=="/schemes/choices":
+                return choices.choices(db)
+            if self.path=="/schemes/cleanup":
+                return choices.update(db,data)
             if self.path=="/schemes/save":
                 review.backup(db,state.folder)
                 return schemes.change(db,data)
@@ -278,12 +283,16 @@ class Handler(BaseHTTPRequestHandler):
                 return dict(count=schemes.import_history(db,data["id"],data["task"]))
             if data.get("run"):
                 return dict(runs=queries.recognition_runs(db,data["run"]))
-            entries=schemes.all_schemes(db)
+            hidden=choices.hidden(db)
+            saved=schemes.all_schemes(db)
+            entries=[s for s in saved if choices.scheme_key(s["id"]) not in hidden]
             last=db.execute("SELECT json_extract(config,'$.scheme.id') FROM ai_runs ORDER BY id DESC LIMIT 1").fetchone()
             info=dict(list=entries,last=last and last[0],largeReady=download.large_ready())
             if data.get("edit"):
                 from . import sampling
-                return dict(info,options=list(tagging.options(db)),scopes=sampling.scopes(db))
+                return dict(info,reservedNames=[s["name"] for s in saved],
+                            options=[n for n in tagging.options(db) if choices.tag_key(n) not in hidden],
+                            scopes=sampling.scopes(db))
             active=next((s for s in entries if last and s["id"]==last[0]),None)
             selection=None
             if active:

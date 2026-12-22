@@ -278,6 +278,12 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;background:var(--s
 .sample-types {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(164px,100%),1fr));gap:6px;margin:12px 0}
 .sample-types label {padding:8px 10px;border-radius:10px;background:white;cursor:pointer;color:var(--ink)}
 .sample-types b {margin-left:auto;color:var(--blue)}
+.catalog-tools {position:sticky;top:42px;background:white;padding:10px 0;z-index:1;border-bottom:1px solid var(--line)}
+.catalog-tools small {margin-right:auto}
+.catalog-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(196px,100%),1fr));gap:8px;margin:10px 0 16px}
+.catalog-grid label {display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;color:var(--ink);background:var(--surface);cursor:pointer;overflow-wrap:anywhere}
+.catalog-grid label:has(:checked) {background:var(--selected);color:#073c83}
+.catalog-grid small {display:block;font-size:12px}
 .prompt-guide {border:0;background:var(--surface);border-radius:14px;padding:0 14px;margin:12px 0}
 .prompt-guide summary {color:var(--blue);padding:12px 0}
 .prompt-guide[open] {padding-bottom:12px}

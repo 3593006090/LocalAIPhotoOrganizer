@@ -2,7 +2,7 @@ import io
 import json
 from array import array
 from collections import Counter
-from . import review
+from . import review,catalog
 from ..ai import frames,repository
 from ..organize import IN_TRASH
 from ..search import dates,vectors
@@ -184,7 +184,10 @@ def library(db,data,stats=None,matches=None,features=None):
             if matches is not None:
                 matches[key]=groups,phases,schemes
         statuses=dict(statuses,pending=phases["pending"],confirmed=phases["confirmed"],visible=visible)
-    return dict(groups=groups,schemes=schemes,items=items,tags=review.catalog(db),total=total,page=page,pageSize=size,
+    hidden=catalog.hidden(db)
+    tags={k:v for k,v in review.catalog(db).items() if catalog.tag_key(v) not in hidden}
+    schemes={k:v for k,v in schemes.items() if catalog.scheme_key(k) not in hidden}
+    return dict(groups=groups,schemes=schemes,items=items,tags=tags,total=total,page=page,pageSize=size,
                 config=json.loads(settings["config"] or "{}"),revision=settings["revision"],
                 counts=counts,statuses=statuses)
 

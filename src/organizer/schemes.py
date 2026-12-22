@@ -69,13 +69,18 @@ def change(db, data):
     with db:
         if data.get("delete") is True:
             db.execute("DELETE FROM schemes WHERE id=?", (key,))
+            db.execute("UPDATE review_settings SET revision=revision+1")
             return
         settings = normalize(data)
         name = review.tag_name(data.get("name"))
         if db.execute("SELECT 1 FROM schemes WHERE name=? AND id IS NOT ?", (name, key)).fetchone():
             raise ValueError("方案名称重复")
+        # Validate existing names (including role restrictions) without publishing
+        # draft-only categories to the whole library. freeze resolves new IDs.
+        known = {n.casefold() for n in review.catalog(db).values()}
         for label in settings["labels"]:
-            review.resolve_tags(db, [label["name"]], uuid4().hex)
+            if label["name"].casefold() in known:
+                review.resolve_tags(db, [label["name"]], uuid4().hex)
         if key is None:
             key = db.execute("INSERT INTO schemes(name,revision,settings) VALUES(?,1,?)",
                              (name, dump(settings))).lastrowid

@@ -14,7 +14,7 @@ function samplePanel(scopes,getLabels,createDraft){
  scope.id='sampleScope';scope.setAttribute('aria-label','抽样范围');
  scope.append(new Option('全部索引 · '+total+' 张','0'));
  for(const s of scopes)scope.append(new Option('#'+s.task+' · '+s.total+' 张 · '+s.roots.join('、'),s.task));
- count.id='sampleCount';count.type='number';count.min=1;count.max=1000;count.value=Math.min(total,60);
+ count.id='sampleCount';count.type='number';count.min=1;count.max=3000;count.value=Math.min(total,60);
  count.setAttribute('aria-label','抽样张数');
  const status=el('p'),gallery=el('div',null,'sample-grid'),pages=el('div',null,'sample-pages');
  const result=el('div'),notice=el('p'),controls=el('div',null,'sample-actions');
@@ -24,7 +24,7 @@ function samplePanel(scopes,getLabels,createDraft){
  only.type='checkbox';only.id='sampleOnlyCurrent';restrict.append(only,'仅从当前方案中推荐');
  const draw=button('随机抽样',async()=>{
   if(!count.value||!count.checkValidity()){
-   status.textContent='请填写 1 至 1000 的整数';count.focus();return;
+   status.textContent='请填写 1 至 3000 的整数';count.focus();return;
   }
   lock(true);status.textContent='正在按目录和月份随机抽样…';
   try{
@@ -145,7 +145,7 @@ function samplePanel(scopes,getLabels,createDraft){
  const field=el('label','抽取');field.append(count,'张');
  form.append(scope,field,draw);
  controls.append(restrict,analyze,notice);controls.hidden=true;
- panel.append(el('p','按子目录和修改月份分层随机抽取，包含已确认图片。样本可能漏掉少见类型。'),
+ panel.append(el('p','每次可抽取 1 至 3000 张。按子目录和修改月份分层随机抽取，包含已确认图片。样本可能漏掉少见类型。'),
   form,status,gallery,pages,controls,result,
   el('small','本机 SigLIP 2 默认比较当前方案的分类名称和 25 个常见分类。请核对后保存方案，再启动正式识别。'));
  panel.ontoggle=()=>{

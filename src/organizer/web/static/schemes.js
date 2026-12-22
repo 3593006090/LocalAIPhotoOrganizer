@@ -76,10 +76,14 @@ async function schemesPanel(saved=false){
  options(pick,Object.fromEntries(info.list.map(s=>[s.id,s.name])),'新方案');
  options(model,tagModels);
  catalog.id='vocabulary';add.setAttribute('list',catalog.id);
- for(const label of info.options)catalog.append(new Option(label,label));
+ const vocabulary=[...info.options];
+ for(const label of vocabulary)catalog.append(new Option(label,label));
  const dirty=()=>{modified=true;status.textContent='有未保存的修改';next.hidden=true};
  const discard=()=>!modified||confirm('放弃本次未保存的修改？');
  function draw(){
+  // Switching schemes must not carry local candidate names into another draft.
+  if(catalog.options.length!==vocabulary.length)
+   catalog.replaceChildren(...vocabulary.map(n=>new Option(n,n)));
   next.hidden=modified||!draft.id||!draft.labels.length;
   pick.value=draft.id||'';name.value=draft.name;model.value=draft.model;
   choices.replaceChildren();
@@ -135,6 +139,7 @@ async function schemesPanel(saved=false){
   button('删除方案',async()=>{if(draft.id&&confirm('仅删除此方案，保留图片和审核历史？')){
    await api('schemes/save',{...draft,delete:true});await schemesPanel()
   }}));
+ row.append(button('清理方案与标签',()=>{if(discard())return catalogPanel(true)}));
  const survey=samplePanel(info.scopes,()=>draft.labels,(labels,append)=>{
   if(append){
    const names=new Set(draft.labels.map(t=>t.name.trim().toLowerCase()));
@@ -146,7 +151,7 @@ async function schemesPanel(saved=false){
    return true;
   }
   if(!discard())return false;
-  const used=new Set(info.list.map(s=>s.name));
+  const used=new Set([...info.reservedNames,...info.list.map(s=>s.name)]);
   let title='抽样推荐方案';
   for(let i=2;used.has(title);i++)title='抽样推荐方案 '+i;
   draft={...blank(),name:title,labels};
@@ -159,7 +164,7 @@ async function schemesPanel(saved=false){
   survey,row,name,el('b','识别模型'),model,note,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
   el('small','上排填写名称、用途和子目录，下排填写可选说明和排除条件。'),catalog,add,
   button('新建并勾选',addLabel),button('全选已有标签',()=>{
-   for(const n of info.options)if(!draft.labels.some(t=>t.name===n))draft.labels.push({name:n});dirty();draw()
+   for(const n of vocabulary)if(!draft.labels.some(t=>t.name===n))draft.labels.push({name:n});dirty();draw()
   }),button('清空',()=>{draft.labels=[];dirty();draw()}),choices,actions);
  draw();
 }

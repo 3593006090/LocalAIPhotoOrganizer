@@ -170,6 +170,12 @@ async function refresh(){
  }
  if(ticket!==serial)return;
  selected.clear();
+ // Another tab can retire an option while it is still selected here.
+ if((filter.scheme&&!Object.hasOwn(r.schemes,filter.scheme))||(filter.tag&&!Object.hasOwn(r.tags,filter.tag))){
+  if(!Object.hasOwn(r.schemes,filter.scheme))filter.scheme='';
+  if(!Object.hasOwn(r.tags,filter.tag))filter.tag='';
+  return reset();
+ }
  state=r;filter.page=r.page;
  $('reviewProgress').max=Math.max(1,r.statuses.visible);
  $('reviewProgress').value=r.statuses.confirmed;
