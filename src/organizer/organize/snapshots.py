@@ -8,7 +8,7 @@ import sqlite3
 from uuid import uuid4
 
 from .. import storage,scan
-from .winfiles import safe,locked
+from .winfiles import safe,locked,dispose
 
 
 def checksum(path):
@@ -65,6 +65,45 @@ def listing(folder):
         except (ValueError,KeyError,OSError,TypeError):
             continue
     return sorted(rows,key=lambda x:x["created"],reverse=True)
+
+
+def deletion_plan(folder,names,all_backups):
+    if (not isinstance(names,list) or not names or type(all_backups) is not bool
+            or not all(isinstance(name,str) for name in names) or len(set(names))!=len(names)):
+        raise ValueError("请重新勾选要删除的备份")
+    if all_backups and set(names)!={row["name"] for row in listing(folder)}:
+        raise ValueError("备份列表已变化，请重新打开备份恢复")
+    entries=[]
+    for name in names:
+        data=metadata(folder,name)
+        path=folder/name
+        manifest=safe(path.with_suffix(".json"))
+        if manifest.stat().st_nlink!=1:
+            raise ValueError("备份说明文件存在硬链接，无法删除")
+        entries.append(dict(name=name,created=data["created"],reason=data["reason"],
+                            db_sig=scan.signature(path),sha=data["sha"],
+                            json_sig=scan.signature(manifest),json_sha=checksum(manifest)))
+    return entries
+
+
+def delete_backups(folder,entries):
+    deleted=0
+    errors=[]
+    for entry in entries:
+        path=folder/entry["name"]
+        try:
+            # Open both members before removing either. Never follow a replaced path.
+            with locked(path,entry["db_sig"],entry["sha"],remove=True) as database, \
+                 locked(path.with_suffix(".json"),entry["json_sig"],entry["json_sha"],remove=True) as manifest:
+                dispose(database)
+                deleted+=1
+                dispose(manifest)
+        except (ValueError,OSError) as exc:
+            errors.append(f"{path.name} · {exc}")
+    message=f"已删除 {deleted} / {len(entries)} 份备份"
+    if errors:
+        message+="，部分文件未删除，请核对详情"
+    return dict(message=message,errors=errors)
 
 
 def check(folder,name):

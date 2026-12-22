@@ -233,6 +233,8 @@ def build(db,folder,data):
     elif action in ("finish","undo","recheck"):
         plan["action"],item=reverse(db,action,data["id"])
         plan["items"]=[item]
+    elif action=="delete_backups":
+        plan.update(backups=snapshots.deletion_plan(folder,data.get("names"),data.get("all",False)))
     elif action=="restore":
         plan.update(backup=snapshots.check(folder,data["name"]),current=snapshots.stats(db))
     elif action=="backup":

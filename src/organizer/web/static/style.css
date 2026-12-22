@@ -212,6 +212,15 @@ details {padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
 summary {font-weight:500}
 summary::marker {color:#6f7886}
 summary:hover {color:var(--blue)}
+.backup-tools {justify-content:flex-start;background:var(--surface);padding:10px;border-radius:14px}
+.backup-tools small {margin-right:auto}
+button.backup-remove {color:var(--danger);border-color:#f5d3cf}
+button.backup-remove:enabled:hover {background:#fcebea;border-color:#eeb2aa}
+.backup-row {display:flex;align-items:flex-start;gap:12px;padding:12px 6px;border-top:1px solid var(--line)}
+.backup-row:has(:checked) {background:var(--pale)}
+.backup-row input[type=checkbox] {margin-top:3px}
+.backup-row details {flex:1;min-width:0;margin:0;padding:0;border:0;overflow-wrap:anywhere}
+.backup-row small {display:block;margin:4px 0}
 
 /* Dialogs and forms */
 dialog {

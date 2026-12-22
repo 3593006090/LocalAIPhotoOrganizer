@@ -447,6 +447,62 @@ class Safety(unittest.TestCase):
         self.assertEqual((self.out.parent/copy.name).read_bytes(),self.payload)
         self.assertEqual(self.out.read_bytes(),self.payload)
 
+    def test_delete_only_selected_backups_and_restore_remaining(self):
+        paths=[snapshots.save(self.db,self.folder,"manual") for _ in range(3)]
+        names=[paths[i].name for i in (0,2)]
+        token=self.preview("delete_backups",names=names)
+        self.assertTrue(all(path.exists() for path in paths))
+        self.assertFalse(self.commit(token)["errors"])
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        for path in paths:
+            self.assertEqual(path.exists(),path==paths[1])
+            self.assertEqual(path.with_suffix(".json").exists(),path==paths[1])
+        self.act("restore",name=paths[1].name)
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+
+    def test_delete_all_bound_to_current_list(self):
+        path=snapshots.save(self.db,self.folder,"one")
+        names=[s["name"] for s in snapshots.listing(self.folder)]
+        token=self.preview("delete_backups",names=names,all=True)
+        other=snapshots.save(self.db,self.folder,"two")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertTrue(path.exists() and other.exists())
+        unknown=self.folder/"review-unrelated.sqlite3"
+        unknown.write_bytes(b"keep")
+        self.act("delete_backups",names=names+[other.name],all=True)
+        self.assertFalse(snapshots.listing(self.folder))
+        self.assertEqual(unknown.read_bytes(),b"keep")
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+
+    def test_delete_rejects_invalid_and_changed_entries(self):
+        p=snapshots.save(self.db,self.folder,"one")
+        for names in ([],[p.name,p.name],["../"+p.name],["index.sqlite3"],[None],p.name):
+            with self.assertRaises(ValueError):
+                self.preview("delete_backups",names=names)
+        token=self.preview("delete_backups",names=[p.name])
+        with p.with_suffix(".json").open("a") as f:
+            f.write(" ")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertTrue(p.exists())
+        (self.root/"linked").hardlink_to(p.with_suffix(".json"))
+        with self.assertRaises(ValueError):
+            self.preview("delete_backups",names=[p.name])
+
+    def test_delete_keeps_corrupt_and_locked_pair(self):
+        bad,held,ok=[snapshots.save(self.db,self.folder,"manual") for _ in range(3)]
+        bad.write_bytes(b"changed")
+        token=self.preview("delete_backups",names=[bad.name,held.name,ok.name])
+        with held.with_suffix(".json").open("rb"):
+            result=self.commit(token)
+        self.assertEqual(len(result["errors"]),2,result)
+        self.assertFalse(ok.exists())
+        for path in (bad,held):
+            self.assertTrue(path.exists() and path.with_suffix(".json").exists())
+
     def test_broken_manifest_does_not_block_history(self):
         good=snapshots.save(self.db,self.folder,"good")
         bad=snapshots.save(self.db,self.folder,"broken")

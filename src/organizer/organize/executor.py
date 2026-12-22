@@ -99,6 +99,8 @@ def execute_one(db,op,item,action,stage,plan):
 
 def execute(db,folder,plan):
     action=plan["action"]
+    if action=="delete_backups":
+        return snapshots.delete_backups(folder,plan["backups"])
     if action=="restore":
         return snapshots.restore(db,folder,plan["backup"])
     backup=snapshots.save(db,folder,"手动备份" if action=="backup" else "文件操作前 · "+action)

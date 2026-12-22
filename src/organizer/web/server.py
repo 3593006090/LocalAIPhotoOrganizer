@@ -18,7 +18,7 @@ from .previews import Previews
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config"}
-ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
+ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","delete_backups":"删除备份","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
@@ -351,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
                     result["hiddenVersions"]=[v for v, in db.execute(
                         "SELECT version FROM operations WHERE batch=? AND state IN ('done','registered')",
                         (result["batch"],))]
-            summary=result["message"] if "items" in plan else "操作结束，请查看结果"
+            summary=result["message"] if "items" in plan or plan["action"]=="delete_backups" else "操作结束，请查看结果"
             state.activity.note("文件整理",f"{label} · {summary}")
             return result
         if self.path=="/detail":

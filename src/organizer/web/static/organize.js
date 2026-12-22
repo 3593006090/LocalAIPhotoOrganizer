@@ -92,12 +92,7 @@ async function previewAction(action,extra={},back){
 async function organizePanel(backups=false){
  const data=await api('organize/history'),d=modal(backups?'备份恢复':'文件整理');
  if(backups){
-  d.append(el('p',warnings.backup),button('手动备份',()=>previewAction('backup'),'primary'),el('h3','可恢复的快照'));
-  if(!data.backups.length)d.append(el('p','暂无快照'));
-  for(const snap of data.backups){
-   const item=section(d,snap.created.replace('T',' ')+' · '+(operations[snap.reason.split(' · ')[1]]||snap.reason));
-   item.append(el('p',summaryCounts(snap.counts)),el('small',snap.name),button('预览恢复',()=>previewAction('restore',{name:snap.name})));
-  }
+  backupList(d,data.backups);
   return;
  }
  if(state?.config.target&&state.total&&filter.status!=='hidden'){
@@ -142,4 +137,67 @@ async function organizePanel(backups=false){
 }
 $('trash').onclick=()=>previewAction('trash',{ids:[...selected]});
 $('organize').onclick=()=>organizePanel();
+function backupTitle(snap){
+ return snap.created.replace('T',' ')+' · '+(operations[snap.reason.split(' · ')[1]]||snap.reason);
+}
+function backupList(d,rows){
+ d.append(el('p',warnings.backup),button('手动备份',()=>previewAction('backup'),'primary'),el('h3','可恢复的快照'));
+ if(!rows.length){d.append(el('p','暂无快照'));return}
+ const bar=el('div',null,'line backup-tools'),count=el('small'),picked=new Set();
+ const remove=button('删除所选',()=>previewRemoval(remove,[...picked]),'backup-remove');
+ const all=button('删除全部',()=>previewRemoval(all,rows.map(s=>s.name)),'backup-remove');
+ function update(){
+  count.textContent='已选 '+picked.size+' / '+rows.length+' 份';
+  remove.disabled=!picked.size;
+ }
+ bar.append(count,remove,all);d.append(bar);update();
+ paged(d,rows,(box,snap)=>{
+  const row=el('div',null,'backup-row'),check=el('input');
+  check.type='checkbox';check.checked=picked.has(snap.name);
+  check.setAttribute('aria-label','选择备份 '+backupTitle(snap)+' '+snap.name);
+  check.onchange=()=>{if(check.checked)picked.add(snap.name);else picked.delete(snap.name);update()};
+  row.append(check);box.append(row);
+  const item=section(row,backupTitle(snap));
+  item.append(el('p',summaryCounts(snap.counts)),el('small',snap.name),button('预览恢复',()=>previewAction('restore',{name:snap.name})));
+ });
+ async function previewRemoval(trigger,names){
+  const every=names.length===rows.length;
+  const {token,plan}=await backupRequest(trigger,'正在核对…',()=>api('organize/preview',{action:'delete_backups',names,all:every}));
+  const previous=[...d.childNodes],scroll=$('modal').scrollTop;
+  modal(every?'确认删除全部备份':'确认删除所选备份');
+  const bytes=plan.backups.reduce((n,b)=>n+b.db_sig[1]+b.json_sig[1],0);
+  d.append(el('strong','将永久删除 '+names.length+' 份备份 · '+(bytes/1048576).toFixed(2)+' MiB'),
+   el('p',(every?'删除后将没有可恢复的快照。':'')+'此操作无法撤销。当前索引、审核记录和原图不受影响。','risk'));
+  const cancel=button('取消',()=>{
+   modal('备份恢复').append(...previous);$('modal').scrollTop=scroll;
+  });
+  const accept=button('确认永久删除',async()=>{
+   await backupRequest(accept,'正在校验并删除…',async()=>{
+    try{
+     const result=await api('organize/confirm',{token});
+     const fresh=await api('organize/history');
+     modal('备份恢复');
+     d.append(el('pre',[result.message,...result.errors].join('\n'),result.errors.length?'risk':''));
+     backupList(d,fresh.backups);
+    }catch(error){
+     modal('删除备份').append(el('p',error.message+'。请刷新备份列表核对结果。','risk'),
+      button('刷新备份列表',()=>organizePanel(true)));
+    }
+   });
+  },'backup-remove');
+  d.append(cancel,accept);cancel.focus();
+  paged(d,plan.backups,(box,snap)=>box.append(el('pre',backupTitle(snap)+'\n'+snap.name)));
+ }
+ async function backupRequest(trigger,label,work){
+  const original=trigger.textContent;
+  trigger.textContent=label;d.inert=true;$('close').disabled=true;
+  const stop=e=>e.preventDefault();
+  $('modal').addEventListener('cancel',stop);
+  try{return await work()}
+  finally{
+   trigger.textContent=original;d.inert=false;$('close').disabled=false;
+   $('modal').removeEventListener('cancel',stop);
+  }
+ }
+}
 $('backups').onclick=()=>organizePanel(true);
