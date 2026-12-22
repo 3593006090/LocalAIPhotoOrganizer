@@ -8,7 +8,7 @@ from time import monotonic
 import numpy as np
 
 from . import frames, prefetch, repository as repo, tagging
-from .models import PIPELINE
+from .models import PIPELINE, BatchMemoryError
 
 
 def failure(db, run, row, exc, state="failed"):
@@ -101,33 +101,71 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers,selec
             progress(batch_status("第一轮",count,total,started)+detail)
 
 
-def review_batch(db,run,model,batch,selection):
-    grouped=choices=None
-    parallel=(len(batch)>1 and all(len(images)==1 for _,images,_,_ in batch)
-              and not getattr(model,"group_disabled",False))
-    if parallel and all(ev.get("needsTags") for _,_,ev,_ in batch):
-        try:
-            results=model.predict_tag_batch([images for _,images,_,_ in batch],selection.names)
-            if len(results)==len(batch):
-                choices=results
-        except Exception as exc:
-            logging.info("转为逐张选标签 %s",exc)
-    if (parallel and all(ev["reasons"] for _,_,ev,_ in batch)
-            and not getattr(model,"group_disabled",False)
-            and callable(getattr(model,"predict_group",None))):
-        try:
-            results=model.predict_group([(images,boundary) for _,images,_,boundary in batch])
-            if len(results)==len(batch):
-                grouped=results
-        except Exception as exc:
-            logging.info("转为逐张复判 %s",exc)
+class ReviewWindow:
+    """Back off on CUDA pressure, then probe one larger size after stable batches."""
+    def __init__(self, maximum):
+        self.maximum=self.limit=maximum
+        self.cooldown=0
+        self.peak=0
+
+    def advance(self,model):
+        self.peak=0
+        if self.cooldown:
+            self.cooldown-=1
+            if not self.cooldown:
+                self.limit=min(self.limit+1,self.maximum)
+                model.group_disabled=False
+                if self.limit<self.maximum:
+                    self.cooldown=8
+
+    def collect(self,indices,predict,reasons):
+        result={}
+        while len(indices)>1 and self.limit>1:
+            part=indices[:self.limit]
+            try:
+                values=predict(part)
+                if len(values)!=len(part):
+                    raise ValueError("模型输出数量不匹配")
+            except BatchMemoryError:
+                self.limit=max(1,len(part)//2)
+                self.cooldown=8
+                reasons.add(f"显存不足，降至 {self.limit} 张")
+                continue
+            except Exception as exc:
+                reasons.add("批推理异常，逐张重试")
+                logging.info("并行复判失败 %s",type(exc).__name__)
+            else:
+                self.peak=max(self.peak,len(part))
+                for i,value in zip(part,values):
+                    if value is None:
+                        reasons.add("仅重试格式异常项")
+                    else:
+                        result[i]=value
+            indices=indices[len(part):]
+        return result
+
+
+def review_batch(db,run,model,batch,selection,window):
+    window.advance(model)
+    choices,grouped,reasons={},{},set()
+    still=[i for i,(_,images,_,_) in enumerate(batch) if len(images)==1]
+    if len(still)<len(batch):
+        reasons.add("动图独立处理")
+    if window.limit>1 and (window.cooldown or not getattr(model,"group_disabled",False)):
+        tags=[i for i in still if batch[i][2].get("needsTags")]
+        choices=window.collect(tags,lambda part:model.predict_tag_batch(
+            [batch[i][1] for i in part],selection.names),reasons)
+        if callable(getattr(model,"predict_group",None)):
+            checks=[i for i in still if batch[i][2]["reasons"]]
+            grouped=window.collect(checks,lambda part:model.predict_group(
+                [(batch[i][1],batch[i][3]) for i in part]),reasons)
     for i,(row,images,evidence,boundary) in enumerate(batch):
         try:
             second=None
             if evidence["reasons"]:
-                second=grouped[i] if grouped else model.predict(images,vl="boundary" if boundary else True)
+                second=grouped[i] if i in grouped else model.predict(images,vl="boundary" if boundary else True)
             if evidence.get("needsTags"):
-                chosen=choices[i] if choices is not None else model.predict_tags(images,selection.names)
+                chosen=choices[i] if i in choices else model.predict_tags(images,selection.names)
                 selection.refine(evidence,chosen)
         except Exception as exc:
             failure(db,run,row,exc,"review" if isinstance(exc,ValueError) and not evidence.get("scheme") else "failed")
@@ -138,7 +176,10 @@ def review_batch(db,run,model,batch,selection):
                 repo.save(db,run,row["version"],evidence,second=second)
         except Exception as exc:
             failure(db,run,row,exc)
-    return grouped is not None or choices is not None
+    mode=f"{window.peak} 张并行" if choices or grouped else "单张"
+    if window.cooldown:
+        reasons.add(f"并行上限 {window.limit} 张")
+    return mode,sorted(reasons)
 
 
 def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selection):
@@ -154,6 +195,7 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
     count=0
     large=selection.model=="qwen4"
     review_size=1 if workers==1 else min(size,4)
+    window=ReviewWindow(review_size)
     with closing(prefetch.batches(items,review_size,workers,edge=672 if large else 448)) as groups:
         for rows in groups:
             if show_steps:
@@ -168,10 +210,9 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
                     batch.append((row,future.result(),evidence,boundary))
                 except Exception as exc:
                     failure(db,run,row,exc)
-            grouped=review_batch(db,run,model,batch,selection)
+            mode,reasons=review_batch(db,run,model,batch,selection,window)
             count+=len(rows)
-            mode=f"{len(batch)} 张并行" if grouped else "单张"
-            detail=mode+device_info(model) if batch else "读取失败"
+            detail=" · ".join([mode+device_info(model),*reasons]) if batch else "读取失败"
             progress(batch_status("复判",count,total,started)+" · "+detail)
 
 

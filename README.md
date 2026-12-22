@@ -70,6 +70,7 @@
 
 - [SigLIP 2 Base](https://huggingface.co/google/siglip2-base-patch16-224) 负责第一轮分类和图像特征。[Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) 负责疑难复判，选为标签模型时还会看图挑选内容标签。可选的 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) 接替 2B 完成选标签与复判，使用 bitsandbytes 量化语言层。模型交替载入，详见[基础校验清单](src/organizer/ai/weights.json)和 [4B 校验清单](src/organizer/ai/qwen4.json)。
 - 安装程序从 PyPI、PyTorch 和 Hugging Face 获取依赖及模型。日常分析不调用在线视觉 API，不上传图片、缩略图、EXIF 或向量。软件不使用 OCR，无法按截图里的文字检索。
+- 「筛选与工具 → 电源管理」可查看 NVIDIA 即时读数，选择「最高性能优先」或「恢复默认」。设置按程序名匹配，可能影响其他同名 Python 程序，重启后仍保留。程序不会自行切换。建议先用默认模式比较同一批样本的识别耗时。
 - 审核服务只监听本机 `127.0.0.1` 的随机端口。启动 start.bat 时会初始化或升级索引，升级前自动备份。标题下的本机网页地址在窗口开启期间有效，请勿分享。回车进入工作台，**3** 打开分类方案，**11** 打开任务中心，**13** 检查离线环境，**14** 校验数据库，**12** 退出服务。
 - 在确认工作台的「筛选与工具」中选择「清除全部标签」可预览影响范围。确认后先备份，再清除整个在线图库（回收站除外）的标签、当前 AI 建议和关联归档目标。不会删除或移动原图。
 - `.local-index/` 含图库路径、向量、审核记录、快照和报告，`.stage8/` 含盲评文件摘要及人工答案。两者都属于私人数据。分享项目时也要检查另行导出的 HTML 和 CSV 文件。

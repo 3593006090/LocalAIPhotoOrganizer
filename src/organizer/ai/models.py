@@ -17,6 +17,21 @@ PREVIOUS_PIPELINE=ENCODER+"+"+VLM+"/rules-3"
 PIPELINE=ENCODER+"+"+VLM+"/rules-4"
 
 
+class BatchMemoryError(ValueError):
+    """Retry a smaller group without treating the images as failures."""
+
+
+def parse_batch(texts, parser):
+    # None is a retry marker. An empty set is a valid no-match result.
+    results = []
+    for text in texts:
+        try:
+            results.append(parser(text))
+        except ValueError:
+            results.append(None)
+    return results
+
+
 @dataclass(frozen=True)
 class TagBatch:
     names: tuple
@@ -111,8 +126,11 @@ class Models:
         for reply in replies:
             code=reply.strip().upper().rstrip("。.")
             if code not in ("Y","N","U"):
-                raise ValueError("兽人复判结果未通过格式检查")
-            results.append(["00",code])
+                if len(samples)==1:
+                    raise ValueError("兽人复判结果未通过格式检查")
+                results.append(None)
+            else:
+                results.append(["00",code])
         return results
 
     def classify(self,frames,device,boundary):
@@ -159,7 +177,8 @@ class Models:
             if isinstance(vl,TagBatch):
                 names=vl.names
                 texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None)),limit=192)
-                return [tagging.parse_selection(text,names,bool(getattr(self,"conditions",None))) for text in texts]
+                numbered=bool(getattr(self,"conditions",None))
+                return parse_batch(texts,lambda text:tagging.parse_selection(text,names,numbered))
             if isinstance(vl,tuple):
                 prompt=tagging.question(vl,getattr(self,"conditions",None))
                 for attempt in range(2):
@@ -177,7 +196,7 @@ class Models:
                     return self.furry_review(frames,device)
                 return self.furry_review([(frames,False)],device)[0]
             if vl=="group":
-                return [parse(text) for text in self.generate(frames,device,QUESTION)]
+                return parse_batch(self.generate(frames,device,QUESTION),parse)
             if vl:
                 return self.classify(frames,device,vl=="boundary")
             return self._label_batch(frames,device)
@@ -195,8 +214,13 @@ class Models:
         choices=[set() for _ in samples]
         for group in batched(names,16):
             results=self.predict(samples,vl=TagBatch(group))
-            for chosen,result in zip(choices,results,strict=True):
-                chosen.update(result)
+            if len(results)!=len(samples):
+                raise ValueError("模型输出数量不匹配")
+            for i,result in enumerate(results):
+                if result is None:
+                    choices[i]=None
+                elif choices[i] is not None:
+                    choices[i].update(result)
         return choices
 
     def predict(self, frames, vl=False):
@@ -219,10 +243,16 @@ class Models:
                     return result
                 except self.torch.cuda.OutOfMemoryError:
                     logging.warning("显存不足，降低批次或分辨率")
-                self.release()
                 if grouped:
+                    # Keep a loaded 4B model resident when only generation ran
+                    # out of scratch space. Loading the weights again is costly.
+                    if getattr(self,"model",None) is not None:
+                        cuda.empty_cache()
+                    else:
+                        self.release()
                     self.group_disabled=True
-                    raise ValueError("显存不足，切换单张复判")
+                    raise BatchMemoryError("显存不足，切换单张或小批复判")
+                self.release()
                 if not vl and len(frames)>1:
                     n=len(frames)//2
                     return self.predict(frames[:n])+self.predict(frames[n:])
@@ -232,7 +262,7 @@ class Models:
                         im.thumbnail((280,280))
                     return self.predict(reduced,vl)
         if grouped:
-            raise ValueError("可用显存不足，使用单张复判")
+            raise BatchMemoryError("可用显存不足，使用单张复判")
         if large:
             raise RuntimeError("4B 模型可用显存不足，请关闭占用显存的程序或使用 2B")
         self.devices.add("cpu")

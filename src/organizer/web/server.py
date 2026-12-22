@@ -27,6 +27,7 @@ ASSETS={"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","
         "/single.js":("single.js","text/javascript"),
         "/immersive.js":("immersive.js","text/javascript"),
         "/sampling.js":("sampling.js","text/javascript"),
+        "/power.js":("power.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
         "/characters.js":("characters.js","text/javascript"),
@@ -154,6 +155,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):
                 raise ValueError("请求格式无效")
             jobs_state=self.server.jobs
+            if self.path in ("/power","/power/apply"):
+                from .power import control
+                return self.send(200,control(data if self.path=="/power/apply" else None))
             if self.path=="/sample/result":
                 sample=jobs_state.sample
                 if not sample or data.get("token")!=sample["token"]:
