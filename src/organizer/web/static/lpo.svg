@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <title>LPO LPO</title>
+  <title>LocalPhotoOrganizer (LPO)</title>
   <path fill="#EA4335" d="M3 44V19A16 16 0 0 1 19 3h12a6 6 0 0 1 0 12H19a4 4 0 0 0-4 4v25Z"/>
   <circle fill="#FBBC04" cx="51" cy="13" r="10"/>
   <clipPath id="frame"><rect x="3" y="3" width="58" height="58" rx="16"/></clipPath>

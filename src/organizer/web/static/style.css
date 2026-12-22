@@ -59,7 +59,18 @@ input[type=checkbox] {width:17px;height:17px;flex:none;margin:0}
 
 /* Application bar */
 header {padding:14px clamp(14px,1.8vw,32px);gap:6px}
-header strong {font-size:23px;font-weight:600;white-space:nowrap}
+header strong {
+  container:brand / inline-size;flex:0 1 250px;min-width:96px;
+  font-size:23px;font-weight:700;white-space:nowrap;
+}
+header > :is(.steps,button) {flex-shrink:0}
+.wordmark {letter-spacing:.025em}
+.wordmark em {font-style:normal;color:var(--blue)}
+.wordmark span {display:none}
+@container brand (min-width:240px) {
+  .wordmark {font-size:19px;letter-spacing:-.035em}
+  .wordmark span {display:inline}
+}
 header button,.toolbar button,.gallery-title button:not(.primary),#panes button,nav button,.task-bar button,#close {
   background:transparent;color:#444746;border-color:transparent;
 }
@@ -421,7 +432,7 @@ body:not(.tasks-only) #activity:has(.log-row:only-child) :is(#logLines,#follow,#
 }
 @media(max-width:980px) {
   header {flex-wrap:wrap;padding-block:7px}
-  header strong {margin-right:auto;font-size:20px}
+  header strong {flex:1 0 82px;margin-right:auto;font-size:20px}
   header strong img {width:32px;height:32px}
   .steps {order:1;flex-basis:100%;justify-content:space-around}
   .steps button {padding:7px 12px}

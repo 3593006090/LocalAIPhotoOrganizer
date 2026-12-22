@@ -18,7 +18,9 @@ def responsive_board(page):
     for width, height in [(320, 600), (390, 760), (860, 680), (861, 650), (1050, 700), (1280, 800)]:
         page.set_viewport_size(dict(width=width, height=height))
         brand = page.locator("header strong")
-        expect(brand).to_have_text("LPO")
+        expected = "LocalPhotoOrganizer" if width >= 860 else "LPO"
+        expect(brand).to_have_text(expected, use_inner_text=True)
+        assert brand.evaluate("node=>node.scrollWidth<=node.clientWidth"), width
         expect(brand).to_be_in_viewport(ratio=1)
         assert page.evaluate("""() => [...document.querySelectorAll(
             'html,body,header,#panes,#layout,main,nav,aside,#activity'
