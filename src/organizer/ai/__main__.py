@@ -4,7 +4,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
-from .. import scan, storage, schemes, runtime
+from .. import projects, scan, storage, schemes, runtime
 from ..web import review
 from . import repository as repo
 from .engine import execute
@@ -14,6 +14,7 @@ from .models import Models
 
 def main():
     parser=argparse.ArgumentParser(description="本地 AI 分析，默认预览")
+    parser.add_argument("--project", help="已建立的 LPO 工程目录")
     parser.add_argument("--task",required=True,type=int)
     parser.add_argument("--batch",type=int,default=4,choices=range(1,17))
     parser.add_argument("--gpu-mib",type=int,default=5300)
@@ -23,8 +24,9 @@ def main():
     args=parser.parse_args()
     if not 0<=args.gpu_mib<=6144:
         parser.error("显存预算必须在 0 至 6144 MiB，0 表示只用 CPU")
-    folder=scan.local(Path(__file__).resolve().parents[3]/".local-index")
-    path=scan.local(folder/"index.sqlite3")
+    home=Path(__file__).resolve().parents[3]
+    folder=scan.local(args.project or home/".local-index")
+    path=storage.existing_index(folder)
     if not path.is_file():
         parser.error("请先建立扫描索引")
     preview=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
@@ -36,20 +38,23 @@ def main():
         print(json.dumps(scope,ensure_ascii=False))
         print(f"任务 {args.task} 可分析 {count} 张。首次升级会在 {folder} 备份数据库，"
               f"写入分类建议、向量及中文 HTML 报告，不改原图。显存预算 {args.gpu_mib} MiB。")
-        if preview.execute("PRAGMA user_version").fetchone()[0]!=6:
-            parser.error("请先用菜单 14 升级并校验旧库")
+        if preview.execute("PRAGMA user_version").fetchone()[0] not in ((7,) if args.project else (6,7)):
+            parser.error("请先在图库中接入或创建工程")
         if not args.scheme:
             for item in schemes.all_schemes(preview):
                 print(item["id"],item["name"],item["model"])
             return
+        expected=projects.project_info(preview)
         wanted=schemes.load(preview,args.scheme)
         print(json.dumps(wanted,ensure_ascii=False))
     finally:
         preview.close()
     if not args.confirm or not count:
         return
-    print("本次临时文件和 AI 缓存目录", runtime.configure(folder))
-    with storage.database(folder) as db:
+    print("本次临时文件和 AI 缓存目录", runtime.configure(home/".lpo-state"))
+    with projects.session_lock(folder), storage.database(folder, existing=True) as db:
+        if projects.project_info(db)!=expected:
+            raise ValueError("工程身份变化，请重新预览")
         if scope!=repo.select_task(db,args.task) or count!=repo.image_count(db,args.task):
             raise ValueError("扫描范围发生变化，请重新预览")
         review.views(db)

@@ -24,3 +24,5 @@ __pycache__/
 /.local-index/
 /.stage8/
 /返回*图库.url
+
+/.lpo-state/

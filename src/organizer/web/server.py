@@ -5,23 +5,24 @@ import secrets
 import subprocess
 import sys
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import storage
+from .. import projects, scan, storage
 from ..organize import plans,executor
 from ..search import exports
 from ..oc import service as characters
 from . import feedback,jobs,queries,review
 from .previews import Previews
+from .project_manager import ProjectManager
 
 STATIC=Path(__file__).with_name("static")
-READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config"}
+READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config","/project/info","/project/unavailable"}
 ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","delete_backups":"删除备份","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
-ASSETS={"/catalog.js":("catalog.js","text/javascript"),"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+ASSETS={"/projects.js":("projects.js","text/javascript"),"/catalog.js":("catalog.js","text/javascript"),"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
         "/lpo.svg":("lpo.svg","image/svg+xml"),
         "/welcome.svg":("welcome.svg","image/svg+xml"),
         "/single.js":("single.js","text/javascript"),
@@ -91,29 +92,85 @@ class GalleryReader:
             self._clear()
             self.resources.close()
 
+    def invalidate(self):
+        with self.lock:
+            self._clear()
+            self.version = None
+
+
+class ProjectContext:
+    def __init__(self, folder, info=None, lease=None, protected=None):
+        self.info = info
+        self.lease = lease
+        self.generation = secrets.token_urlsafe(24)
+        self.jobs = jobs.Jobs(folder, guard=self.check if info else None, protected=protected)
+        self.gallery = GalleryReader(folder)
+        self.search = GalleryReader(folder)
+        self.previews = Previews(folder)
+        self.authorizations = plans.Authorizations()
+        self.review_session = None
+        self.restored = False
+        self.restoring = False
+
+    def check(self):
+        if self.info is None:
+            return
+        folder = self.jobs.folder
+        try:
+            scan.local(folder)
+            path = storage.existing_index(folder)
+            if (list(projects.identity(folder)) != self.info["directory"]
+                    or list(projects.identity(path)) != self.info["database"]):
+                raise ValueError
+        except (OSError, ValueError) as exc:
+            raise projects.ProjectError("PROJECT_MISSING", "工程索引不可用，请接回原盘并重试") from exc
+
+    def close(self):
+        from ..ai.frames import clear_previews
+        from ..search.vectors import release_search
+        try:
+            self.gallery.close()
+            self.search.close()
+            clear_previews()
+            release_search()
+        finally:
+            if self.lease:
+                self.lease.close()
+
 
 class Server(ThreadingHTTPServer):
-    def __init__(self,folder):
-        self.jobs=jobs.Jobs(folder)
-        self.gallery=GalleryReader(folder)
-        # A cold text encoder must not block ordinary gallery navigation.
-        self.search=GalleryReader(folder)
-        self.previews=Previews(folder)
-        self.authorizations=plans.Authorizations()
-        self.review_session=None
-        self.token=secrets.token_urlsafe(32)
-        with storage.database(folder) as db:
-            review.upgrade(db,folder)
-        super().__init__(("127.0.0.1",0),Handler)
-        self.host=f"127.0.0.1:{self.server_port}"
-        self.origin="http://"+self.host
+    def __init__(self, folder=None, *, home=None):
+        self.token = secrets.token_urlsafe(32)
+        self.projects = ProjectManager(home, ProjectContext) if home is not None else None
+        self.legacy_context = None
+        if self.projects is None:
+            with storage.database(folder) as db:
+                review.upgrade(db, folder)
+            self.legacy_context = ProjectContext(folder)
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.origin = "http://" + self.host
+
+    @property
+    def jobs(self):
+        context = self.projects.current if self.projects else self.legacy_context
+        return context.jobs if context else None
+
+    @property
+    def gallery(self):
+        return (self.projects.current if self.projects else self.legacy_context).gallery
+
+    @property
+    def previews(self):
+        return (self.projects.current if self.projects else self.legacy_context).previews
 
     def server_close(self):
-        from ..search.vectors import release_search
         super().server_close()
-        self.gallery.close()
-        self.search.close()
-        release_search()
+        context = self.projects.current if self.projects else self.legacy_context
+        if context:
+            context.jobs.request_pause()
+            with context.jobs.gate:
+                context.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,58 +211,82 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
                 raise ValueError("请求格式无效")
-            jobs_state=self.server.jobs
-            if self.path in ("/power","/power/apply"):
-                from .power import control
-                return self.send(200,control(data if self.path=="/power/apply" else None))
-            if self.path=="/sample/result":
-                sample=jobs_state.sample
-                if not sample or data.get("token")!=sample["token"]:
-                    raise ValueError("抽样已过期，请重新抽取")
-                return self.send(200,dict(result=sample.get("result"),message=jobs_state.status["message"]))
-            if self.path=="/status":
-                return self.send(200,jobs_state.activity.snapshot(data.get("after",0)))
-            if self.path=="/pause":
-                jobs_state.request_pause()
-                return self.send(200,{"ok":True})
-            # Text-to-image search loads a GPU model, so it still uses the exclusive gate.
-            if self.path in READ_ROUTES and not (self.path=="/list" and data.get("semantic")):
-                if self.path=="/list":
-                    reader=self.server.search if data.get("similar") else self.server.gallery
-                    return self.send(200,reader.read(data))
-                if self.path=="/thumb":
-                    result=self.server.previews.get(int(data["version"]),data.get("sha256"),
-                                                    large=data.get("large") is True)
-                    return self.send(200,result,"image/jpeg")
-                return self.send(200,self.read_only(jobs_state,data))
-            if jobs_state.status["busy"]:
-                raise ValueError("任务运行中，请稍后再试")
-            if self.path=="/pick":
-                chosen=subprocess.run([sys.executable,"-X","utf8","-m","organizer.web.picker"],
-                                      capture_output=True,encoding="utf8",timeout=300,check=True)
-                return self.send(200,{"path":chosen.stdout.strip()})
-            with jobs_state.gate:
-                if jobs_state.status["busy"]:
-                    raise ValueError("任务运行中")
-                if self.path=="/list":
-                    jobs_state.activity.note("中文找图","正在本地模型中匹配图片")
-                    result=self.server.search.read(data)
-                    jobs_state.activity.note("中文找图",f"匹配完成 · 共 {result['total']} 张候选图片")
-                else:
-                    if self.path in ("/ai/start","/start","/duplicates/start"):
-                        self.server.search.discard()
-                    with storage.database(jobs_state.folder) as db:
-                        review.views(db)
-                        result=self.route(db,data,jobs_state)
-            self.send(200,result,"image/jpeg" if isinstance(result,bytes) else "application/json")
+            manager = self.server.projects
+            if self.path == "/health":
+                return self.send(200, {"ok": True})
+            if self.path.startswith("/projects/"):
+                if manager is None:
+                    return self.send(200, {"managed": False})
+                route = self.path.removeprefix("/projects/")
+                return self.send(200, manager.control(route, data, self.headers, self.pick))
+            access = manager.business(self.headers) if manager else nullcontext(self.server.legacy_context)
+            with access as self.context:
+                try:
+                    self.business(data)
+                except Exception:
+                    if self.path in ("/edit","/organize/confirm","/report/write","/ai/start","/start","/oc/change","/list"):
+                        self.context.jobs.activity.note("提示","操作未完成，请查看页面提示")
+                    raise
+        except projects.ProjectError as exc:
+            self.send(409, {"error": str(exc), "code": exc.code})
         except (ConnectionError,TimeoutError):
             return
-        except Exception as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             logging.warning("审核请求失败 %s",exc)
-            if self.path in ("/edit","/organize/confirm","/report/write","/ai/start","/start","/oc/change","/list"):
-                self.server.jobs.activity.note("提示","操作未完成，请查看页面提示")
             self.send(400,{"error":str(exc)})
+        except Exception:
+            logging.exception("审核请求失败")
+            self.send(400, {"error":"本地操作未完成，请核对目录权限和任务状态"})
 
+    @staticmethod
+    def pick():
+        chosen = subprocess.run([sys.executable,"-X","utf8","-m","organizer.web.picker"],
+                                capture_output=True,encoding="utf8",timeout=300,check=True)
+        return chosen.stdout.strip()
+
+    def business(self, data):
+        jobs_state=self.context.jobs
+        if self.path in ("/power","/power/apply"):
+            from .power import control
+            return self.send(200,control(data if self.path=="/power/apply" else None))
+        if self.path=="/sample/result":
+            sample=jobs_state.sample
+            if not sample or data.get("token")!=sample["token"]:
+                raise ValueError("抽样已过期，请重新抽取")
+            return self.send(200,dict(result=sample.get("result"),message=jobs_state.status["message"]))
+        if self.path=="/status":
+            return self.send(200,jobs_state.activity.snapshot(data.get("after",0)))
+        if self.path=="/pause":
+            jobs_state.request_pause()
+            return self.send(200,{"ok":True})
+        # Text-to-image search loads a GPU model, so it still uses the exclusive gate.
+        if self.path in READ_ROUTES and not (self.path=="/list" and data.get("semantic")):
+            if self.path=="/list":
+                reader=self.context.search if data.get("similar") else self.context.gallery
+                return self.send(200,reader.read(data))
+            if self.path=="/thumb":
+                result=self.context.previews.get(int(data["version"]),data.get("sha256"),
+                                                large=data.get("large") is True)
+                return self.send(200,result,"image/jpeg")
+            return self.send(200,self.read_only(jobs_state,data))
+        if jobs_state.status["busy"]:
+            raise ValueError("任务运行中，请稍后再试")
+        if self.path=="/pick":
+            return self.send(200,{"path":self.pick()})
+        with jobs_state.gate:
+            if jobs_state.status["busy"]:
+                raise ValueError("任务运行中")
+            if self.path=="/list":
+                jobs_state.activity.note("中文找图","正在本地模型中匹配图片")
+                result=self.context.search.read(data)
+                jobs_state.activity.note("中文找图",f"匹配完成 · 共 {result['total']} 张候选图片")
+            else:
+                if self.path in ("/ai/start","/start","/duplicates/start"):
+                    self.context.search.discard()
+                with jobs_state.database() as db:
+                    review.views(db)
+                    result=self.route(db,data,jobs_state)
+        self.send(200,result,"image/jpeg" if isinstance(result,bytes) else "application/json")
     def read_only(self,state,data):
         with storage.reader(state.folder) as db:
             review.views(db)
@@ -216,21 +297,21 @@ class Handler(BaseHTTPRequestHandler):
     def route(self,db,data,state):
         if self.path=="/board":
             from . import board
-            continuing=self.server.review_session==(data.get("session"),data.get("revision"))
+            continuing=self.context.review_session==(data.get("session"),data.get("revision"))
             result=board.save(db,state.folder,data,continuing)
             if not data.get("preview"):
                 result["session"]=secrets.token_urlsafe(24)
-                self.server.review_session=(result["session"],result["revision"])
+                self.context.review_session=(result["session"],result["revision"])
                 state.duplicate_result=None
                 state.activity.note("工作台",f"已保存 {result['count']} 张图片的判定")
             return result
         if self.path=="/review/tags":
             # One pre-review snapshot for a continuous session. An intervening
             # writer or another session requires a fresh one.
-            continuing=self.server.review_session==(data.get("session"),data.get("revision"))
+            continuing=self.context.review_session==(data.get("session"),data.get("revision"))
             result=review.apply_tag_reviews(db,state.folder,data,continuing=continuing)
             result["session"]=secrets.token_urlsafe(24)
-            self.server.review_session=(result["session"],result["revision"])
+            self.context.review_session=(result["session"],result["revision"])
             state.duplicate_result=None
             state.activity.note("人工审核",f"已保存 {result['count']} 张图片的标签判定")
             return result
@@ -250,6 +331,10 @@ class Handler(BaseHTTPRequestHandler):
                         config["reviewBatchSize"]=size
                 db.execute("UPDATE review_settings SET config=?",(json.dumps(config),))
             return {"ok":True}
+        if self.path in ("/project/info", "/project/unavailable") and self.context.info:
+            from . import project_views
+            return (project_views.summary(db, self.context.info) if self.path.endswith("/info")
+                    else project_views.unavailable(db, data))
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
         if self.path=="/sample/draw":
@@ -263,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("抽样已过期，请重新抽取")
             if sample["revision"]!=db.execute("SELECT revision FROM review_settings").fetchone()[0]:
                 raise ValueError("图库已更新，请重新抽样")
-            self.server.search.discard()
+            self.context.search.discard()
             sample["hints"]=sampling.vocabulary(data)
             sample.pop("result",None)
             return state.launch("抽样推荐","正在准备抽样分析",sampling.run,state,sample)
@@ -348,14 +433,44 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请重新检查重复图片")
             return {"text":exports.report(state.duplicate_result,data["kind"])}
         if self.path=="/organize/history":
-            return executor.history(db,state.folder)
+            result = executor.history(db,state.folder)
+            if self.context.info and state.folder == self.server.projects.legacy:
+                from ..organize.snapshots import legacy_candidates
+                result["legacyBackups"] = legacy_candidates(state.folder, self.context.info["id"])
+            return result
+        if self.path=="/organize/register-legacy":
+            if (not self.context.info or state.folder != self.server.projects.legacy
+                    or data.get("confirmed") is not True):
+                raise ValueError("请确认旧备份确实来自当前默认图库")
+            from ..organize.snapshots import register_legacy
+            register_legacy(state.folder, data["name"], self.context.info["id"])
+            return {"ok":True}
         if self.path=="/organize/preview":
-            return self.server.authorizations.preview(db,state.folder,data)
+            return self.context.authorizations.preview(db,state.folder,data,state.protected)
         if self.path=="/organize/confirm":
-            plan=self.server.authorizations.consume(db,state.folder,data["token"])
+            plan=self.context.authorizations.consume(db,state.folder,data["token"],state.protected)
             label=ACTION_LABELS[plan["action"]]
             state.activity.note("文件整理",f"正在{label}")
-            result=executor.execute(db,state.folder,plan)
+            manager = self.server.projects
+            restoring = plan["action"] == "restore" and manager
+            if restoring:
+                with manager.lock:
+                    if manager.in_flight != 1 or manager.switch:
+                        raise ValueError("还有请求正在处理，请稍候重新预览恢复")
+                    self.context.restoring = True
+            try:
+                result=executor.execute(db,state.folder,plan)
+                if restoring:
+                    self.context.restored = True
+                    self.context.gallery.invalidate()
+                    self.context.search.invalidate()
+                    self.context.previews = Previews(state.folder)
+                    self.context.authorizations = plans.Authorizations()
+                    self.context.review_session = None
+                    state.sample = state.duplicate_result = None
+            finally:
+                if restoring:
+                    self.context.restoring = False
             if plan["action"]=="trash":
                 result["revision"]=db.execute("SELECT revision FROM review_settings").fetchone()[0]
                 if result["errors"]:
@@ -379,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .clear_tags import clear
                 result=clear(db,state.folder,data)
                 if "revision" in result:
-                    self.server.review_session=None
+                    self.context.review_session=None
                     state.activity.note("人工审核",f"已清除 {result['count']} 张图片的标签")
                 return result
             result=review.apply(db,state.folder,data)
@@ -392,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/report":
             return queries.report(db,data)
         if self.path=="/plan":
-            return jobs.plan(state.folder,data)
+            return state.plan(data)
         if self.path=="/start":
             return state.start(db,data)
         if self.path=="/cancel":

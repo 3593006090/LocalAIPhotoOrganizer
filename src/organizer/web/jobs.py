@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import threading
-from .. import scan,storage
+from .. import projects,scan,storage
 from .review import backup
 from .activity import Activity
 from ..ai import repository,tagging,download
@@ -103,13 +103,25 @@ def plan(folder,data):
 
 
 class Jobs:
-    def __init__(self,folder):
+    def __init__(self,folder,guard=None,protected=None):
         self.folder=folder
+        self.guard=guard
+        self.protected=protected
         self.activity=Activity()
         self.pause=threading.Event()
         self.sample=None
         self.gate=threading.Lock()
         self.duplicate_result=None
+
+    def database(self):
+        if self.guard:
+            self.guard()
+        return storage.database(self.folder, existing=self.guard is not None)
+
+    def plan(self,data):
+        if self.protected:
+            projects.validate_scope(self.folder, data, self.protected(exclude=self.folder))
+        return plan(self.folder,data)
 
     @property
     def status(self):
@@ -140,7 +152,7 @@ class Jobs:
         from . import review
         from ..search import duplicates
         try:
-            with self.gate,storage.database(self.folder) as db:
+            with self.gate,self.database() as db:
                 review.views(db)
                 result=duplicates.detect(db,self.progress)
                 self.duplicate_result=result
@@ -160,7 +172,7 @@ class Jobs:
         self.activity.publish(msg)
 
     def start(self,db,data):
-        config=plan(self.folder,data)
+        config=self.plan(data)
         if config!=data.get("plan"):
             raise ValueError("目录变化，请重新预览")
         active=db.execute("SELECT * FROM tasks WHERE state NOT IN ('cancelled','partial','done')").fetchone()
@@ -202,7 +214,7 @@ class Jobs:
 
     def run_index(self,config,resume):
         try:
-            with self.gate, storage.database(self.folder) as db:
+            with self.gate, self.database() as db:
                 outcome=scan.run(db,config,resume=resume,progress=self.progress)
                 if outcome["state"]=="paused":
                     message="索引已暂停，按原目录设置继续"
@@ -221,7 +233,7 @@ class Jobs:
         try:
             from ..ai import engine,models
             from ..ai.report import write
-            with self.gate, storage.database(self.folder) as db:
+            with self.gate, self.database() as db:
                 mode="低占用" if low_usage else "标准"
                 name={"qwen4":"Qwen3-VL 4B NF4","qwen":"Qwen3-VL 2B","siglip":"SigLIP 2"}[tag_model]
                 self.progress(f"正在校验本地模型并准备推理设备 · {name} · {mode}模式 · 共 {total} 张")

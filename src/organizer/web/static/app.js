@@ -1,10 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const [session,shortcut]=location.hash.slice(1).split(':');
+const [session,requestedPage]=location.hash.slice(1).split(':');
+const shortcut=requestedPage||history.state?.projectShortcut||'';
 const token=session||sessionStorage.getItem('session')||'';
 sessionStorage.setItem('session',token);
 const taskView=shortcut==='tasks'||(!session&&history.state?.taskView===true);
-history.replaceState({taskView},'','/');
+history.replaceState({taskView,projectShortcut:shortcut},'','/');
 const classes={'01':'照片','02':'截图','03':'插画','04':'学习资料','05':'其他'};
 const statusNames={pending:'待确认',confirmed:'已确认',ignored:'本次忽略',excluded:'永久排除'};
 const actions={class:'修改并确认分类',confirm:'确认当前分类',pending:'标为待确认',ignore:'本次忽略',exclude:'永久排除',restore:'恢复显示',add:'添加标签',remove:'移除标签',create:'新建标签',rename:'更名',merge:'合并标签',delete:'删除标签'};
@@ -112,24 +113,36 @@ async function perform(label,work,success){
 }
 window.onunhandledrejection=e=>{toast(e.reason.message,'error');e.preventDefault()};
 async function api(route,data={}){
- let res;
- try{res=await fetch('/'+route,{method:'POST',headers:{'X-Review':token,'Content-Type':'application/json'},body:JSON.stringify(data)})}
- catch{throw Error('本地服务连接中断，请先核对操作结果再重试')}
- if(!res.ok){
-  const failure=await res.json().catch(()=>null);
-  throw Error(failure?.error||'本地服务返回错误（'+res.status+'），请先核对操作结果');
- }
- return route==='thumb'?res.blob():res.json();
+ const control=projectRequest(route), writing=!control&&projectMutations.has(route);
+ if(!control&&(projectChanged||projectFrozen))throw Error('工程已切换或正在等待切换');
+ if(writing)projectWrites++;
+ const generation=projectPage?.generation;
+ try{
+  let res;
+  try{res=await fetch('/'+route,{method:'POST',headers:{'X-Review':token,'Content-Type':'application/json',
+   ...projectHeaders()},body:JSON.stringify(data)})}
+  catch{throw Error('本地服务连接中断，请先核对操作结果再重试')}
+  const result=route==='thumb'&&res.ok?await res.blob():await res.json().catch(()=>null);
+  if(result?.code==='PROJECT_CHANGED'){changedProject();throw Error(result.error)}
+  if(!control&&(projectChanged||generation!==projectPage?.generation))
+   throw Error('当前工程已切换，请重新载入');
+  if(!res.ok)throw Error(result?.error||'本地服务返回错误（'+res.status+'），请先核对操作结果');
+  return result;
+ }finally{if(writing)projectWrites--}
 }
+
 function modal(title){
  clearNotice();
- $('heading').textContent=title;$('body').replaceChildren();
+ $('heading').textContent=projectPage?.current?title+' · '+projectPage.current.name:title;$('body').replaceChildren();
  if(!$('modal').open)$('modal').showModal();
  $('modal').scrollTop=0;
  return $('body');
 }
-$('close').onclick=()=>$('modal').close();
-$('modal').oncancel=e=>{if($('body').inert)e.preventDefault()};
+function canCloseModal(){
+ return !projectPage?.current||!schemeDraft?.()||confirm('放弃本次未保存的分类方案修改？');
+}
+$('close').onclick=()=>{if(canCloseModal())$('modal').close()};
+$('modal').oncancel=e=>{if($('body').inert||!canCloseModal())e.preventDefault()};
 // Leave browser connections available for navigation, status and pause during slow HEIC loads.
 const previewQueue=[];
 let loadingPreviews=0;
@@ -160,7 +173,7 @@ function photo(id,priority=false){
   if(photos.get(id)!==pending)return;
   if(!url)photos.delete(id);
   img.removeAttribute('aria-label');
-  if(url){img.src=url;img.alt='图片预览'}else img.alt='暂时无法预览';
+  if(url){img.src=url;img.alt='图片预览'}else img.alt=projectPage?.current?'原图不可用':'暂时无法预览';
  });
  return img;
 }

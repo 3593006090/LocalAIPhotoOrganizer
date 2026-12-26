@@ -9,6 +9,12 @@ async function startSingle(immersive){
  const origin=state,first=focus,scope={...filter};
  const dialog=$('singleTemplate').content.firstElementChild.cloneNode(true);
  document.body.append(dialog);
+ if(projectPage?.current){
+  dialog.setAttribute('aria-label',(immersive?'沉浸选图':'逐张审核')+' · '+projectPage.current.name);
+  $('singleProject').hidden=false;
+  $('singleProject').title=projectPage.current.name;
+  $('singleProject').onclick=showProjects;
+ }
  const picture=$('singlePicture'),auto=$('singleAuto'),size=$('singleBatch');
  const local=new Map();
  const quick=immersive?immersiveReview(dialog,origin.tags,entry=>{
@@ -19,7 +25,9 @@ async function startSingle(immersive){
  let ids=[],index=-1,revision=origin.revision,current=null,dirty=false;
  let generation=0,limit=10,sessionKey=null,flight=null,problem='',closing=false;
  let preferences=null,previewOpen=false;
- function unsaved(e){if(pending.size||flight){e.preventDefault();e.returnValue=true}}
+ function unsaved(e){if(!acceptedDrafts&&!projectChanged&&(pending.size||flight)){e.preventDefault();e.returnValue=true}}
+ singleDraft=()=>flight||preferences?'正在保存或处理操作':
+  pending.size?'逐张审核批次或待删除队列':quick?.correcting?'沉浸选图正在改选':'';
  window.addEventListener('beforeunload',unsaved);
  function message(text,error=false){
   $('singleMessage').textContent=text;
@@ -278,6 +286,7 @@ async function startSingle(immersive){
   const draft=local.get(current.version),ev=current.board.evidence;
   draft.selected=[...new Set([...draft.selected,...ev.matches])];
   if(!draft.target)draft.target=current.board.labels.find(t=>t.path&&draft.selected.includes(t.name))?.name;
+  drafts.set(current.version,structuredClone(draft));
   renderTags();
  };
  $('singleSave').onclick=()=>{drain=true;flush()};
@@ -313,6 +322,7 @@ async function startSingle(immersive){
  };
  // Disabling the focused button during a save can move focus to document.body.
  function shortcutKey(e){
+  if(projectFrozen||$('projectDialog').open)return;
   if(!dialog.open||previewOpen||e.defaultPrevented||e.isComposing||e.altKey||e.metaKey||e.shiftKey)return;
   if(quick&&e.ctrlKey&&e.key.toLowerCase()==='s'){
    e.preventDefault();
@@ -350,8 +360,9 @@ async function startSingle(immersive){
   window.removeEventListener('beforeunload',unsaved);
   generation++;
   for(const id of cache.keys())discard(id);
+  singleDraft=null;
   dialog.remove();
-  if(state!==origin)return;
+  if(projectChanged||state!==origin)return;
   if(!dirty&&index<0)return;
   focus=ids[index]||null;
   // A reviewed item may no longer belong to the live status/category filter.

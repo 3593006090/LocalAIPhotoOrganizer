@@ -83,6 +83,10 @@ def publish(source,temp,target,sha):
         pass
     # Windows os.rename never replaces an existing file.
     os.rename(safe(temp),safe(target))
-    if scan.signature(target)!=sig:
+    published=scan.signature(target)
+    # NTFS can reuse the previous creation time when restoring a name.
+    if published[:3]!=sig[:3]:
         raise ValueError("目标身份变化，保留源文件并暂停")
-    return list(sig)
+    with locked(target,published,sha):
+        pass
+    return list(published)

@@ -84,6 +84,11 @@ async function showPreview(action,extra,back){
   accept.disabled=true;accept.textContent='执行中，请勿关闭';
   await perform('执行'+title,async stage=>{
    const result=await api('organize/confirm',{token});
+   if(kind==='restore'&&projectPage?.current){
+    sessionStorage.setItem('lpo-restore-result',result.message);
+    location.reload();
+    return false;
+   }
    stage('刷新记录',result.errors?.length?'操作有异常，请核对记录':'操作已完成');
    selected.clear();if(kind==='trash')await refresh();else await clearFilters();
    await showOrganization(['backup','restore'].includes(kind));
@@ -101,6 +106,18 @@ async function showOrganization(backups){
  const data=await api('organize/history'),d=modal(backups?'备份恢复':'文件整理');
  if(backups){
   backupList(d,data.backups);
+  if(data.legacyBackups?.length){
+   const legacy=section(d,'核对旧版备份');
+   legacy.append(el('p','只有能确认来自当前默认图库的旧备份才可登记。请按原有备份记录核对时间和名称。'));
+   paged(legacy,data.legacyBackups,(box,row)=>box.append(el('p',row.created+' · '+row.reason+' · '+row.name),
+    button('确认归属',()=>{
+     if(!confirm('已核对这份旧备份确实来自当前默认图库？'))return;
+     return perform('登记备份',async()=>{
+      await api('organize/register-legacy',{name:row.name,confirmed:true});
+      await showOrganization(true);
+     },'已登记旧备份');
+    })));
+  }
   return;
  }
  if(state?.config.target&&state.total&&filter.status!=='hidden'){

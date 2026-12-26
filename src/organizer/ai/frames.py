@@ -14,6 +14,11 @@ _heif_previews=OrderedDict()
 _cache_lock=Lock()
 
 
+def clear_previews():
+    with _cache_lock:
+        _heif_previews.clear()
+
+
 def _heif_frame(stream,digest,edge=448):
     with _cache_lock:
         saved=_heif_previews.get(digest) if edge==448 else None

@@ -68,7 +68,7 @@ def launch(mode):
     if not ready.is_file():
         os.environ["SHIGUANG_BASIC"] = "1"
     from organizer.web.__main__ import main
-    main("" if (HOME / ".local-index/index.sqlite3").exists() else "settings")
+    main("")
     return 0
 
 

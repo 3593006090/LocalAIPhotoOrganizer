@@ -1,0 +1,269 @@
+'use strict';
+
+let projectPage=null, projectFrozen=false, projectChanged=false, projectPolling=false;
+let projectSwitch=null, acceptedDrafts=false, schemeDraft=null, singleDraft=null;
+let projectWrites=0;
+const projectRequest=route=>route.startsWith('projects/');
+const projectMutations=new Set(['board','edit','review/tags','review/options','schemes/save',
+ 'schemes/cleanup','schemes/import','organize/confirm','start','ai/start','cancel','oc/change',
+ 'power/apply','sample/analyze','duplicates/start','report/write','organize/register-legacy']);
+function projectHeaders(){
+ if(!projectPage?.page)return {};
+ return {'X-LPO-Project':projectPage.current?.id||'','X-LPO-Generation':projectPage.generation,
+         'X-LPO-Page':projectPage.page};
+}
+function draftReason(){
+ if(actionPending||starting||projectWrites)return '正在保存或处理操作';
+ if(acceptedDrafts)return '';
+ return singleDraft?.()||(schemeDraft?.()?'未保存的分类方案':'')||
+        (drafts.size?'尚未确认的图片标签和目标':'');
+}
+function freezeProject(value){
+ projectFrozen=value;
+ for(const id of ['layout','panes','activity','modal','single']){
+  const n=$(id);if(n)n.inert=value;
+ }
+ for(const n of document.querySelectorAll('header button'))n.inert=value&&n.id!=='projectMenu';
+}
+function changedProject(){
+ if(projectChanged)return;
+ projectChanged=true;
+ freezeProject(true);
+ for(const entry of photos.values())entry.then(url=>{if(url)URL.revokeObjectURL(url)});
+ photos.clear();
+ for(const id of ['single','modal','projectDialog'])if($(id)?.open)$(id).close();
+ $('projectSplash').hidden=false;
+ $('projectSplash').replaceChildren(el('h2','当前工程已切换'),
+  button('重新载入',()=>location.reload(),'primary'));
+ for(const id of ['layout','panes','activity','projectMenu'])$(id).hidden=true;
+}
+async function syncProject(){
+ if(!projectPage?.page||projectChanged||projectPolling)return;
+ projectPolling=true;
+ try{
+  const data=await api('projects/state',{dirty:draftReason()});
+  projectPage=data;
+  if(!data.switching){
+   freezeProject(false);
+  }else if(!draftReason()){
+   freezeProject(true);
+   await api('projects/ready',{switching:data.switching});
+  }else freezeProject(false);
+ }finally{projectPolling=false}
+}
+function showProjectDialog(title){
+ $('projectTitle').textContent=title;
+ $('projectBody').replaceChildren();
+ if(!$('projectDialog').open)$('projectDialog').showModal();
+ return $('projectBody');
+}
+function projectError(error){
+ $('projectError').textContent=error.message;
+}
+function projectButton(label,work,cls){
+ return button(label,async e=>{
+  const node=e.currentTarget;
+  if(node.disabled)return;
+  node.disabled=true;
+  $('projectError').textContent='';
+  try{await work()}
+  catch(error){projectError(error)}
+  finally{node.disabled=false}
+ },cls);
+}
+async function cancelProjectSwitch(){
+ if(projectSwitch){
+  const switching=projectSwitch;
+  projectSwitch=null;
+  await api('projects/cancel',{switching}).catch(()=>{});
+ }
+ acceptedDrafts=false;
+ freezeProject(false);
+}
+$('projectClose').onclick=async()=>{
+ await cancelProjectSwitch();
+ $('projectDialog').close();
+};
+$('projectDialog').oncancel=e=>{e.preventDefault();$('projectClose').click()};
+async function confirmProject(data, summary){
+ const reason=draftReason();
+ if(reason==='正在保存或处理操作')throw Error(reason+'，请等待完成后再试');
+ acceptedDrafts=!!reason;
+ try{
+  projectSwitch=summary.switching;
+  await api('projects/begin',{switching:projectSwitch});
+  freezeProject(true);
+  await api('projects/state',{dirty:''});
+  await api('projects/ready',{switching:projectSwitch});
+  const ticket=projectSwitch,start=performance.now();
+  while(ticket===projectSwitch){
+   const result=await api('projects/activate',{switching:ticket,upgrade:data.upgrade===true});
+   if(result.ok){location.reload();return}
+   if(result.offline){
+    if(!confirm('有窗口已失联。仅在确认该窗口已经关闭、同意放弃其中未保存的修改时继续。')){
+     throw Error('请回到原窗口处理后重试');
+    }
+    await api('projects/drop',{switching:ticket});
+   }else{
+    $('projectError').textContent=result.dirty?.length?
+      '请回到其他窗口处理后再切换。'+result.dirty.join('、'):'正在等待其他窗口和在途请求…';
+    if(performance.now()-start>17000)throw Error('其他窗口或请求未就绪，请返回原窗口处理后重试');
+    await new Promise(resolve=>setTimeout(resolve,400));
+   }
+  }
+ }catch(error){
+  await cancelProjectSwitch();
+  throw error;
+ }
+}
+async function prepareProject(data){
+ const result=await api('projects/prepare',data);
+ if(result.same){$('projectDialog').close();return}
+ projectSwitch=result.switching;
+ const summary=result.summary;
+ const panel=$('projectBody');
+ const preview=el('section',null,'project-preview');
+ const reason=draftReason();
+ preview.append(el('h3',summary.name),el('p',summary.path));
+ if(summary.version){
+  preview.append(el('p','SQLite v'+summary.version+' · 已索引 '+summary.indexed+' · 已确认 '+(summary.confirmed??'待核对')),
+   el('p','请只打开信任的本地工程。'));
+  if(summary.version<7)preview.append(el('p','请先退出旧版 LPO。接入前将保存完整回退备份。'));
+ }
+ if(reason)preview.append(el('p','当前窗口还有'+reason+'。可返回处理，或在切换时放弃未保存内容。'));
+ const prior=[...panel.children];
+ for(const node of prior)node.hidden=true;
+ preview.append(projectButton(reason?'放弃未保存内容并切换':data.action==='create'?'创建并打开':'确认打开',
+  async()=>{
+   try{await confirmProject({upgrade:summary.version<7},result)}
+   catch(error){
+    preview.remove();
+    for(const node of prior)node.hidden=false;
+    throw error;
+   }
+  },'primary'),
+  projectButton(reason?'返回处理':'返回',async()=>{
+   await cancelProjectSwitch();
+   preview.remove();
+   for(const node of prior)node.hidden=false;
+   if(reason)$('projectDialog').close();
+  }));
+ panel.append(preview);
+}
+function createProject(){
+ const panel=showProjectDialog('新建工程'), name=el('input'), path=el('p'), preview=el('p');
+ name.id='projectName';name.maxLength=255;
+ const label=el('label','工程名称');label.htmlFor=name.id;
+ let pick;
+ const submit=projectButton('预览新建',()=>prepareProject({action:'create',pick,name:name.value}),'primary');
+ function update(){
+  submit.disabled=!pick||!name.value.trim();
+  preview.textContent=pick&&name.value.trim()?path.textContent+'\\'+name.value.trim():'';
+ }
+ name.oninput=update;
+ panel.append(label,name,el('h3','保存到'),projectButton('选择保存位置',async()=>{
+  const result=await api('projects/pick',{action:'create'});
+  if(result.pick){pick=result.pick;path.textContent=result.path;update()}
+ }),path,preview,el('p','工程保存索引、标签和分类。原图留在原处，请另行备份。'),submit);
+ update();
+ name.focus();
+}
+async function pickProject(){
+ showProjectDialog('打开工程');
+ const result=await api('projects/pick',{action:'open'});
+ if(result.pick)await prepareProject({action:'open',pick:result.pick});
+ else $('projectDialog').close();
+}
+async function projectInfo(){
+ const data=await api('project/info');
+ const panel=showProjectDialog(data.name);
+ panel.append(el('p','工程位置 · '+data.path),
+  el('p','索引总量 '+data.indexed+' · 待确认 '+data.pending+' · 已确认 '+data.confirmed),
+  el('p','最近索引 · '+(data.last||'尚未建立索引')),el('p','整理目标 · '+(data.target||'未设置')),
+  el('h3','照片来源'));
+ for(const source of data.sources)panel.append(el('p',source.path+' · '+(source.available?'可用':'原图不可用')));
+ panel.append(projectButton('查看不可用照片',()=>unavailablePhotos(0)));
+}
+async function unavailablePhotos(offset){
+ const data=await api('project/unavailable',{offset});
+ const panel=showProjectDialog('不可用照片');
+ panel.append(el('p','已保留历史标注。接回原盘后，可重新核对并更新索引。'));
+ if(!data.items.length)panel.append(el('p','暂无被索引标记为缺失的照片'));
+ for(const row of data.items)panel.append(el('p',[row.name,'原图不可用',row.tags.join('、'),row.destination].filter(Boolean).join(' · ')));
+ if(offset)panel.append(projectButton('上一页',()=>unavailablePhotos(offset-50)));
+ if(data.more)panel.append(projectButton('下一页',()=>unavailablePhotos(offset+50)));
+}
+function legacyAction(){
+ return projectButton('继续使用原图库',async()=>{
+  showProjectDialog('继续使用原图库');
+  await prepareProject({action:'open',legacy:true});
+ });
+}
+function showProjects(){
+ const panel=showProjectDialog('工程');
+ if(projectPage.current)panel.append(el('p',projectPage.current.name+' · '+projectPage.current.path));
+ panel.append(projectButton('新建工程…',createProject),projectButton('打开工程…',pickProject));
+ if(projectPage.current)panel.append(projectButton('工程信息',projectInfo));
+ if(projectPage.legacy&&projectPage.legacy!==projectPage.current?.path)panel.append(legacyAction());
+ panel.append(el('h3','最近工程'));
+ for(const row of projectPage.recent){
+  const current=row.id===projectPage.current?.id;
+  const block=el('div',null,'project-recent');
+  const open=projectButton(row.name+(current?' · 当前工程':''),
+   ()=>current?$('projectDialog').close():prepareProject({action:'open',recent:row.id}));
+  block.append(open,el('small',row.path),el('small',new Date(row.opened).toLocaleString()));
+  if(!current)block.append(projectButton('移出最近',async()=>{
+   await api('projects/forget',{recent:row.id});
+   await syncProject();showProjects();
+  }));
+  panel.append(block);
+ }
+ if(projectPage.warning)panel.append(el('p',projectPage.warning));
+}
+async function startProjects(){
+ projectPage=await api('projects/state',{register:true});
+ if(projectPage.managed===false)return true;
+ document.body.classList.add('project-managed');
+ const current=projectPage.current;
+ $('projectMenu').hidden=false;
+ $('projectMenu').title=current?.name||'工程';
+ $('projectMenu').replaceChildren(el('span','工程 ▾'),el('strong',current?.name||'选择工程'));
+ $('projectMenu').onclick=()=>showProjects();
+ $('modalProject').hidden=false;
+ $('modalProject').onclick=()=>showProjects();
+ setInterval(()=>syncProject().catch(()=>{}),800);
+ window.addEventListener('pagehide',()=>{
+  if(projectChanged||draftReason())return;
+  fetch('/projects/leave',{method:'POST',keepalive:true,headers:{'X-Review':token,
+   'Content-Type':'application/json',...projectHeaders()},body:'{}'}).catch(()=>{});
+ });
+ window.addEventListener('beforeunload',e=>{
+  if(!projectChanged&&draftReason()){e.preventDefault();e.returnValue=true}
+ });
+ window.addEventListener('pageshow',e=>{if(e.persisted)syncProject().catch(()=>{})});
+ if(current){
+  document.title=current.name+' · '+(taskView?'任务中心':'确认工作台')+' · LPO';
+  const restored=sessionStorage.getItem('lpo-restore-result');
+  if(restored){sessionStorage.removeItem('lpo-restore-result');toast(restored,'success')}
+  else if(projectPage.warning)toast(projectPage.warning);
+  return true;
+ }
+ document.body.classList.add('project-welcome');
+ const panel=$('projectSplash');
+ panel.hidden=false;
+ panel.append(el('h1','选择工程'),
+  el('p','工程保存照片索引、标签和分类。打开后可继续审核。'),
+  projectButton('新建工程',createProject,'primary'),projectButton('打开工程',pickProject));
+ if(projectPage.legacy)panel.append(legacyAction());
+ if(shortcut)panel.append(el('p','先选工程，再打开所选功能。'));
+ if(projectPage.warning)panel.append(el('p',projectPage.warning));
+ if(projectPage.problem){
+  panel.append(el('p',projectPage.problem),projectButton('重试',async()=>{
+   const row=projectPage.recent[0];
+   showProjectDialog('重试打开工程');
+   await prepareProject({action:'open',recent:row?.id});
+  }),projectButton('重新定位',pickProject));
+ }
+ panel.append(projectButton('最近工程',showProjects));
+ return false;
+}

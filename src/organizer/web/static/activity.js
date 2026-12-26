@@ -158,7 +158,7 @@ async function poll(){
   }
  }else if(changed&&busy&&!taskView)bulk();
 }
-window.addEventListener('DOMContentLoaded',()=>{
+window.addEventListener('DOMContentLoaded',async()=>{
  if(taskView){
   document.body.classList.add('tasks-only');
   document.title='LPO · 任务中心';
@@ -166,12 +166,14 @@ window.addEventListener('DOMContentLoaded',()=>{
   $('reports').before($('duplicates'));
   $('collapseLog').hidden=true;
  }
+ if(!await startProjects())return;
+ history.replaceState({taskView},'','/');
  poll().then(()=>{
   if(!busy&&['ai','settings','plans','manage','reports','organize','duplicates','characters','backups'].includes(shortcut))$(shortcut).click();
  }).catch(e=>toast(e.message));
  let nextIdle=0;
  setInterval(()=>{
-  if(polling||(!busy&&!starting&&performance.now()<nextIdle))return;
+  if(projectFrozen||projectChanged||polling||(!busy&&!starting&&performance.now()<nextIdle))return;
   nextIdle=performance.now()+1200;
   poll().catch(()=>{$('job').textContent='连接暂时中断，正在重试…'});
  },400);

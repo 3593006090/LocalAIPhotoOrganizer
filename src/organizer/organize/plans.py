@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .. import scan
+from .. import scan,projects
 from ..web import review
 from . import snapshots,tag_routes
 from .winfiles import safe,locked
@@ -205,12 +205,15 @@ def reverse(db,action,op_id,metadata=None):
     return "undo_copy",item
 
 
-def build(db,folder,data):
+def build(db,folder,data,protected=None):
     if db.execute("SELECT 1 FROM tasks WHERE state IN ('running','paused','enumerating')").fetchone():
         raise ValueError("请先结束未完成的扫描")
     action=data["action"]
     plan=dict(action=action,revision=db.execute("SELECT revision FROM review_settings").fetchone()[0])
     if action in ("copy","move","trash"):
+        if protected:
+            config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
+            projects.validate_scope(folder, config, protected(exclude=folder))
         if data.get("revision",plan["revision"])!=plan["revision"]:
             raise ValueError("图库已变化，请刷新后重新选择")
         plan.update(forward(db,folder,data,action))
@@ -234,13 +237,18 @@ def build(db,folder,data):
         plan["action"],item=reverse(db,action,data["id"])
         plan["items"]=[item]
     elif action=="delete_backups":
-        plan.update(backups=snapshots.deletion_plan(folder,data.get("names"),data.get("all",False)))
+        info=projects.project_info(db)
+        plan.update(backups=snapshots.deletion_plan(folder,data.get("names"),data.get("all",False),info and info["id"]))
     elif action=="restore":
-        plan.update(backup=snapshots.check(folder,data["name"]),current=snapshots.stats(db))
+        info=projects.project_info(db)
+        plan.update(backup=snapshots.check(folder,data["name"],info and info["id"]),current=snapshots.stats(db))
     elif action=="backup":
         plan.update(current=snapshots.stats(db))
     else:
         raise ValueError("未知操作")
+    if protected:
+        for item in plan.get("items", []):
+            projects.validate_scope(folder, {"roots":[item["src"], item["dst"]]}, protected(exclude=folder))
     return plan
 
 
@@ -248,17 +256,17 @@ class Authorizations:
     def __init__(self):
         self.pending={}
 
-    def preview(self,db,folder,data):
-        plan=build(db,folder,data)
+    def preview(self,db,folder,data,protected=None):
+        plan=build(db,folder,data,protected)
         token=secrets.token_urlsafe(32)
         self.pending={token:(time.monotonic(),data,plan)}
         return dict(token=token,plan=plan)
 
-    def consume(self,db,folder,token):
+    def consume(self,db,folder,token,protected=None):
         value=self.pending.pop(token,None)
         if not value or time.monotonic()-value[0]>300:
             raise ValueError("预览已失效，请重新预览")
         _,data,plan=value
-        if build(db,folder,data)!=plan:
+        if build(db,folder,data,protected)!=plan:
             raise ValueError("目录、文件或审核记录发生变化，请重新预览")
         return plan

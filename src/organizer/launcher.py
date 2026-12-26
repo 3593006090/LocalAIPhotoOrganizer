@@ -13,13 +13,34 @@ PAGES={"1":"settings","2":"settings","3":"plans","4":"ai","5":"",
 
 
 def initialize(folder):
+    """Legacy bootstrap for maintenance scripts using an explicit test/library directory."""
     from . import storage
     from .web import review
     from .organize.snapshots import verify
     with storage.database(folder) as db:
-        review.upgrade(db,folder)
+        review.upgrade(db, folder)
         verify(db)
-    print("数据库已就绪",folder/"index.sqlite3")
+
+
+def validate_project(server):
+    from . import storage
+    from .organize.snapshots import verify
+    with server.projects.lock:
+        context = server.projects.current
+        if context is None:
+            print("请先在网页中打开工程。")
+        elif context.jobs.status["busy"] or not context.jobs.gate.acquire(blocking=False):
+            print("请等待任务完成后再校验。")
+        else:
+            try:
+                context.check()
+                with storage.reader(context.jobs.folder) as db:
+                    verify(db)
+                print("数据库校验通过", context.info["name"])
+            except (OSError, ValueError) as exc:
+                print("数据库校验未完成", exc)
+            finally:
+                context.jobs.gate.release()
 
 
 def menu(url, server):
@@ -54,11 +75,7 @@ def menu(url, server):
             subprocess.run([sys.executable,str(ROOT/"setup_local.py"),"--check"])
         elif choice=="14":
             if input("校验本地索引，输入 Y 继续 ").strip().upper()=="Y":
-                with server.jobs.gate:
-                    if server.jobs.status["busy"]:
-                        print("请等待任务完成后再校验。")
-                    else:
-                        initialize(server.jobs.folder)
+                validate_project(server)
         elif choice=="15":
             print((ROOT/"docs"/"中文使用手册.md").read_text(encoding="utf8"))
         elif choice=="16":
@@ -70,7 +87,6 @@ def menu(url, server):
 
 def main():
     from . import runtime
-    from .scan import local
     from .web import reopen
     from .web.server import Server
 
@@ -82,10 +98,9 @@ def main():
         print("LPO 已经运行，正在返回图库。")
         webbrowser.open(existing)
         return
-    print("正在启动本机服务，必要时初始化或升级索引，升级前自动备份。")
-    folder=local(ROOT/".local-index")
-    runtime.configure(folder)
-    with Server(folder) as server:
+    print("正在启动本机服务，请在网页选择工程。")
+    runtime.configure(ROOT/".lpo-state")
+    with Server(home=ROOT) as server:
         url=server.origin+"/#"+server.token
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
@@ -95,9 +110,6 @@ def main():
         finally:
             server.shutdown()
             worker.join()
-            server.jobs.pause.set()
-            with server.jobs.gate:
-                pass
 
 
 if __name__=="__main__":

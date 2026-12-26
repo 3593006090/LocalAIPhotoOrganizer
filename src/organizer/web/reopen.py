@@ -67,6 +67,13 @@ def active(url):
     origin, fragment = url.split("/#", 1)
     conn = HTTPConnection("127.0.0.1", int(origin.rsplit(":", 1)[1]), timeout=3)
     try:
+        conn.request("POST", "/health", b"{}", {"Origin": origin, "X-Review": fragment.split(":")[0]})
+        with conn.getresponse() as response:
+            if response.status == 200:
+                return True
+            if response.status != 400:
+                return False
+            response.read()
         conn.request("POST", "/status", b"{}", {"Origin": origin, "X-Review": fragment.split(":")[0]})
         return conn.getresponse().status == 200
     except (OSError, HTTPException):

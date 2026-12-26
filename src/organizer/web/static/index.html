@@ -34,6 +34,7 @@
 </svg>
 <header>
  <strong title="LocalPhotoOrganizer"><img src="/lpo.svg" width="40" height="40" alt=""><span class="wordmark">L<span>ocal</span><em>P<span>hoto</span></em>O<span>rganizer</span></span></strong>
+ <button id="projectMenu" hidden>工程</button>
  <div class="steps" role="group" aria-label="整理流程">
   <button id="settings" data-icon="index">建立索引</button>
   <button id="plans" data-icon="scheme">分类方案</button>
@@ -43,6 +44,7 @@
  </div>
  <button id="reports" data-icon="report">任务报告</button><button id="workspace">任务中心 ↗</button>
 </header>
+<section id="projectSplash" hidden></section>
 <div id="panes" role="group" aria-label="工作台视图">
  <button aria-controls="filters" data-icon="filter">筛选与工具</button>
  <button aria-controls="gallery" data-icon="gallery" aria-pressed="true">图库</button>
@@ -98,7 +100,7 @@
 <template id="singleTemplate">
  <dialog id="single" aria-label="逐张审核">
   <div class="single-bar">
-   <b>逐张审核</b><span id="singleCount"></span>
+   <b>逐张审核</b><button id="singleProject" hidden>工程</button><span id="singleCount"></span>
    <label><input type="checkbox" id="singleAuto">判定后自动下一张</label>
    <label>每 <input id="singleBatch" type="number" min="1" max="100" step="1" value="10" aria-label="每批保存张数"> 张保存</label>
    <button id="singleSave">立即保存</button>
@@ -141,5 +143,10 @@
  </div>
  <div id="logLines" role="log" aria-label="最近 300 条任务日志" tabindex="0" aria-live="off"></div>
 </section>
-<dialog id="modal" aria-labelledby="heading"><div class="line"><h2 id="heading"></h2><button id="close" aria-label="关闭" title="关闭" data-icon="close"></button><div role="status" aria-atomic="true" id="modalNotice" class="feedback" hidden></div></div><div id="body"></div></dialog>
+<dialog id="modal" aria-labelledby="heading"><div class="line"><h2 id="heading"></h2><button id="close" aria-label="关闭" title="关闭" data-icon="close"></button><div role="status" aria-atomic="true" id="modalNotice" class="feedback" hidden></div></div><button id="modalProject" hidden>工程</button><div id="body"></div></dialog>
+<dialog id="projectDialog" aria-labelledby="projectTitle">
+ <div class="line"><h2 id="projectTitle"></h2><button id="projectClose" aria-label="关闭工程窗口">关闭</button></div>
+ <div id="projectError" role="status"></div><div id="projectBody"></div>
+</dialog>
+<script defer src="/projects.js"></script>
 <div role="status" aria-atomic="true" id="notice" class="feedback" hidden></div><script defer src="/organize.js"></script><script defer src="/search.js"></script><script defer src="/characters.js"></script><script defer src="/activity.js"></script><script defer src="/power.js"></script></body></html>

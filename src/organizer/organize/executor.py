@@ -3,7 +3,7 @@ import json
 import logging
 from uuid import uuid4
 
-from .. import scan
+from .. import projects,scan
 from . import plans,snapshots,tag_routes
 from ..web import review
 from .winfiles import safe,locked,dispose,publish
@@ -142,4 +142,4 @@ def execute(db,folder,plan):
 
 def history(db,folder):
     return {"records":[dict(r) for r in db.execute("SELECT o.*,(SELECT json_extract(detail,'$.mode') FROM operation_events         WHERE op=o.id AND state='planned' AND json_valid(detail)) mode FROM operations o ORDER BY o.rowid DESC")],
-            "backups":snapshots.listing(folder)}
+            "backups":snapshots.listing(folder,(projects.project_info(db) or {}).get("id"))}

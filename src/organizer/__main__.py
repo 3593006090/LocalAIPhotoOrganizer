@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import scan, storage, runtime
+from . import projects, scan, storage, runtime
 
 
 def summary(report):
@@ -29,6 +29,7 @@ def summary(report):
 
 def main():
     parser = argparse.ArgumentParser(description="阶段 1 只读索引，默认仅预览")
+    parser.add_argument("--project", help="已建立的 LPO 工程目录")
     parser.add_argument("--root", action="append", default=[])
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--target")
@@ -40,7 +41,11 @@ def main():
     parser.add_argument("--limit",type=int)
     parser.add_argument("--confirm",action="store_true")
     args = parser.parse_args()
-    folder = scan.local(Path(__file__).resolve().parents[2]/".local-index")
+    home = Path(__file__).resolve().parents[2]
+    folder = scan.local(args.project or home/".local-index")
+    expected = projects.inspect(folder) if args.project else None
+    if expected and expected["version"] != projects.VERSION:
+        parser.error("请先在图库中接入或创建工程")
     if args.limit is not None and args.limit<1:
         parser.error("批次数量必须为正数")
     if args.report is not None or args.cancel is not None:
@@ -55,6 +60,11 @@ def main():
         if not args.target or not args.root:
             parser.error("请指定 --root 和 --target，继续时也请提供原范围")
         config = scan.plan(args.root,args.exclude,args.target,folder,args.deep)
+        # CLI paths are explicit and must stay separate from managed state.
+        recent = projects.Recent(home)
+        protected = [home/".local-index", recent.folder, home/"weights", home/"src",
+                     *[Path(row["path"]) for row in recent.rows]]
+        projects.validate_scope(folder, config, [p for p in protected if p != folder])
         scan.validate_directories(config)
         print("只读扫描范围及排除配置，folder 为唯一内部写入目录")
         print(json.dumps(config,ensure_ascii=False,indent=2))
@@ -62,8 +72,13 @@ def main():
     if not args.confirm:
         print("未执行。核对后增加 --confirm，扫描时 Ctrl+C 暂停。")
         return
-    runtime.configure(folder)
-    with storage.database(folder) as db:
+    runtime.configure(home/".lpo-state")
+    # A legacy invocation may still create only the default index.
+    if not args.project:
+        folder.mkdir(exist_ok=True)
+    with projects.session_lock(folder), storage.database(folder, existing=args.project is not None) as db:
+        if expected and projects.project_info(db)["id"] != expected["id"]:
+            raise ValueError("工程身份变化，请重新预览")
         if args.cancel is not None:
             value = storage.cancel(db,args.cancel)
         elif args.report is not None:

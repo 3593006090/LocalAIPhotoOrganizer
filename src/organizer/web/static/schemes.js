@@ -70,6 +70,7 @@ async function schemesPanel(){
  };
  const blank=()=>({name:'',labels:[],model:'siglip'});
  let draft=structuredClone(currentScheme(info)||blank()),modified=false;
+ schemeDraft=()=>$('modal').open&&$('body').contains(name)&&modified;
  const row=el('div',null,'line'),pick=el('select'),name=field('schemeName','方案名称'),
  choices=el('section'),add=field('newTagName','已有标签或新名称'),catalog=el('datalist'),
  status=el('small'),next=button('前往 AI 识别',()=>{selectedScheme=draft.id;return aiPanel()});

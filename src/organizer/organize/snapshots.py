@@ -7,7 +7,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from .. import storage,scan
+from .. import storage,scan,projects
 from .winfiles import safe,locked,dispose
 
 
@@ -17,8 +17,9 @@ def checksum(path):
 
 
 def verify(db):
-    if db.execute("PRAGMA application_id").fetchone()[0]!=storage.APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (4,5,6):
+    if db.execute("PRAGMA application_id").fetchone()[0]!=storage.APP_ID or db.execute("PRAGMA user_version").fetchone()[0] not in (4,5,6,7):
         raise ValueError("快照版本不匹配")
+    projects.project_info(db)
     if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok" or db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("快照完整性检查失败")
 
@@ -37,16 +38,18 @@ def save(db, folder, reason):
         counts=stats(copy)
     manifest=dict(name=path.name,reason=reason,created=datetime.now().isoformat(timespec="seconds"),
                   sha=checksum(path),counts=counts)
+    if info := projects.project_info(db):
+        manifest["project"] = info["id"]
     with path.with_suffix(".json").open("x",encoding="utf8") as file:
         json.dump(manifest,file,ensure_ascii=False)
     return path
 
 
-def metadata(folder,name):
+def metadata(folder,name,project=None):
     if not isinstance(name,str) or not re.fullmatch(r"review-[a-f0-9]{32}\.sqlite3",name):
         raise ValueError("不支持的备份名称")
     path=safe(folder/name)
-    data=json.loads(safe(path.with_suffix(".json")).read_text(encoding="utf8"))
+    data=json.loads(storage.internal_file(folder,path.with_suffix(".json").name).read_text(encoding="utf8"))
     if (not isinstance(data,dict) or data.get("name")!=name
             or not all(isinstance(data.get(k),str) for k in ("created","reason","sha"))
             or not re.fullmatch(r"[a-f0-9]{64}",data["sha"])
@@ -54,28 +57,75 @@ def metadata(folder,name):
             or any(type(data["counts"].get(k))!=int for k in ("files","reviews","operations"))
             or not path.is_file() or path.stat().st_nlink!=1):
         raise ValueError("备份文件异常")
+    if project is not None:
+        if checksum(path) != data["sha"]:
+            raise ValueError("备份不属于当前工程或摘要不符")
+        if "project" not in data:
+            if legacy_manifest(folder, project).get(name) != data["sha"]:
+                raise ValueError("旧备份的工程归属尚未核对")
+            return data
+        if data["project"] != project:
+            raise ValueError("备份不属于当前工程或摘要不符")
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as copy:
+            info = projects.project_info(copy)
+            if not info or info["id"] != project:
+                raise ValueError("备份工程身份不匹配")
     return data
 
 
-def listing(folder):
+def legacy_manifest(folder, project):
+    path = storage.internal_file(folder, "legacy-backups.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf8"))
+    except FileNotFoundError:
+        return {}
+    if data["project"] != project or not isinstance(data["entries"], dict):
+        raise ValueError("旧备份归属清单无效")
+    return data["entries"]
+
+
+def legacy_candidates(folder, project):
+    registered = legacy_manifest(folder, project)
+    return [row for row in listing(folder)
+            if "project" not in row and row["name"] not in registered]
+
+
+def register_legacy(folder, name, project):
+    data = check(folder, name)
+    if "project" in data:
+        raise ValueError("这个备份已有工程身份")
+    path = safe(folder/name)
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1", uri=True)) as copy:
+        verify(copy)
+        if projects.project_info(copy):
+            raise ValueError("拒绝重新绑定已有工程身份的备份")
+    if checksum(path) != data["sha"]:
+        raise ValueError("备份核对期间变化")
+    entries = legacy_manifest(folder, project)
+    entries[name] = data["sha"]
+    projects.write_state(storage.internal_file(folder, "legacy-backups.json"),
+                         dict(project=project, entries=entries))
+
+
+def listing(folder,project=None):
     rows=[]
     for entry in folder.glob("review-*.json"):
         try:
-            rows.append(metadata(folder,entry.with_suffix(".sqlite3").name))
-        except (ValueError,KeyError,OSError,TypeError):
+            rows.append(metadata(folder,entry.with_suffix(".sqlite3").name,project))
+        except (ValueError,KeyError,OSError,TypeError,sqlite3.Error):
             continue
     return sorted(rows,key=lambda x:x["created"],reverse=True)
 
 
-def deletion_plan(folder,names,all_backups):
+def deletion_plan(folder,names,all_backups,project=None):
     if (not isinstance(names,list) or not names or type(all_backups) is not bool
             or not all(isinstance(name,str) for name in names) or len(set(names))!=len(names)):
         raise ValueError("请重新勾选要删除的备份")
-    if all_backups and set(names)!={row["name"] for row in listing(folder)}:
+    if all_backups and set(names)!={row["name"] for row in listing(folder,project)}:
         raise ValueError("备份列表已变化，请重新打开备份恢复")
     entries=[]
     for name in names:
-        data=metadata(folder,name)
+        data=metadata(folder,name,project)
         path=folder/name
         manifest=safe(path.with_suffix(".json"))
         if manifest.stat().st_nlink!=1:
@@ -106,8 +156,8 @@ def delete_backups(folder,entries):
     return dict(message=message,errors=errors)
 
 
-def check(folder,name):
-    data=metadata(folder,name)
+def check(folder,name,project=None):
+    data=metadata(folder,name,project)
     if checksum(folder/name)!=data["sha"]:
         raise ValueError("备份摘要不符，禁止恢复")
     return data
@@ -141,7 +191,8 @@ def live_file(db,row):
 def restore(db,folder,data):
     # Keep newer operation history; never replay file mutations during restore.
     path=safe(folder/data["name"])
-    if check(folder,path.name)!=data:
+    info = projects.project_info(db)
+    if check(folder,path.name,info and info["id"])!=data:
         raise ValueError("备份发生变化")
     before=save(db,folder,"恢复前自动备份")
     work=folder/f"restore-{uuid4().hex}.tmp"
@@ -152,6 +203,9 @@ def restore(db,folder,data):
             dest.row_factory=sqlite3.Row
             with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as src:
                 verify(src)
+                origin = projects.project_info(src)
+                if info and origin and origin != info:
+                    raise ValueError("备份工程身份不匹配")
                 src.backup(dest)
             if dest.execute("PRAGMA user_version").fetchone()[0]==4 and db.execute("PRAGMA user_version").fetchone()[0]>=5:
                 from pathlib import Path
@@ -159,6 +213,8 @@ def restore(db,folder,data):
             if dest.execute("PRAGMA user_version").fetchone()[0]==5:
                 from ..web.review import migrate_six
                 migrate_six(dest)
+            if info and not origin:
+                projects.migrate(dest, info["name"], info=info)
             if checksum(path)!=data["sha"]:
                 raise ValueError("备份读取期间变化")
             with dest:
