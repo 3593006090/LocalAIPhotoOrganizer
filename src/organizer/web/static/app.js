@@ -111,7 +111,12 @@ async function perform(label,work,success){
   }
  }
 }
-window.onunhandledrejection=e=>{toast(e.reason.message,'error');e.preventDefault()};
+window.onunhandledrejection=e=>{
+ // The workspace uses no media playback. Keep unrelated browser media failures in the console.
+ if(e.reason?.name==='NotAllowedError'&&e.reason.message.includes('play()'))return;
+ toast(e.reason?.message||'操作未完成，请重试','error');
+ e.preventDefault();
+};
 async function api(route,data={}){
  const control=projectRequest(route), writing=!control&&projectMutations.has(route);
  if(!control&&(projectChanged||projectFrozen))throw Error('工程已切换或正在等待切换');
@@ -522,9 +527,9 @@ function settings(){
    field.setAttribute('aria-describedby',warning.id);
    field.oninput=clearWarning;
   }
-  row.append(title,button(action,()=>perform('选择目录',async()=>{
+  row.append(title,button(action,()=>perform('等待系统窗口选择目录（可按 Alt + Tab 切换）',async()=>{
    const {path}=await api('pick');
-   if(!path)return false;
+   if(!path||!field.isConnected||!$('modal').open)return false;
    field.value=field===target?path:[...new Set([...lines(field),path])].join('\n');
    if(field!==exclude)clearWarning();
    field.focus();

@@ -72,6 +72,60 @@ def main():
                     create("假日 相册",slow=True)
                     assert publish.call_count==1
                 a=home/"假日 相册"
+                for width in (2560,1440,1280,980,360,390):
+                    page.set_viewport_size(dict(width=width,height=800))
+                    header=page.locator("header")
+                    expect(page.locator("#projectMenu")).to_be_visible()
+                    assert header.evaluate("h=>h.scrollWidth<=h.clientWidth+1"),width
+                    assert header.bounding_box()["height"] <= (90 if width>1350 else 155),width
+                page.locator("#settings").click()
+                choose.return_value=""
+                for field,label in (("roots","选择图片目录"),("target","选择目标目录"),("exclude","选择排除目录")):
+                    if field=="exclude":
+                        page.locator(".directory-form summary").click()
+                    entry=page.locator("#scan-"+field)
+                    select=page.get_by_role("button",name=label,exact=True)
+                    select.click()
+                    expect(page.locator("#close")).to_be_enabled()
+                    expect(entry).to_have_value("")
+                    value=str(target if field=="target" else source)
+                    choose.return_value=value
+                    select.click()
+                    expect(entry).to_have_value(value)
+                    choose.return_value=""
+                    select.click()
+                    expect(page.locator("#close")).to_be_enabled()
+                    expect(entry).to_have_value(value)
+                page.locator("#scan-exclude").fill("")
+                with page.expect_event("dialog") as preview:
+                    page.once("dialog",lambda prompt:prompt.dismiss())
+                    page.get_by_role("button",name="预览索引",exact=True).click()
+                assert preview.value.type=="confirm"
+                expect(page.locator("#scan-roots")).to_have_value(str(source))
+                with storage.reader(a) as db:
+                    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0]==0
+                page.locator("#close").click()
+                page.locator("#settings").click()
+                expect(page.locator("#scan-roots")).to_have_value("")
+                page.locator("#close").click()
+                page.locator("#projectMenu").click()
+                button("打开工程…").click()
+                expect(dialog).to_be_hidden()
+                expect(page.locator("#projectMenu")).to_contain_text("假日 相册")
+                choose.return_value=str(home)
+                page.locator("#projectMenu").click()
+                button("新建工程…").click()
+                button("选择保存位置").click()
+                expect(page.locator("#projectProgress")).to_be_hidden()
+                choose.return_value=""
+                button("选择保存位置").click()
+                expect(page.locator("#projectProgress")).to_be_hidden()
+                page.locator("#projectName").fill("预览取消")
+                button("预览新建").click()
+                expect(dialog).to_contain_text(str(home/"预览取消"))
+                button("关闭工程窗口").click()
+                assert not (home/"预览取消").exists()
+                choose.return_value=str(home)
                 seed(a,source,target,"海边")
                 page.reload()
                 expect(page.locator("#projectMenu")).to_contain_text("假日 相册")

@@ -242,7 +242,12 @@ class Handler(BaseHTTPRequestHandler):
     def pick():
         chosen = subprocess.run([sys.executable,"-X","utf8","-m","organizer.web.picker"],
                                 capture_output=True,encoding="utf8",timeout=300,check=True)
-        return chosen.stdout.strip()
+        value = chosen.stdout.strip()
+        if not value or value == "()":
+            return ""
+        if not Path(value).is_absolute() or not projects.local_folder(value).is_dir():
+            raise ValueError("所选目录不可用，请重新选择")
+        return value
 
     def business(self, data):
         jobs_state=self.context.jobs

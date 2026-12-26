@@ -215,7 +215,7 @@ function createProject(){
   preview.textContent=pick&&name.value.trim()?path.textContent+'\\'+name.value.trim():'';
  }
  name.oninput=update;
- panel.append(el('p','① 填写工程名称。② 选择存放工程的父文件夹，避开照片来源和整理目标。③ 预览路径，确认创建后点「建立索引」添加照片。'),
+ panel.append(el('p','选择独立的工程保存位置，与照片来源和整理目标分开。创建后点「建立索引」添加照片。'),
   label,name,el('h3','保存到'),projectButton('选择保存位置',async()=>{
   pickerStage();
   const result=await api('projects/pick',{action:'create'});

@@ -8,6 +8,9 @@ if __name__=="__main__":
     root.withdraw()
     root.attributes("-topmost",True)
     try:
-        print(filedialog.askdirectory(parent=root,title="请选择本地文件夹",mustexist=True))
+        selected = filedialog.askdirectory(parent=root,title="请选择本地文件夹",mustexist=True)
+        # Tk may return an empty tuple when the Windows dialog is dismissed.
+        if isinstance(selected, str) and selected:
+            print(selected)
     finally:
         root.destroy()

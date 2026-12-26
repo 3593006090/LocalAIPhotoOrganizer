@@ -67,6 +67,15 @@ class ProjectSwitchTests(unittest.TestCase):
         self.post("ready",ticket,headers)
         return self.post("activate",ticket,headers,status=expected)
 
+    def test_picker_cancel_has_no_path(self):
+        from unittest.mock import Mock
+        with patch("organizer.web.server.subprocess.run") as picker:
+            for output in ("", "\n", "()\n"):
+                picker.return_value = Mock(stdout=output)
+                self.assertEqual(Handler.pick(), "")
+            picker.return_value = Mock(stdout=str(self.base)+"\n")
+            self.assertEqual(Handler.pick(), str(self.base))
+
     def test_welcome_cancel_reopen_stale_generation(self):
         state,welcome=register(self.server)
         self.assertIsNone(state["current"])
