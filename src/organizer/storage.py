@@ -52,6 +52,8 @@ def reader(folder,*,shared=False):
 @contextmanager
 def database(folder, *, existing=False):
     import msvcrt
+    if not existing and folder.is_dir() and not (folder/"index.sqlite3").exists() and any(folder.glob("deleted-*.sqlite3")):
+        raise ValueError("该工程已删除，请先在工程管理中恢复")
     if not existing:
         folder.mkdir(exist_ok=True)
     path=existing_index(folder) if existing else _index_path(folder)

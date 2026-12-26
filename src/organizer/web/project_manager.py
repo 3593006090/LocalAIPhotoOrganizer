@@ -33,7 +33,7 @@ class ProjectManager:
         self.picks = {}
         self.switch = None
         self.problem = None
-        if row := next((row for row in self.recent.rows if row["id"] == self.recent.last), None):
+        if row := next((row for row in self.recent.rows if not row.get("deleted") and row["id"] == self.recent.last), None):
             try:
                 self.open(Path(row["path"]), remembered=row)
             except (ValueError, OSError, sqlite3.Error) as exc:
@@ -129,7 +129,7 @@ class ProjectManager:
     def remember(self, info):
         row = {key: info[key] for key in ("id", "name", "path", "directory", "database")}
         row["opened"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.recent.rows = [row]+[r for r in self.recent.rows if r["id"] != row["id"]][:9]
+        self.recent.rows = [row]+[r for r in self.recent.rows if r["id"] != row["id"]]
         self.recent.last = row["id"]
         self.recent.save()
 
@@ -190,7 +190,7 @@ class ProjectManager:
                 if data["dirty"] and self.switch:
                     self.switch["ready"].discard(page)
         return dict(current=self.current_summary(), generation=self.generation(), page=page,
-                    recent=self.recent.rows, warning=self.recent.warning, problem=self.problem,
+                    recent=[r for r in self.recent.rows if not r.get("deleted") and not r.get("hidden")][:10], warning=self.recent.warning, problem=self.problem,
                     legacy=str(self.legacy) if (self.legacy / "index.sqlite3").is_file() else None,
                     switching=self.switch and self.switch["started"] and self.switch["id"])
 
@@ -200,6 +200,10 @@ class ProjectManager:
         action = data.get("action")
         remembered = next((row for row in self.recent.rows if row["id"] == data.get("recent")), None)
         pick = self.picks.get(data.get("pick"))
+        if action == "close" and self.current:
+            self.switch = dict(id=token(), owner=page, ready=set(), pages=set(), started=False,
+                               expires=time.monotonic()+PICK_TIMEOUT, action=action, folder=self.current.jobs.folder)
+            return dict(switching=self.switch["id"], summary=self.current_summary())
         if action == "open" and remembered:
             folder = Path(remembered["path"])
         elif action == "open" and data.get("legacy") is True:
@@ -247,6 +251,14 @@ class ProjectManager:
         folder = switch["folder"]
         published = False
         try:
+            if switch["action"] == "close":
+                self.current.close()
+                self.current = None
+                self.pages.clear()
+                self.picks.clear()
+                self.recent.last = None
+                self.recent.save()
+                return dict(ok=True)
             if switch["action"] == "create":
                 if projects.identity(folder.parent) != switch["parent"]:
                     raise ValueError("保存位置发生变化，请重新选择")
@@ -263,6 +275,48 @@ class ProjectManager:
         finally:
             self.switch = None
         return dict(ok=True)
+
+    def recycle(self, row, restore):
+        """Retire only the database. Leave unrelated files and snapshots in place."""
+        if self.current and row["id"] == self.current.info["id"]:
+            raise ValueError("请先关闭当前工程，再删除")
+        if bool(row.get("deleted")) != restore:
+            raise ValueError("工程状态已变化，请刷新列表")
+        folder = projects.local_folder(row["path"])
+        self.validate_location(folder)
+        if list(projects.identity(folder)) != row["directory"]:
+            raise ValueError("工程目录已变化，请重新核对")
+        with projects.session_lock(folder):
+            index = storage.internal_file(folder, "index.sqlite3")
+            retired = storage.internal_file(folder, "deleted-"+row["id"]+".sqlite3")
+            source, target = (retired,index) if restore else (index,retired)
+            if target.exists() or list(projects.identity(source)) != row["database"]:
+                raise ValueError("索引已变化或目标被占用，已停止操作")
+            if not restore:
+                self.check_remembered(projects.inspect(folder), row)
+                with storage.database(folder, existing=True) as db:
+                    if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                        raise ValueError("工程仍在使用，请稍后重试")
+            if any((folder/("index.sqlite3"+suffix)).exists() for suffix in ("-wal","-shm","-journal")):
+                raise ValueError("工程有未处理的数据库文件，请先核对")
+            source.rename(target)
+            previous = row.copy()
+            last = self.recent.last
+            try:
+                if restore:
+                    self.check_remembered(projects.inspect(folder), row)
+                elif last == row["id"]:
+                    self.recent.last = None
+                row.update(deleted=not restore, hidden=False)
+                self.recent.save()
+                if self.recent.warning:
+                    raise ValueError("无法保存工程列表，已取消操作")
+            except Exception:
+                row.clear()
+                row.update(previous)
+                self.recent.last = last
+                target.rename(source)
+                raise
 
     def control(self, route, data, headers, picker):
         if route == "pick":
@@ -312,11 +366,21 @@ class ProjectManager:
                 for p in closed:
                     del self.pages[p]
                 return dict(ok=True)
+            if route == "library":
+                return dict(rows=self.recent.rows)
+            if route in ("delete","restore"):
+                row = next((r for r in self.recent.rows if r["id"] == data.get("id")), None)
+                if self.switch or not row or data.get("confirmPath") != row["path"]:
+                    raise ValueError("请在工程管理中重新核对工程位置")
+                self.recycle(row, route == "restore")
+                return dict(rows=self.recent.rows)
             if route == "forget":
                 uid = data.get("recent")
                 if self.current and uid == self.current.info["id"]:
                     raise ValueError("请先离开当前工程")
-                self.recent.rows = [row for row in self.recent.rows if row["id"] != uid]
+                for row in self.recent.rows:
+                    if row["id"] == uid:
+                        row["hidden"] = True
                 if self.recent.last == uid:
                     self.recent.last = None
                 self.recent.save()

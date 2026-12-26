@@ -177,7 +177,8 @@ async function prepareProject(data){
  const preview=el('section',null,'project-preview');
  const reason=draftReason();
  preview.append(el('h3',summary.name),el('p',summary.path));
- if(summary.version){
+ if(data.action==='close')preview.append(el('p','关闭后返回工程选择页，可在工程管理中删除或重新加载。'));
+ else if(summary.version){
   preview.append(el('p','SQLite v'+summary.version+' · 已索引 '+summary.indexed+' · 已确认 '+(summary.confirmed??'待核对')),
    el('p','请只打开信任的本地工程。'));
   if(summary.version<7)preview.append(el('p','请先退出旧版 LPO。接入前将保存完整回退备份。'));
@@ -185,9 +186,9 @@ async function prepareProject(data){
  if(reason)preview.append(el('p','当前窗口还有'+reason+'。可返回处理，或在切换时放弃未保存内容。'));
  const prior=[...panel.children];
  for(const node of prior)node.hidden=true;
- preview.append(projectButton(reason?'放弃未保存内容并切换':data.action==='create'?'创建并打开':'确认打开',
+ preview.append(projectButton(reason?'放弃未保存内容并切换':data.action==='close'?'确认关闭':data.action==='create'?'创建并打开':'确认打开',
   async()=>{
-   const message=data.action==='create'?'正在创建工程并初始化索引…':
+   const message=data.action==='close'?'正在关闭工程…':data.action==='create'?'正在创建工程并初始化索引…':
     summary.version<7?'正在备份并升级原图库，请保持程序开启…':'正在打开工程并核对索引…';
    try{await confirmProject({upgrade:summary.version<7,message},result)}
    catch(error){
@@ -256,10 +257,65 @@ function legacyAction(){
   await prepareProject({action:'open',legacy:true});
  });
 }
+async function manageProjects(){
+ showProjectDialog('工程管理');
+ projectStage('正在读取工程列表…');
+ const result=await api('projects/library');
+ renderProjects(result.rows);
+}
+function renderProjects(rows,deleted=false,notice=''){
+ const panel=showProjectDialog('工程管理');
+ const active=rows.filter(row=>!row.deleted);
+ const removed=rows.filter(row=>row.deleted);
+ const bar=el('div',null,'library-actions');
+ bar.append(projectButton('新建工程',createProject,'primary'),projectButton('打开工程…',pickProject));
+ const tabs=el('div',null,'library-tabs');
+ for(const [label,value] of [['我的工程',false],['已删除',true]]){
+  const tab=projectButton(label+' · '+(value?removed:active).length,()=>renderProjects(rows,value));
+  tab.setAttribute('aria-pressed',String(value===deleted));
+  tabs.append(tab);
+ }
+ panel.append(bar,tabs);
+ if(notice)panel.append(el('p',notice,'library-result'));
+ const entries=deleted?removed:active;
+ if(!entries.length)panel.append(el('p',deleted?'暂无已删除的工程':'新建工程，或从磁盘打开已有工程。'));
+ for(const row of entries){
+  const current=row.id===projectPage.current?.id;
+  const item=el('section',null,'library-item');
+  const meta=el('div');
+  meta.append(el('strong',row.name),el('small',row.path),el('small','上次打开 · '+new Date(row.opened).toLocaleString()));
+  const actions=el('div',null,'library-actions');
+  if(current){
+   item.classList.add('current');
+   actions.append(el('span','当前工程'),projectButton('关闭工程',()=>prepareProject({action:'close'})));
+  }else if(deleted){
+   actions.append(projectButton('恢复工程',()=>confirmRecycle(row,rows)));
+  }else{
+   actions.append(projectButton('加载工程',()=>prepareProject({action:'open',recent:row.id})),
+    projectButton('删除工程',()=>confirmRecycle(row,rows),'library-delete'));
+  }
+  item.append(meta,actions);
+  panel.append(item);
+ }
+}
+function confirmRecycle(row,rows){
+ const restore=!!row.deleted;
+ const panel=showProjectDialog(restore?'恢复工程':'删除工程');
+ panel.append(el('h3',row.name),el('p',row.path),
+  el('p',restore?'恢复到原位置，随后可从「我的工程」加载。':
+   '工程将移入「已删除」。索引、标签和分类可恢复。原图、备份和整理结果均保留，磁盘空间仍会占用。'),
+  projectButton('取消',()=>renderProjects(rows,restore)),
+  projectButton(restore?'确认恢复':'确认删除',async()=>{
+   projectStage(restore?'正在恢复工程…':'正在检查占用并删除工程…');
+   const result=await api(restore?'projects/restore':'projects/delete',{id:row.id,confirmPath:row.path});
+   projectPage.recent=result.rows.filter(r=>!r.deleted&&!r.hidden).slice(0,10);
+   renderProjects(result.rows,false,restore?'已恢复「'+row.name+'」':'已移入「已删除」，可随时恢复。');
+  },restore?'primary':'library-delete'));
+}
 function showProjects(){
  const panel=showProjectDialog('工程');
  if(projectPage.current)panel.append(el('p',projectPage.current.name+' · '+projectPage.current.path));
- panel.append(projectButton('新建工程…',createProject),projectButton('打开工程…',pickProject));
+ panel.append(projectButton('新建工程…',createProject),projectButton('打开工程…',pickProject),projectButton('工程管理',manageProjects,'primary'));
  if(projectPage.current)panel.append(projectButton('工程信息',projectInfo));
  if(projectPage.legacy&&projectPage.legacy!==projectPage.current?.path)panel.append(legacyAction());
  panel.append(el('h3','最近工程'));
@@ -321,6 +377,6 @@ async function startProjects(){
    await prepareProject({action:'open',recent:row?.id});
   }),projectButton('重新定位',pickProject));
  }
- panel.append(projectButton('最近工程',showProjects));
+ panel.append(projectButton('最近工程',showProjects),projectButton('工程管理',manageProjects));
  return false;
 }

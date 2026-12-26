@@ -208,8 +208,9 @@ class Recent:
                 data = json.load(stream)
             if data["version"] != 1 or not isinstance(data["rows"], list):
                 raise ValueError
-            for row in data["rows"][:10]:
-                UUID(row["id"])
+            for row in data["rows"]:
+                if str(UUID(row["id"])) != row["id"]:
+                    raise ValueError
                 if not all(isinstance(row[k], str) for k in ("name", "path", "opened")):
                     raise ValueError
                 if not all(isinstance(row[k], list) and len(row[k]) == 2 and

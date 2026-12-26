@@ -46,6 +46,31 @@ def register(server):
 
 
 class ProjectSwitchTests(unittest.TestCase):
+    def test_recycle_and_restore_after_restart(self):
+        _, headers = register(self.server)
+        self.activate(headers,self.begin(headers,"create",self.base,"a"))
+        state,headers=register(self.server)
+        row=state["current"]
+        data=dict(id=row["id"],confirmPath=row["path"])
+        self.post("delete",data,headers,status=400)
+        folder=Path(row["path"])
+        marker=folder/"keep.txt"
+        marker.write_bytes(b"unchanged")
+        self.activate(headers,self.begin(headers,"create",self.base,"b"))
+        _,headers=register(self.server)
+        with projects.session_lock(folder):
+            self.post("delete",data,headers,status=409)
+        with patch.object(projects,"write_state",side_effect=OSError("full")):
+            self.post("delete",data,headers,status=400)
+        self.assertEqual(projects.inspect(folder)["id"],row["id"])
+        self.post("delete",data,headers)
+        self.assertFalse((folder/"index.sqlite3").exists())
+        with running(self.base) as second:
+            _,other=register(second)
+            self.assertEqual(request(second,"projects/restore",data,other)[0],200)
+        self.assertEqual(projects.inspect(folder)["id"],row["id"])
+        self.assertEqual(marker.read_bytes(),b"unchanged")
+
     def setUp(self):
         self.base=Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT)))
         self.server=self.enterContext(running(self.base))
