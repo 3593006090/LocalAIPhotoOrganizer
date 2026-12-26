@@ -46,6 +46,34 @@ def register(server):
 
 
 class ProjectSwitchTests(unittest.TestCase):
+    def test_ignore_missing_and_open_directory(self):
+        _, headers = register(self.server)
+        self.activate(headers,self.begin(headers,"create",self.base,"a"))
+        state, headers = register(self.server)
+        row = state["current"]
+        folder = Path(row["path"])
+        data = dict(id=row["id"],confirmPath=row["path"],deleted=False)
+        self.post("ignore",data,headers,status=400)
+        with patch("os.startfile") as launch:
+            self.post("folder",dict(data,confirmPath=str(self.base)),headers,status=400)
+            self.post("folder",data,headers)
+            launch.assert_called_once_with(str(folder),"explore")
+        self.activate(headers,self.begin(headers,"create",self.base,"b"))
+        _, headers = register(self.server)
+        moved = folder.rename(self.base/"moved")
+        with patch("os.startfile") as launch:
+            self.post("folder",data,headers,status=400)
+            folder.mkdir()
+            self.post("folder",data,headers,status=400)
+            launch.assert_not_called()
+            folder.rmdir()
+        with patch.object(projects,"write_state",side_effect=OSError("full")):
+            self.post("ignore",data,headers,status=400)
+        self.assertEqual(len(self.post("library",{},headers)["rows"]),2)
+        self.assertEqual(len(self.post("ignore",data,headers)["rows"]),1)
+        self.assertEqual(len(projects.Recent(self.base).rows),1)
+        self.assertTrue((moved/"index.sqlite3").is_file())
+
     def test_recycle_and_restore_after_restart(self):
         _, headers = register(self.server)
         self.activate(headers,self.begin(headers,"create",self.base,"a"))

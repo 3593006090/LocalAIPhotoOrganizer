@@ -680,3 +680,8 @@ body:not(.tasks-only) #activity:has(.log-row:only-child) :is(#logLines,#follow,#
 .model-row span.installed {background:#e7f5ec;color:#116738}
 .model-row p {margin:9px 0}
 .model-library [inert] {opacity:.65}
+.library-links {display:flex;align-items:center;gap:12px;margin-top:8px}
+.library-links button {font-size:13px;padding:4px 9px;min-height:28px;border:0}
+.library-links .library-folder {background:transparent;color:var(--blue);padding-left:0;text-decoration:underline;text-underline-offset:3px}
+.library-links .library-ignore {background:#edf0f4;color:#515b6b}
+.library-links button:hover {background:#e0e8f5}

@@ -294,9 +294,27 @@ function renderProjects(rows,deleted=false,notice=''){
    actions.append(projectButton('加载工程',()=>prepareProject({action:'open',recent:row.id})),
     projectButton('删除工程',()=>confirmRecycle(row,rows),'library-delete'));
   }
+  const links=el('div',null,'library-links');
+  links.append(projectButton('打开目录',()=>api('projects/folder',{id:row.id,confirmPath:row.path}),'library-folder'));
+  if(!current)links.append(projectButton('忽略此工程',()=>confirmIgnore(row,rows),'library-ignore'));
+  meta.append(links);
   item.append(meta,actions);
   panel.append(item);
  }
+}
+function confirmIgnore(row,rows){
+ const deleted=!!row.deleted;
+ const panel=showProjectDialog('忽略此工程？');
+ panel.append(el('h3',row.name),el('p',row.path),
+  el('p','仅从工程管理和最近工程中移除记录，不删除本地文件。'),
+  el('p',deleted?'移除后将失去此工程的恢复入口。如需保留恢复功能，请取消。':'如果工程文件还在，以后可以通过「打开工程」重新添加。'),
+  projectButton('取消',()=>renderProjects(rows,deleted)),
+  projectButton('确认忽略',async()=>{
+   const result=await api('projects/ignore',{id:row.id,confirmPath:row.path,deleted});
+   projectPage.recent=result.rows.filter(r=>!r.deleted&&!r.hidden).slice(0,10);
+   if(!result.problem)$('projectProblem')?.remove();
+   renderProjects(result.rows,deleted,'已忽略「'+row.name+'」，本地文件未改动。');
+  },'primary'));
 }
 function confirmRecycle(row,rows){
  const restore=!!row.deleted;
@@ -371,7 +389,10 @@ async function startProjects(){
  if(shortcut)panel.append(el('p','先选工程，再打开所选功能。'));
  if(projectPage.warning)panel.append(el('p',projectPage.warning));
  if(projectPage.problem){
-  panel.append(el('p',projectPage.problem),projectButton('重试',async()=>{
+  const problem=el('div');
+  problem.id='projectProblem';
+  panel.append(problem);
+  problem.append(el('p',projectPage.problem),projectButton('重试',async()=>{
    const row=projectPage.recent[0];
    showProjectDialog('重试打开工程');
    await prepareProject({action:'open',recent:row?.id});

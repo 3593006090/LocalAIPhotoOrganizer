@@ -1,5 +1,6 @@
 """Coordinate a single active project and its browser windows."""
 import json
+import os
 import secrets
 import sqlite3
 import threading
@@ -368,11 +369,37 @@ class ProjectManager:
                 return dict(ok=True)
             if route == "library":
                 return dict(rows=self.recent.rows)
-            if route in ("delete","restore"):
+            if route in ("delete","restore","folder","ignore"):
                 row = next((r for r in self.recent.rows if r["id"] == data.get("id")), None)
                 if self.switch or not row or data.get("confirmPath") != row["path"]:
                     raise ValueError("请在工程管理中重新核对工程位置")
-                self.recycle(row, route == "restore")
+                if route == "folder":
+                    try:
+                        folder = projects.local_folder(row["path"])
+                        if not folder.is_dir() or list(projects.identity(folder)) != row["directory"]:
+                            raise ValueError
+                    except (ValueError, OSError):
+                        raise ValueError("工程目录已移走、不可用或被替换。请检查磁盘连接，或忽略此工程。") from None
+                    os.startfile(str(folder), "explore")
+                    return dict(ok=True)
+                if route == "ignore":
+                    if self.current and row["id"] == self.current.info["id"]:
+                        raise ValueError("请先关闭当前工程")
+                    if bool(row.get("deleted")) != data.get("deleted"):
+                        raise ValueError("工程状态已变化，请重新打开工程管理")
+                    previous, last = self.recent.rows, self.recent.last
+                    self.recent.rows = [r for r in previous if r is not row]
+                    if last == row["id"]:
+                        self.recent.last = None
+                    self.recent.save()
+                    if self.recent.warning:
+                        self.recent.rows, self.recent.last = previous, last
+                        raise ValueError("工程列表保存失败，尚未忽略该工程")
+                    if last == row["id"]:
+                        self.problem = None
+                    return dict(rows=self.recent.rows, problem=self.problem)
+                else:
+                    self.recycle(row, route == "restore")
                 return dict(rows=self.recent.rows)
             if route == "forget":
                 uid = data.get("recent")
