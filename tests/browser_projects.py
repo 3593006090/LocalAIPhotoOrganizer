@@ -1,6 +1,7 @@
 """Two-window Edge exercise for independent workspaces and offline annotations."""
 import hashlib
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,10 +33,19 @@ def main():
                 page=browser.new_page(viewport={"width":390,"height":780})
                 page.on("pageerror",lambda e:errors.append(str(e)))
                 dialog=page.locator("#projectDialog")
+                def slow_picker():
+                    time.sleep(1.6)
+                    return str(home)
+                choose.side_effect=slow_picker
                 def button(name):
                     return dialog.get_by_role("button",name=name,exact=True)
-                def create(name,close=False):
+                def create(name,close=False,slow=False):
                     button("选择保存位置").click()
+                    if close:
+                        expect(page.locator("#projectStage")).to_contain_text("系统窗口")
+                        expect(page.locator("#projectTime")).to_contain_text("已等待")
+                        expect(page.locator("#projectClose")).to_be_disabled()
+                    expect(page.locator("#projectProgress")).to_be_hidden()
                     page.locator("#projectName").fill(name)
                     if close:
                         button("关闭工程窗口").click()
@@ -43,18 +53,36 @@ def main():
                         button("预览新建").click()
                         expect(dialog).to_contain_text(name)
                         button("创建并打开").click()
+                        if slow:
+                            expect(page.locator("#projectStage")).to_contain_text("正在创建工程")
+                            expect(page.locator("#projectBody")).to_have_attribute("aria-busy","true")
                         expect(page.locator("#projectMenu")).to_contain_text(name)
                 page.goto(url)
                 expect(page.get_by_role("heading",name="选择工程")).to_be_visible()
                 page.get_by_role("button",name="新建工程",exact=True).click()
                 create("取消新建",True)
+                choose.side_effect=None
                 assert not (home/"取消新建").exists()
                 page.get_by_role("button",name="新建工程",exact=True).click()
-                create("假日 相册")
+                original_create=projects.create
+                def slow_create(folder):
+                    time.sleep(1)
+                    original_create(folder)
+                with patch.object(projects,"create",side_effect=slow_create) as publish:
+                    create("假日 相册",slow=True)
+                    assert publish.call_count==1
                 a=home/"假日 相册"
                 seed(a,source,target,"海边")
                 page.reload()
                 expect(page.locator("#projectMenu")).to_contain_text("假日 相册")
+                page.locator("#projectMenu").click()
+                button("新建工程…").click()
+                button("选择保存位置").click()
+                page.locator("#projectName").fill("假日 相册")
+                button("预览新建").click()
+                expect(page.locator("#projectError")).to_contain_text("已有工程")
+                expect(button("预览新建")).to_be_enabled()
+                button("关闭工程窗口").click()
                 page.locator("#projectMenu").click()
                 button("新建工程…").click()
                 create("素材 整理")
@@ -94,10 +122,17 @@ def main():
                 button("关闭工程窗口").click()
                 page.locator("#projectMenu").click()
                 choose.return_value=str(b)
-                button("打开工程…").click()
-                expect(dialog).to_contain_text("素材 整理")
-                button("确认打开").click()
-                expect(page.locator("#projectMenu")).to_contain_text("素材 整理")
+                original_inspect=projects.inspect
+                def slow_inspect(folder):
+                    time.sleep(1)
+                    return original_inspect(folder)
+                with patch.object(projects,"inspect",side_effect=slow_inspect):
+                    button("打开工程…").click()
+                    expect(page.locator("#projectStage")).to_contain_text("正在检查工程版本")
+                    expect(dialog).to_contain_text("素材 整理")
+                    button("确认打开").click()
+                    expect(page.locator("#projectStage")).to_contain_text("正在打开工程")
+                    expect(page.locator("#projectMenu")).to_contain_text("素材 整理")
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.close()
                 other.close()

@@ -38,10 +38,11 @@ function changedProject(){
  for(const id of ['layout','panes','activity','projectMenu'])$(id).hidden=true;
 }
 async function syncProject(){
- if(!projectPage?.page||projectChanged||projectPolling)return;
+ if(!projectPage?.page||projectChanged||projectPolling||projectSwitch||loadingWorkspace)return;
  projectPolling=true;
  try{
   const data=await api('projects/state',{dirty:draftReason()});
+  if(projectSwitch||loadingWorkspace||projectChanged)return;
   projectPage=data;
   if(!data.switching){
    freezeProject(false);
@@ -52,6 +53,7 @@ async function syncProject(){
  }finally{projectPolling=false}
 }
 function showProjectDialog(title){
+ $('projectError').textContent='';
  $('projectTitle').textContent=title;
  $('projectBody').replaceChildren();
  if(!$('projectDialog').open)$('projectDialog').showModal();
@@ -60,15 +62,47 @@ function showProjectDialog(title){
 function projectError(error){
  $('projectError').textContent=error.message;
 }
+let projectTimer=null, loadingWorkspace=false;
+function projectStage(message,canCancel=false){
+ if(projectTimer===null){
+  const start=performance.now();
+  $('projectTime').textContent='';
+  projectTimer=setInterval(()=>{
+   $('projectTime').textContent='已等待 '+Math.floor((performance.now()-start)/1000)+' 秒';
+  },1000);
+ }
+ $('projectStage').textContent=message;
+ $('projectProgress').hidden=false;
+ $('projectBody').inert=true;
+ $('projectBody').setAttribute('aria-busy','true');
+ $('projectClose').disabled=!canCancel;
+ $('projectDialog').scrollTop=0;
+}
+function finishProjectStage(){
+ clearInterval(projectTimer);
+ projectTimer=null;
+ $('projectProgress').hidden=true;
+ $('projectBody').inert=false;
+ $('projectBody').removeAttribute('aria-busy');
+ $('projectClose').disabled=false;
+}
+function pickerStage(){
+ projectStage('请在系统窗口选择文件夹。若窗口在后台，请按 Alt + Tab 切换。可在该窗口取消。');
+}
 function projectButton(label,work,cls){
  return button(label,async e=>{
   const node=e.currentTarget;
-  if(node.disabled)return;
+  if(node.disabled||projectTimer!==null)return;
   node.disabled=true;
   $('projectError').textContent='';
-  try{await work()}
+  try{
+   if($('projectDialog').open&&work!==createProject)projectStage('正在处理工程操作…');
+   await work();
+  }
   catch(error){projectError(error)}
-  finally{node.disabled=false}
+  finally{
+   if(!loadingWorkspace){finishProjectStage();node.disabled=false}
+  }
  },cls);
 }
 async function cancelProjectSwitch(){
@@ -90,15 +124,32 @@ async function confirmProject(data, summary){
  if(reason==='正在保存或处理操作')throw Error(reason+'，请等待完成后再试');
  acceptedDrafts=!!reason;
  try{
+  projectStage('正在检查未保存的修改和后台任务…');
   projectSwitch=summary.switching;
   await api('projects/begin',{switching:projectSwitch});
   freezeProject(true);
   await api('projects/state',{dirty:''});
   await api('projects/ready',{switching:projectSwitch});
   const ticket=projectSwitch,start=performance.now();
+  let waiting=false;
   while(ticket===projectSwitch){
-   const result=await api('projects/activate',{switching:ticket,upgrade:data.upgrade===true});
-   if(result.ok){location.reload();return}
+   $('projectClose').disabled=true;
+   const showActivation=()=>{
+    $('projectError').textContent='';
+    projectStage(data.message);
+   };
+   if(!waiting)showActivation();
+   const timer=waiting?setTimeout(showActivation,250):null;
+   const result=await api('projects/activate',{switching:ticket,upgrade:data.upgrade===true})
+    .finally(()=>clearTimeout(timer));
+   if(result.ok){
+    loadingWorkspace=true;
+    projectStage('工程已打开，正在载入工作台…');
+    location.reload();
+    return;
+   }
+   waiting=true;
+   projectStage('正在等待其他窗口或请求完成，可关闭此窗口取消切换。',true);
    if(result.offline){
     if(!confirm('有窗口已失联。仅在确认该窗口已经关闭、同意放弃其中未保存的修改时继续。')){
      throw Error('请回到原窗口处理后重试');
@@ -106,7 +157,7 @@ async function confirmProject(data, summary){
     await api('projects/drop',{switching:ticket});
    }else{
     $('projectError').textContent=result.dirty?.length?
-      '请回到其他窗口处理后再切换。'+result.dirty.join('、'):'正在等待其他窗口和在途请求…';
+      '请回到其他窗口处理后再切换。'+result.dirty.join('、'):'';
     if(performance.now()-start>17000)throw Error('其他窗口或请求未就绪，请返回原窗口处理后重试');
     await new Promise(resolve=>setTimeout(resolve,400));
    }
@@ -117,6 +168,7 @@ async function confirmProject(data, summary){
  }
 }
 async function prepareProject(data){
+ projectStage(data.action==='create'?'正在检查工程名称和保存位置…':'正在检查工程版本和索引，大型工程可能需要更长时间…');
  const result=await api('projects/prepare',data);
  if(result.same){$('projectDialog').close();return}
  projectSwitch=result.switching;
@@ -135,7 +187,9 @@ async function prepareProject(data){
  for(const node of prior)node.hidden=true;
  preview.append(projectButton(reason?'放弃未保存内容并切换':data.action==='create'?'创建并打开':'确认打开',
   async()=>{
-   try{await confirmProject({upgrade:summary.version<7},result)}
+   const message=data.action==='create'?'正在创建工程并初始化索引…':
+    summary.version<7?'正在备份并升级原图库，请保持程序开启…':'正在打开工程并核对索引…';
+   try{await confirmProject({upgrade:summary.version<7,message},result)}
    catch(error){
     preview.remove();
     for(const node of prior)node.hidden=false;
@@ -161,7 +215,9 @@ function createProject(){
   preview.textContent=pick&&name.value.trim()?path.textContent+'\\'+name.value.trim():'';
  }
  name.oninput=update;
- panel.append(label,name,el('h3','保存到'),projectButton('选择保存位置',async()=>{
+ panel.append(el('p','① 填写工程名称。② 选择存放工程的父文件夹，避开照片来源和整理目标。③ 预览路径，确认创建后点「建立索引」添加照片。'),
+  label,name,el('h3','保存到'),projectButton('选择保存位置',async()=>{
+  pickerStage();
   const result=await api('projects/pick',{action:'create'});
   if(result.pick){pick=result.pick;path.textContent=result.path;update()}
  }),path,preview,el('p','工程保存索引、标签和分类。原图留在原处，请另行备份。'),submit);
@@ -170,6 +226,7 @@ function createProject(){
 }
 async function pickProject(){
  showProjectDialog('打开工程');
+ pickerStage();
  const result=await api('projects/pick',{action:'open'});
  if(result.pick)await prepareProject({action:'open',pick:result.pick});
  else $('projectDialog').close();

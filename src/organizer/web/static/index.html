@@ -32,6 +32,7 @@
   <path id="i-close" d="M5 5l14 14M19 5 5 19"/>
  </defs>
 </svg>
+<div id="projectBoot" role="status">正在加载工程列表和工作台…</div>
 <header>
  <strong title="LocalPhotoOrganizer"><img src="/lpo.svg" width="40" height="40" alt=""><span class="wordmark">L<span>ocal</span><em>P<span>hoto</span></em>O<span>rganizer</span></span></strong>
  <button id="projectMenu" hidden>工程</button>
@@ -146,6 +147,8 @@
 <dialog id="modal" aria-labelledby="heading"><div class="line"><h2 id="heading"></h2><button id="close" aria-label="关闭" title="关闭" data-icon="close"></button><div role="status" aria-atomic="true" id="modalNotice" class="feedback" hidden></div></div><button id="modalProject" hidden>工程</button><div id="body"></div></dialog>
 <dialog id="projectDialog" aria-labelledby="projectTitle">
  <div class="line"><h2 id="projectTitle"></h2><button id="projectClose" aria-label="关闭工程窗口">关闭</button></div>
+ <div id="projectProgress" hidden><progress aria-label="工程操作进度"></progress>
+ <span id="projectStage" role="status"></span> <small id="projectTime"></small></div>
  <div id="projectError" role="status"></div><div id="projectBody"></div>
 </dialog>
 <script defer src="/projects.js"></script>

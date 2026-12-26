@@ -608,3 +608,9 @@ body:not(.tasks-only) #activity:has(.log-row:only-child) :is(#logLines,#follow,#
 #projectBody label, #projectBody input, .project-recent small { display: block; }
 .project-recent { border-top: 1px solid var(--line, #ccc); padding: .35rem 0; }
 .project-welcome :is(#layout,#panes,#activity,.steps,#workspace,#reports) { display: none; }
+
+#projectBoot { position: fixed; inset: 0; z-index: 100; background: #fff; padding: 18vh 8vw; text-align: center; }
+#projectProgress { margin: .75rem 0; padding: .8rem; border-radius: 10px; background: #edf5ff; color: #174679; }
+#projectProgress progress { display: block; width: 100%; height: 5px; margin-bottom: .55rem; }
+#projectTime { white-space: nowrap; }
+#projectBody[inert] { opacity: .68; cursor: wait; }

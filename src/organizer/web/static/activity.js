@@ -166,11 +166,17 @@ window.addEventListener('DOMContentLoaded',async()=>{
   $('reports').before($('duplicates'));
   $('collapseLog').hidden=true;
  }
- if(!await startProjects())return;
+ try{
+  if(!await startProjects()){$('projectBoot').hidden=true;return}
+ }catch(error){
+  $('projectBoot').replaceChildren(error.message,button('重新载入',()=>location.reload()));
+  return;
+ }
+ $('projectBoot').textContent='正在载入工作台…';
  history.replaceState({taskView},'','/');
  poll().then(()=>{
   if(!busy&&['ai','settings','plans','manage','reports','organize','duplicates','characters','backups'].includes(shortcut))$(shortcut).click();
- }).catch(e=>toast(e.message));
+ }).catch(e=>toast(e.message)).finally(()=>{$('projectBoot').hidden=true});
  let nextIdle=0;
  setInterval(()=>{
   if(projectFrozen||projectChanged||polling||(!busy&&!starting&&performance.now()<nextIdle))return;
