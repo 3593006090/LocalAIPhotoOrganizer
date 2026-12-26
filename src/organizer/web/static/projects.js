@@ -377,6 +377,6 @@ async function startProjects(){
    await prepareProject({action:'open',recent:row?.id});
   }),projectButton('重新定位',pickProject));
  }
- panel.append(projectButton('最近工程',showProjects),projectButton('工程管理',manageProjects));
+ panel.append(projectButton('最近工程',showProjects),projectButton('工程管理',manageProjects),button('模型管理',openModels));
  return false;
 }

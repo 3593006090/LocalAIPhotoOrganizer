@@ -58,7 +58,7 @@ def quantize_language(model,torch):
 class Models:
     def __init__(self, budget, *, cpu_threads=4):
         from .download import install
-        install(offline=True,quiet=True)
+        install(offline=True,quiet=True,models=(ENCODER,))
         os.environ.update(HF_HUB_OFFLINE="1",HF_HUB_DISABLE_TELEMETRY="1")
         import torch
         self.torch = torch
@@ -93,6 +93,9 @@ class Models:
         from transformers import AutoModel, AutoModelForImageTextToText, AutoProcessor
         if self.loaded == (vl,device) and self.model is not None:
             return
+        if vl and not self.large:
+            from .download import install
+            install(offline=True,quiet=True,models=(VLM,))
         self.release()
         root=ROOT/(("Qwen4" if self.large else "Qwen") if vl else "google")
         cls=AutoModelForImageTextToText if vl else AutoModel

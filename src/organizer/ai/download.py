@@ -16,14 +16,19 @@ def verify(path,size,digest):
             raise ValueError(f"校验失败，已停止，未覆盖文件 {path}")
 
 
-def fetch(path,url,size,digest):
+def fetch(path,url,size,digest,*,report=None,opener=None):
     if path.exists():
         verify(path,size,digest)
         return
     print("下载",path.name,round(size/2**20,1),"MiB",flush=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as work:
         tmp=Path(work)/"partial"
-        with urllib.request.urlopen(url,timeout=120) as source,tmp.open("xb") as dest:
+        if opener:
+            request=urllib.request.Request(url,headers={"User-Agent":"LPO/2.1"})
+            stream=opener.open(request,timeout=45)
+        else:
+            stream=urllib.request.urlopen(url,timeout=120)
+        with stream as source,tmp.open("xb") as dest:
             if not source.geturl().startswith("https://"):
                 raise ValueError("下载地址必须使用 HTTPS")
             progress=0
@@ -31,9 +36,13 @@ def fetch(path,url,size,digest):
                 if dest.tell()+len(block)>size:
                     raise ValueError("模型大小超出清单")
                 dest.write(block)
+                if report:
+                    report(dest.tell(),"正在下载")
                 if size>=64*2**20 and dest.tell()*100//size>=progress+5:
                     progress=dest.tell()*100//size
                     print(f"  {path.name}  {progress}%  {dest.tell()//2**20} MiB",flush=True)
+        if report:
+            report(size,"正在校验")
         verify(tmp,size,digest)
         # Windows rename refuses to replace an existing destination.
         os.rename(tmp,path)
@@ -79,10 +88,10 @@ def install_large(offline=True):
             fetch(path,f"https://huggingface.co/{repo}/resolve/{revision}/{path.name}",size,digest)
 
 
-def install(offline=False,quiet=False):
+def install(offline=False,quiet=False,models=None):
     from ..scan import local
     entries=json.loads(Path(__file__).with_name("weights.json").read_text())
-    for model in ENCODER,VLM:
+    for model in models or (ENCODER,VLM):
         repo,revision=model.split("@")
         owner=repo.split("/")[0]
         if not quiet:
@@ -96,7 +105,7 @@ def install(offline=False,quiet=False):
             path=local(ROOT/owner/name)
             if offline:
                 if not path.is_file():
-                    action="联网后重新双击 EXE" if os.environ.get("SHIGUANG_BASIC")=="1" else "运行 install.bat 或 EXE --install-only"
+                    action="联网后重新双击 EXE" if os.environ.get("SHIGUANG_BASIC")=="1" else "打开模型管理补齐文件"
                     raise ValueError(f"缺少模型文件 {path}，请{action}")
                 stat=path.stat()
                 if stat.st_size!=size:

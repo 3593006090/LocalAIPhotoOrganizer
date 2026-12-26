@@ -28,6 +28,7 @@ ASSETS={"/projects.js":("projects.js","text/javascript"),"/catalog.js":("catalog
         "/single.js":("single.js","text/javascript"),
         "/immersive.js":("immersive.js","text/javascript"),
         "/sampling.js":("sampling.js","text/javascript"),
+        "/models.js":("models.js","text/javascript"),
         "/power.js":("power.js","text/javascript"),
         "/activity.js":("activity.js","text/javascript"),
         "/tags.js":("tags.js","text/javascript"),
@@ -140,6 +141,8 @@ class ProjectContext:
 
 class Server(ThreadingHTTPServer):
     def __init__(self, folder=None, *, home=None):
+        from ..ai.management import Manager
+        self.models = Manager()
         self.token = secrets.token_urlsafe(32)
         self.projects = ProjectManager(home, ProjectContext) if home is not None else None
         self.legacy_context = None
@@ -166,6 +169,9 @@ class Server(ThreadingHTTPServer):
 
     def server_close(self):
         super().server_close()
+        self.models.cancel.set()
+        with self.models.lock:
+            pass
         context = self.projects.current if self.projects else self.legacy_context
         if context:
             context.jobs.request_pause()
@@ -214,6 +220,25 @@ class Handler(BaseHTTPRequestHandler):
             manager = self.server.projects
             if self.path == "/health":
                 return self.send(200, {"ok": True})
+            if self.path in ("/models/state","/models/start","/models/cancel"):
+                models = self.server.models
+                if self.path == "/models/state":
+                    return self.send(200,models.snapshot())
+                with manager.lock if manager else nullcontext():
+                    if manager:
+                        manager.verify(self.headers)
+                    if self.path == "/models/cancel":
+                        models.cancel.set()
+                        return self.send(200,{"ok":True})
+                    state = self.server.jobs
+                    if state and (state.status["busy"] or not state.gate.acquire(blocking=False)):
+                        raise ValueError("请等待当前任务完成或暂停，再管理模型")
+                    try:
+                        result = models.start(data)
+                    finally:
+                        if state:
+                            state.gate.release()
+                return self.send(200,result)
             if self.path.startswith("/projects/"):
                 if manager is None:
                     return self.send(200, {"managed": False})
@@ -279,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/pick":
             return self.send(200,{"path":self.pick()})
         with jobs_state.gate:
+            if self.server.models.status["busy"] and (self.path in ("/ai/start","/sample/analyze")
+                    or self.path=="/list" and data.get("semantic")):
+                raise ValueError("模型文件正在更新，请稍后重试")
             if jobs_state.status["busy"]:
                 raise ValueError("任务运行中")
             if self.path=="/list":
@@ -392,7 +420,9 @@ class Handler(BaseHTTPRequestHandler):
                 if all(t["name"] in catalog for t in active["labels"]):
                     selection=candidates.Candidates(dict(active,model=last[1],labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
             tasks=repository.indexed_tasks(db,selection)
-            return dict(info,runs=queries.recognition_runs(db),largeReady=download.large_ready(),lastModel=last and last[1],
+            from ..ai.management import inventory
+            missing = [m["key"] for m in inventory() if not m["complete"]] if self.context.info else []
+            return dict(info,missing=missing,runs=queries.recognition_runs(db),largeReady=download.large_ready(),lastModel=last and last[1],
                         tasks=[dict(t,key=active["id"] if selection else None) for t in tasks])
         if self.path in ("/ai/start","/ai/preview") and not any(data.get(k) for k in ("scheme","retry","resume")):
             raise ValueError("请先选择分类方案")

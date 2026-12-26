@@ -1,5 +1,7 @@
 # <img src="src/organizer/web/static/lpo.svg" width="36" alt=""> LocalPhotoOrganizer · LPO
 
+源码版可从工程首页或工作台打开「模型管理」，通过魔搭直连下载、校验或删除单个模型。选型与重装见[模型管理说明](docs/中文使用手册.md#模型管理)。
+
 Windows 本地图片整理工具。先给照片、截图和插画设计一套分类，让本机 AI 提出标签和目录建议，再由你决定每张图放在哪里。**建立索引和 AI 识别都不会移动原图。**
 
 [下载 Windows x64 版 v2.1.0](https://github.com/3593006090/LocalAIPhotoOrganizer/releases/tag/v2.1.0)　·　[图文教程](docs/图文教程.md)　·　[中文手册](docs/中文使用手册.md)　·　[更新日志](CHANGELOG.md)

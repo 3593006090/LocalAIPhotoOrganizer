@@ -184,6 +184,7 @@ function aiPanel(run=null){
 }
 async function showAI(run){
  const info=await api('schemes',{run}),d=modal('AI 识别');
+ d.append(button('模型管理',openModels));
  if(info.runs.length){
   const history=section(d,'继续或重试历史任务（沿用原方案）');
   history.open=!!run||!info.list.length;
@@ -219,9 +220,12 @@ async function showAI(run){
  function drawTasks(){
   const s=info.list.find(x=>x.id==pick.value);
   summary.replaceChildren(el('b','版本 '+s.revision+' · '+s.labels.length+' 个候选标签'));
-  const unavailable=model.value==='qwen4'&&!info.largeReady;
+  const needed=model.value==='qwen4'?'qwen4':'qwen';
+  const missing=(info.missing||[]).filter(key=>key==='siglip'||key===needed);
+  const unavailable=missing.length>0||(needed==='qwen4'&&!info.largeReady);
   note.replaceChildren(el('p',model.value==='siglip'?'比较画面与标签、简短说明及负例的相似度。':'按候选标签、说明和排除条件看图选标。'));
-  if(unavailable)note.append(el('p','4B 尚未安装，请先运行 install_qwen4.bat 或选择其他模型。','risk'));
+  if(missing.length)note.append(el('p','请先在模型管理中下载 '+missing.map(key=>({siglip:'SigLIP 2',qwen:'Qwen3-VL 2B',qwen4:'Qwen3-VL 4B'})[key]).join('、'),'risk'));
+  else if(unavailable)note.append(el('p','请运行 install_qwen4.bat 安装量化依赖，或选择其他模型。','risk'));
   const [hint,exclude]=examples[model.value];
   example.textContent='识别说明：'+hint+'。排除条件：'+exclude+'。';
   if(s.labels.length){
