@@ -3,7 +3,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import test_v2
-from organizer.web import sampling
+from organizer.web import sampling, surveys
 
 
 class Allocation(TestCase):
@@ -135,3 +135,59 @@ class Survey(test_v2.Library):
             self.assertEqual(result["failed"],1)
             self.assertEqual(result["labels"][2999],"a")
             self.assertEqual(result["recommendations"][0]["count"],2999)
+
+    def test_discover_exact_and_subset(self):
+        sample=sampling.draw(self.db,dict(task=1,count=3))
+        ids=[item["version"] for item in sample["items"][:2]]
+        with self.assertRaises(ValueError):
+            surveys.configure(sample,dict(mode="discover"),"siglip",{})
+        with self.assertRaises(ValueError):
+            surveys.configure(sample,dict(min=3,max=2),"qwen",{})
+        with self.assertRaises(ValueError):
+            surveys.configure(sample,dict(subset=[-1]),"qwen",{})
+        surveys.configure(sample,dict(mode="discover",min=2,max=2,subset=ids,direction="动物"),"qwen",{})
+        with patch.object(sampling.models,"Models") as factory:
+            model=factory.return_value
+            model.predict.side_effect=[[(None,[1,0])],[(None,[1,0])],"小猫","小狗"]
+            result=sampling.analyze(self.db,sample,lambda _:None)
+            self.assertIn("动物",model.survey_prompt)
+            self.assertEqual(set(result["matches"]),set(ids))
+            self.assertEqual(set(result["labels"].values()),{"小猫","小狗"})
+
+    def test_count_range(self):
+        groups=list(surveys.groups([[1,0],[1,0],[0,1],[0,-1]],2,3))
+        self.assertEqual(len(groups),3)
+        self.assertEqual(sorted(sum(groups,[])),[0,1,2,3])
+        sample=dict(low=2,high=2)
+        result=sampling.summary(sample,{1:["a","b"],2:["a","c"],3:None},dict(a="",b="",c=""))
+        self.assertEqual(result["matches"],{1:["a","b"],2:["a"],3:None})
+
+    def test_all_indexes_and_manual_history(self):
+        from organizer import schemes
+        from organizer.web import jobs
+        db = self.db
+        with db:
+            db.execute("INSERT INTO tasks(plan,state) SELECT plan,state FROM tasks WHERE id=1")
+            db.execute("UPDATE files SET last_task=2 WHERE version=3")
+        scheme = schemes.change(db,dict(name="推荐",model="siglip",labels=[dict(name="人物")]))
+        state = jobs.Jobs(self.folder)
+        state.sample = sampling.draw(db,dict(task=0,count=3))
+        state.sample.update(result=dict(model="siglip"))
+        edit = dict(scope="0",tags=[dict(name="人物")], picks=[[0],[],None])
+        saved = surveys.history(state,"save",dict(title="抽样",token=state.sample["token"],edit=edit))
+        key = dict(id=saved["rows"][0]["id"])
+        other = jobs.Jobs(self.folder)
+        self.assertEqual(surveys.history(other,"load",key)["edit"],edit)
+        self.assertFalse(surveys.history(other,"delete",key)["rows"])
+        data = dict(task="all",scheme=scheme["id"])
+        plan = jobs.preview_ai(db,data)
+        self.assertEqual(plan["count"],3)
+        self.assertEqual(plan["batches"],[dict(task=2,count=1),dict(task=1,count=2)])
+        from contextlib import nullcontext
+        with (patch.object(state,"database",return_value=nullcontext(db)),
+              patch.object(state,"launch",side_effect=lambda kind,msg,fn,*args:fn(*args)),
+              patch("organizer.ai.models.Models"), patch("organizer.ai.report.write") as write,
+              patch("organizer.ai.engine.execute",return_value={"任务":1,"异常":[],"处理情况":{}}) as execute):
+            state.start_ai(db,dict(data,plan=plan))
+            self.assertEqual([call.args[1] for call in execute.call_args_list],[2,1])
+            self.assertEqual(write.call_count,2)

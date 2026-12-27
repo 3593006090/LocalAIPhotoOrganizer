@@ -38,6 +38,16 @@ def preview_ai(db,data):
         from .. import schemes
         from ..ai import candidates
         task,retry,resume=data.get("task"),data.get("retry"),data.get("resume")
+        if task == "all":
+            if retry or resume or not data.get("scheme"):
+                raise ValueError("全部索引仅支持使用已保存的方案启动新识别")
+            rows = repository.indexed_tasks(db)
+            if not rows:
+                raise ValueError("没有待识别的索引")
+            plan = preview_ai(db,dict(data,task=rows[0]["task"]))
+            batches = [dict(task=r["task"],count=r["total"]) for r in rows]
+            return dict(plan,task="all",batches=batches,count=sum(r["total"] for r in rows),
+                        roots=[root for r in rows for root in r["roots"]])
         scope=repository.select_task(db,task)
         original=candidates.original(db,task,retry or resume) if retry or resume else {}
         if resume and db.execute("SELECT state FROM ai_runs WHERE id=?",(resume,)).fetchone()[0] not in ("interrupted","running"):
@@ -208,9 +218,10 @@ class Jobs:
                 config=json_set(coalesce(config,'{}'),'$.tagModel',?,'$.useCustom',json(?),'$.omitTags',json(?))""",
                 (preview["tagModel"],json.dumps(preview["useCustom"]),json.dumps(preview["omitTags"])))
         self.duplicate_result=None
-        return self.launch("AI 打标签",f"正在准备索引 #{preview['task']} · 共 {preview['count']} 张",
+        scope = "全部索引" if preview.get("batches") else f"索引 #{preview['task']}"
+        return self.launch("AI 打标签",f"正在准备{scope} · 共 {preview['count']} 张",
                            self.run_ai,preview["task"],preview["retry"],preview["count"],preview["lowUsage"],
-                           preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"],preview.get("scheme"),preview.get("resume"))
+                           preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"],preview.get("scheme"),preview.get("resume"),preview.get("batches"))
 
     def run_index(self,config,resume):
         try:
@@ -229,7 +240,7 @@ class Jobs:
             message=f"索引中止 {exc}"
         self.activity.publish(message,False)
 
-    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None):
+    def run_ai(self,task,retry,total,low_usage=False,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None,batches=None):
         try:
             from ..ai import engine,models
             from ..ai.report import write
@@ -237,14 +248,20 @@ class Jobs:
                 mode="低占用" if low_usage else "标准"
                 name={"qwen4":"Qwen3-VL 4B NF4","qwen":"Qwen3-VL 2B","siglip":"SigLIP 2"}[tag_model]
                 self.progress(f"正在校验本地模型并准备推理设备 · {name} · {mode}模式 · 共 {total} 张")
-                model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(6656)
-                report=engine.execute(db,task,model,batch_size=2 if low_usage else 16,
-                                      progress=self.progress,retry=retry,total=total,low_usage=low_usage,
-                                      tag_model=tag_model,use_custom=use_custom,force=force,omit=omit,scheme=scheme,resume=resume)
-                counts=report["处理情况"]
-                self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
-                                      f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")
-                write(db,report["任务"],self.folder)
+                queue = batches or [dict(task=task,count=total)]
+                problems = 0
+                for index, batch in enumerate(queue,1):
+                    task = batch["task"]
+                    self.progress(f"正在识别索引 #{task} · 第 {index} / {len(queue)} 批")
+                    model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(6656)
+                    report=engine.execute(db,task,model,batch_size=2 if low_usage else 16,
+                                          progress=self.progress,retry=retry,total=batch["count"],low_usage=low_usage,
+                                          tag_model=tag_model,use_custom=use_custom,force=force,omit=omit,scheme=scheme,resume=resume)
+                    problems += len(report["异常"])
+                    counts=report["处理情况"]
+                    self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "
+                                          f"异常 {len(report['异常'])} 张 · 正在生成本地审核报告")
+                    write(db,report["任务"],self.folder)
                 message="AI 打标签完成"
                 if report["异常"]:
                     failed=counts.get("failed",0)
@@ -254,6 +271,8 @@ class Jobs:
                     if other:
                         message+=f" · 其他异常 {other} 张"
                     message+=" · 请查看任务报告"
+                if batches:
+                    message=f"全部 {len(queue)} 个索引识别完成 · 异常 {problems} 张 · 请查看各索引报告"
         except KeyboardInterrupt:
             message="AI 已暂停，请在任务报告按原方案继续"
         except Exception as exc:

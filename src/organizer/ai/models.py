@@ -182,6 +182,8 @@ class Models:
         elif self._labels is None or self.loaded!=(False,device):
             self.load(False,device)
         with self.torch.inference_mode():
+            if vl == "survey-title":
+                return self.generate([(frames,False)],device,self.survey_prompt,limit=48)[0]
             if isinstance(vl,TagBatch):
                 names=vl.names
                 texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None)),limit=192)

@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length=int(self.headers.get("Content-Length","0"))
             # Up to 100 images with 20 additional Unicode tag names each.
-            if not 0<length<=(524288 if self.path in ("/review/tags","/board","/organize/preview","/schemes/save","/schemes/cleanup","/ai/start") else 65536):
+            if not 0<length<=(4194304 if self.path=="/sample/history/save" else 524288 if self.path in ("/sample/analyze","/review/tags","/board","/organize/preview","/schemes/save","/schemes/cleanup","/ai/start") else 65536):
                 raise ValueError("请求长度无效")
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
@@ -370,6 +370,9 @@ class Handler(BaseHTTPRequestHandler):
                     else project_views.unavailable(db, data))
         if self.path=="/config":
             return {"config":json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")}
+        if self.path.startswith("/sample/history/"):
+            from . import surveys
+            return surveys.history(state,self.path.rsplit("/",1)[1],data)
         if self.path=="/sample/draw":
             from . import sampling
             state.sample=sampling.draw(db,data)
@@ -389,8 +392,8 @@ class Handler(BaseHTTPRequestHandler):
                            if m["key"] in ("siglip", key) and not m["complete"]]
                 if missing:
                     raise ValueError("请先在模型管理中下载 " + "、".join(missing))
-            sample["hints"]=sampling.vocabulary(data)
-            sample["model"]=key
+            from . import surveys
+            surveys.configure(sample,data,key,sampling.vocabulary(data))
             sample.pop("result",None)
             return state.launch("抽样推荐","正在准备抽样分析",sampling.run,state,sample)
         if self.path.startswith("/schemes"):

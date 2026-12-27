@@ -6,7 +6,7 @@ let projectWrites=0;
 const projectRequest=route=>route.startsWith('projects/');
 const projectMutations=new Set(['board','edit','review/tags','review/options','schemes/save',
  'schemes/cleanup','schemes/import','organize/confirm','start','ai/start','cancel','oc/change',
- 'power/apply','sample/analyze','duplicates/start','report/write','organize/register-legacy']);
+ 'power/apply','sample/analyze','sample/history/save','sample/history/delete','duplicates/start','report/write','organize/register-legacy']);
 function projectHeaders(){
  if(!projectPage?.page)return {};
  return {'X-LPO-Project':projectPage.current?.id||'','X-LPO-Generation':projectPage.generation,

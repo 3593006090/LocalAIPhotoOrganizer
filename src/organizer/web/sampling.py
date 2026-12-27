@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from .. import storage
 from ..ai import frames, models, rules
-from . import review
+from . import review, surveys
 
 
 # The short description doubles as an editable hint in the resulting scheme.
@@ -135,6 +135,79 @@ def classify_sample(model, key, images, hints):
         return [None]
 
 
+def read_frame(db, item):
+    row = review.item(db,item["version"])
+    if row["status"] not in ("pending","confirmed") or row["sha256"] != item["sha256"]:
+        raise ValueError("样本已变化")
+    image, = frames.decode(row,frames.snapshot(row),first_only=True)
+    return image
+
+
+def discover(db, sample, model, items, progress):
+    from ..schemes import directory
+    features, valid, hints = [], [], {}
+    matches = {item["version"]:None for item in items}
+    for i,item in enumerate(items):
+        progress(f"正在提取画面特征 · {i} / {len(items)}")
+        try:
+            image = read_frame(db,item)
+            (_,vector), = model.predict([image])
+        except (MemoryError, sqlite3.Error):
+            raise
+        except Exception:
+            if getattr(model,"loading_weights",False) is True:
+                raise
+            continue
+        valid.append(item)
+        features.append(vector)
+    if not valid:
+        raise ValueError("可用样本不足，请检查图片")
+    model.release()
+    clusters = list(surveys.groups(features,sample["low"],sample["high"]))
+    for i,group in enumerate(clusters,1):
+        progress(f"正在为相似图片命名 · {i} / {len(clusters)}")
+        model.survey_prompt = ("请概括这些图片共同的主题。只返回一个简短中文分类名称，不要解释。"
+                               "分类方向："+sample["direction"]+"。避免重复："+ "、".join(hints))
+        title = ""
+        for idx in group[:3]:
+            try:
+                image = read_frame(db,valid[idx])
+                raw = model.predict([image],vl="survey-title")
+                title = directory(review.tag_name(raw.strip().strip('「」“”"')))
+                if title.casefold() not in {k.casefold() for k in hints}:
+                    break
+                title = ""
+            except (MemoryError,sqlite3.Error):
+                raise
+            except Exception as exc:
+                if getattr(model,"loading_weights",False) is True or "显存" in str(exc):
+                    raise
+        if not title:
+            title = f"相似图片组 {i}"
+            while title in hints:
+                title += "组"
+        hints[title] = (title+" "+sample["direction"]).strip()[:240]
+        for idx in group:
+            matches[valid[idx]["version"]] = [title]
+    return summary(sample, matches, hints)
+
+
+def summary(sample, matches, hints):
+    counts = Counter(label for names in matches.values() if names for label in names)
+    selected = [name for name,_ in counts.most_common(sample.get("high") or None)]
+    for name in hints:
+        if len(selected) >= sample.get("low",0):
+            break
+        if name not in selected:
+            selected.append(name)
+    keep = set(selected)
+    tags = [dict(name=n,hint=hints[n],count=counts[n]) for n in selected]
+    filtered = {v:None if names is None else [n for n in names if n in keep] for v,names in matches.items()}
+    labels = {v:None if names is None else "、".join(names) for v,names in filtered.items()}
+    return dict(model=selected_model(sample),labels=labels,matches=filtered,recommendations=tags,
+                failed=sum(x is None for x in filtered.values()),uncertain=sum(x==[] for x in filtered.values()))
+
+
 def analyze(db, sample, progress):
     if sample["revision"] != db.execute("SELECT revision FROM review_settings").fetchone()[0]:
         raise ValueError("图库已更新，请重新抽样")
@@ -146,20 +219,24 @@ def analyze(db, sample, progress):
         if key == "qwen4":
             model.enable_large()
         hints = sample.get("hints",TYPES)
-        model.extra_prompts = list(hints.values())
+        direction = sample.get("direction","")
+        model.extra_prompts = [(text+" "+direction).strip() for text in hints.values()]
+        if direction:
+            model.conditions = {n:[text+" "+direction,""] for n,text in hints.items()}
         items = sample["items"]
+        if sample.get("subset"):
+            subset = set(sample["subset"])
+            items = [item for item in items if item["version"] in subset]
+        if sample.get("mode") == "discover":
+            return discover(db,sample,model,items,progress)
         labels = {}
-        counts = Counter()
         for batch in batched(items, 8 if key == "siglip" else 1):
             progress(f"{name} · 正在分析样本 · {len(labels)} / {len(items)}")
             images, versions = [], []
             for item in batch:
                 v = item["version"]
                 try:
-                    row = review.item(db,v)
-                    if row["status"] not in ("pending","confirmed") or row["sha256"] != item["sha256"]:
-                        raise ValueError("样本已变化")
-                    image, = frames.decode(row,frames.snapshot(row),first_only=True)
+                    image = read_frame(db,item)
                 except (MemoryError, sqlite3.Error):
                     raise
                 except Exception:
@@ -170,15 +247,9 @@ def analyze(db, sample, progress):
             if images:
                 answers = classify_sample(model, key, images, hints)
                 for v, matches in zip(versions, answers, strict=True):
-                    labels[v] = None if matches is None else "、".join(matches)
-                    if matches:
-                        counts.update(matches)
+                    labels[v] = matches
         progress(f"已分析样本 · {len(labels)} / {len(items)}")
-        outcomes = Counter(labels.values())
-        recommendations = [dict(name=name,hint=hints[name],count=n)
-                           for name,n in counts.most_common() if name in hints]
-        return dict(model=key,labels=labels,recommendations=recommendations,failed=outcomes[None],
-                    uncertain=outcomes[""])
+        return summary(sample,labels,hints)
     finally:
         model.release()
 
@@ -195,7 +266,7 @@ def run(state, sample):
         result = dict(error=message)
     except Exception as exc:
         message = "抽样分析失败，请检查模型管理中的文件、显存和图片索引后重试"
-        if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith(("4B ", "图库已更新")):
+        if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith(("4B ", "图库已更新", "可用样本不足")):
             message = str(exc)
         result = dict(error=message)
     state.activity.publish(message,False)

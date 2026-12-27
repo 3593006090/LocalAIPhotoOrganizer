@@ -151,7 +151,7 @@ async function schemesPanel(){
    },'方案已删除')
   }}));
  row.append(button('清理方案与标签',()=>{if(discard())return catalogPanel(true)}));
- const survey=samplePanel(info.scopes,()=>draft.labels,(labels,append)=>{
+ const survey=samplePanel(info.scopes,()=>draft.labels,(labels,append,model)=>{
   if(append){
    const names=new Set(draft.labels.map(t=>t.name.trim().toLowerCase()));
    const missing=labels.filter(t=>!names.has(t.name.toLowerCase()));
@@ -165,14 +165,14 @@ async function schemesPanel(){
   const used=new Set([...info.reservedNames,...info.list.map(s=>s.name)]);
   let title='抽样推荐方案';
   for(let i=2;used.has(title);i++)title='抽样推荐方案 '+i;
-  draft={...blank(),name:title,labels};
+  draft={...blank(),name:title,labels,model};
   dirty();draw();name.focus();
   return true;
  });
  const actions=el('div',null,'scheme-actions');
  actions.append(save,next,status);
  d.append(el('p','保存方案后，到「AI 识别」选择模型和索引并启动任务。'),
-  survey,row,name,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
+  survey.jump,survey,row,name,promptGuide(),el('h3','候选标签 · 归档顺序从上到下'),
   el('small','上排填写名称、用途和子目录，下排填写可选说明和排除条件。'),catalog,add,
   button('新建并勾选',addLabel),button('全选已有标签',()=>{
    for(const n of vocabulary)if(!draft.labels.some(t=>t.name===n))draft.labels.push({name:n});dirty();draw()
@@ -210,7 +210,7 @@ async function showAI(run){
  const model=el('select'),note=el('div'),sample=el('div');
  model.id='tagModel';model.setAttribute('aria-label','识别模型');
  options(model,tagModels);
- model.value=info.lastModel||currentScheme(info).model;
+ model.value=(info.last===currentScheme(info).id&&info.lastModel)||currentScheme(info).model;
  const help=section(sample,'查看当前模型的填写示例');
  const example=el('p');help.append(example);
  profile.id='tagProfile';profile.setAttribute('aria-label','运行模式');
@@ -242,6 +242,11 @@ async function showAI(run){
    return;
   }
   if(!info.tasks.length)tasks.append(el('p','暂无待识别图片。请先建立索引，或选中已确认图片重审。'));
+  if(info.tasks.length&&!unavailable){
+   const total=info.tasks.reduce((n,t)=>n+t.total,0);
+   tasks.append(button('识别全部索引 · '+total+' 张',()=>analyzeTask('all',null,
+    {scheme:s.id,tagModel:model.value,lowUsage:profile.value==='light',force:$('forceTags').checked}),'primary write-action'));
+  }
   for(const item of info.tasks){
    const row=el('div',null,'ai-index');
    row.append(el('b',item.roots.join('、')),el('p',item.total+' 张 · HEIC '+item.heic+
@@ -272,7 +277,7 @@ function analyzeTask(task,retry=null,settings={}){
 }
 async function previewRecognition(task,retry,settings,stage){
  const request={task,retry,...settings},plan=await api('ai/preview',request),s=plan.scheme;
- if(!confirm('索引 #'+task+' · '+plan.roots.join('、')+'\n'+s.name+' v'+s.revision+' · '+plan.count+' 张 · '+tagModels[s.model]+
+ if(!confirm((task==='all'?'全部索引 · '+plan.batches.length+' 批':'索引 #'+task)+' · '+plan.roots.join('、')+'\n'+s.name+' v'+s.revision+' · '+plan.count+' 张 · '+tagModels[s.model]+
   (plan.lowUsage?' · 低占用':' · 标准')+(plan.force?' · 强制重算':'')+'\n'+s.labels.map(t=>t.name+' → '+(t.path||'仅搜索')).join('\n')+
   '\n排除条件可能失效。仅生成建议，保留人工记录，不移动文件。开始识别？'))return;
  stage('启动 AI 识别');
