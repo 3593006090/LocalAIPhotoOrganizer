@@ -169,11 +169,15 @@ def check_cancelled_task(page,folder,config):
         expect(page.locator("#body")).not_to_contain_text("导入旧确认")
         expect(page.locator("#tagModel")).to_have_count(0)
         picker=page.locator("#schemePick")
-        for key,count in (("phone",9),("art",7),("records",7),("travel",8),("daily",15)):
+        for key,count in (("phone",9),("original",15),("art",7),("records",7),("travel",8),("daily",15)):
             if key!="phone":
                 page.once("dialog",lambda d:d.accept())
             picker.select_option(key)
             expect(page.locator("#tagChoices .candidate")).to_have_count(count)
+            if key=="original":
+                expect(page.locator("#label0")).to_have_value("兽人插画")
+                expect(page.locator("#label14")).to_have_value("卫衣")
+                expect(page.locator("#exclude14")).to_have_value("手绘或数字绘画作品")
             expect(page.get_by_text("删除方案",exact=True)).to_be_disabled()
         page.once("dialog",lambda d:d.dismiss())
         picker.select_option("art")
