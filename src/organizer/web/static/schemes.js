@@ -22,6 +22,20 @@ const dailyPreset=[
  ["自然风光","自然景观为主的天空、山林、湖海、岩岸或草地","城市楼群占主体、动物特写"],
  ["物品","实拍设备、工具、商品或日用品，以单件物品为主","食品、票据、卫衣、交通工具、兽装、文档和界面截图"]
 ];
+const schemeTemplates=new Map([
+ ['daily',['日常与兽装',dailyPreset]],
+ ['phone',['手机相册', ['票据凭证','截图','文档资料','人像','宠物','美食','城市建筑','自然风光','物品']]],
+ ['art',['兽设与创作',['截图','兽装照片','表情贴图',
+  ['角色设定图','多视角立绘、配色卡或角色结构分解','普通单幅插画'],
+  ['线稿草图','未上色的手绘轮廓、草稿或练习','完整上色作品、软件界面'],
+  '兽人插画',['其他插画','非兽人的手绘、漫画或数字绘画','实拍、截图、兽人作品']]]],
+ ['records',['截图与资料',['票据凭证','游戏画面',
+  ['聊天记录','以聊天气泡、消息列表和对话为主体','独立贴图、动态信息流'],
+  ['地图路线','地图导航、位置标记、运动轨迹','实拍街景'],
+  ['购物页面','含商品价格、详情与购买按钮的页面','订单凭证、实物照片'],
+  '文档资料','截图']]],
+ ['travel',['旅行随拍',['票据凭证','截图','人像','美食','交通工具','城市建筑','自然风光','宠物']]]
+]);
 const promptExamples=[
  ['角色设定图',
   '以展示角色外观设计为主要目的的图片。包含同一角色的正面、侧面、背面、多角度视图、配色色块、身体局部细节、服装设计或角色资料说明。即使只有单个全身角色，只要具有明显的设定展示特征也可以选择。',
@@ -95,7 +109,14 @@ async function schemesPanel(){
  pick.id='schemePick';choices.id='tagChoices';
  pick.setAttribute('aria-label','选择方案');name.setAttribute('aria-label','方案名称');
  status.setAttribute('role','status');
- options(pick,Object.fromEntries(info.list.map(s=>[s.id,s.name])),'新方案');
+ let templateKey='';
+ function fillPicker(){
+  options(pick,Object.fromEntries(info.list.map(s=>[s.id,s.name])),'新方案');
+  for(const [key,[title,labels]] of schemeTemplates){
+   pick.add(new Option('（预设）'+title+' · '+labels.length+' 类',key));
+  }
+ }
+ fillPicker();
  catalog.id='vocabulary';add.setAttribute('list',catalog.id);
  const vocabulary=[...info.options];
  for(const label of vocabulary)catalog.append(new Option(label,label));
@@ -106,7 +127,7 @@ async function schemesPanel(){
   if(catalog.options.length!==vocabulary.length)
    catalog.replaceChildren(...vocabulary.map(n=>new Option(n,n)));
   next.hidden=modified||!draft.id||!draft.labels.length;
-  pick.value=draft.id||'';name.value=draft.name;
+  pick.value=draft.id||templateKey;row.querySelector('[data-delete]').disabled=!draft.id;name.value=draft.name;
   choices.replaceChildren();
   const archive=draft.labels.filter(t=>!t.search);
   if(!draft.labels.length)choices.append(el('p','请至少勾选一个标签，或在上方新建。'));
@@ -143,10 +164,10 @@ async function schemesPanel(){
   save.disabled=true;save.textContent='保存中…';
   try{
    draft=await api('schemes/save',draft);
-   selectedScheme=draft.id;modified=false;
+   selectedScheme=draft.id;templateKey='';modified=false;
    info.list=info.list.filter(s=>s.id!==draft.id);
    info.list.push(structuredClone(draft));
-   options(pick,Object.fromEntries(info.list.map(s=>[s.id,s.name])),'新方案');
+   fillPicker();
    for(const {name} of draft.labels)if(!info.options.includes(name)){
     info.options.push(name);catalog.append(new Option(name,name));
    }
@@ -155,28 +176,35 @@ async function schemesPanel(){
   }finally{save.disabled=false;save.textContent='保存方案'}
  },'方案已保存'),'primary');
  function selectScheme(scheme){
-  if(discard()){clearNotice();draft=structuredClone(scheme||blank());modified=false;status.textContent=''}
+  if(discard()){templateKey='';clearNotice();draft=structuredClone(scheme||blank());modified=false;status.textContent=''}
   draw();
  }
- pick.onchange=()=>selectScheme(info.list.find(s=>s.id==pick.value));
+ pick.onchange=()=>{
+  const key=pick.value;
+  if(!schemeTemplates.has(key))return selectScheme(info.list.find(s=>s.id==key));
+  if(!discard()){pick.value=draft.id||templateKey;return}
+  const [title,entries]=schemeTemplates.get(key),base=title+' '+entries.length+' 类';
+  const used=new Set([...info.reservedNames,...info.list.map(s=>s.name)]);
+  let unique=base;
+  for(let i=2;used.has(unique);i++)unique=base+' '+i;
+  const labels=entries.map(entry=>{
+   const [name,hint,exclude]=typeof entry==='string'?dailyPreset.find(t=>t[0]===entry):entry;
+   return {name,hint,exclude,path:name};
+  });
+  templateKey=key;
+  draft={name:unique,model:'qwen4',labels};
+  dirty();draw();choices.scrollTop=0;
+ };
  name.oninput=()=>{draft.name=name.value;dirty()};
  add.onkeydown=e=>{if(e.key==='Enter')addLabel()};
  row.append(pick,button('空白新建',()=>selectScheme()),
-  button('复制',()=>{draft={...draft,id:null,name:draft.name+' 副本'};dirty();draw()}),
+  button('复制',()=>{templateKey='';draft={...draft,id:null,name:draft.name+' 副本'};dirty();draw()}),
   button('删除方案',async()=>{if(draft.id&&confirm('仅删除此方案，保留图片和审核历史？')){
    await perform('删除方案',async stage=>{
     await api('schemes/save',{...draft,delete:true});stage('刷新方案列表','方案已删除');await schemesPanel()
    },'方案已删除')
   }}));
- row.append(button('日常与兽装 · 15 类预设',()=>{
-  if(!discard())return;
-  const used=new Set([...info.reservedNames,...info.list.map(s=>s.name)]);
-  const base='日常与兽装 15 类';
-  let title=base;
-  for(let i=2;used.has(title);i++)title=base+' '+i;
-  draft={name:title,model:'qwen4',labels:dailyPreset.map(([name,hint,exclude])=>({name,hint,exclude,path:name}))};
-  dirty();draw();name.focus();
- }));
+ row.lastElementChild.dataset.delete='';
  row.append(button('清理方案与标签',()=>{if(discard())return catalogPanel(true)}));
  const survey=samplePanel(info.scopes,()=>draft.labels,(labels,append,model)=>{
   if(append){
@@ -192,7 +220,7 @@ async function schemesPanel(){
   const used=new Set([...info.reservedNames,...info.list.map(s=>s.name)]);
   let title='抽样推荐方案';
   for(let i=2;used.has(title);i++)title='抽样推荐方案 '+i;
-  draft={...blank(),name:title,labels,model};
+  templateKey='';draft={...blank(),name:title,labels,model};
   dirty();draw();name.focus();
   return true;
  });

@@ -72,6 +72,16 @@ def main():
                     create("假日 相册",slow=True)
                     assert publish.call_count==1
                 a=home/"假日 相册"
+                page.click("#plans")
+                picker=page.locator("#schemePick")
+                expect(picker.locator("option").filter(has_text="（预设）")).to_have_count(5)
+                picker.select_option("daily")
+                page.fill("#schemeName","工程专用副本")
+                page.fill("#label0","测试标签")
+                page.click(".scheme-actions .primary")
+                expect(picker.locator("option").filter(has_text="工程专用副本")).to_have_count(1)
+                expect(picker.locator("option").filter(has_text="（预设）")).to_have_count(5)
+                page.click("#close")
                 for width in (2560,1440,1280,980,360,390):
                     page.set_viewport_size(dict(width=width,height=800))
                     header=page.locator("header")
@@ -150,6 +160,11 @@ def main():
                 other.locator("#plans").click()
                 scheme=other.locator("#schemeName")
                 expect(scheme).to_be_visible()
+                b_pick=other.locator("#schemePick")
+                expect(b_pick.locator("option").filter(has_text="工程专用副本")).to_have_count(0)
+                expect(b_pick.locator("option").filter(has_text="（预设）")).to_have_count(5)
+                b_pick.select_option("daily")
+                expect(other.locator("#label0")).to_have_value("票据凭证")
                 scheme.fill("有未保存内容")
                 expect(other.locator("#body")).to_contain_text("有未保存的修改")
                 page.locator("#projectMenu").click()
