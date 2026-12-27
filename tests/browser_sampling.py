@@ -12,6 +12,8 @@ class Demo:
         pass
 
     def predict(self,images,vl=False):
+        if vl=="survey-vector":
+            return [1.,0.]
         if vl=="survey-title":
             return "模拟主题"
         return self.scores(images)
@@ -129,10 +131,13 @@ def run(page,server,folder,src,target):
     page.get_by_text("重新分析此类",exact=True).click()
     expect(page.locator("#sampleAnalyze")).to_be_enabled()
     page.select_option("#surveyMode","discover")
+    page.check("#sampleGpuOnly")
     page.select_option("#surveyLimit","exact")
     page.fill("#surveyMin","3")
     page.fill("#surveyDirection","优先场景")
-    page.click("#sampleAnalyze")
+    with page.expect_request("**/sample/analyze") as request:
+        page.click("#sampleAnalyze")
+    assert request.value.post_data_json["gpuOnly"] and request.value.post_data_json["model"]=="qwen4"
     expect(page.locator(".sample-types label")).to_have_count(3)
     page.locator(".survey-class button").first.click()
     page.get_by_label("分类名称",exact=True).fill("画面主题")

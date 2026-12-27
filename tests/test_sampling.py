@@ -148,8 +148,11 @@ class Survey(test_v2.Library):
         surveys.configure(sample,dict(mode="discover",min=2,max=2,subset=ids,direction="动物"),"qwen",{})
         with patch.object(sampling.models,"Models") as factory:
             model=factory.return_value
-            model.predict.side_effect=[[(None,[1,0])],[(None,[1,0])],"小猫","小狗"]
+            model.predict.side_effect=[[1,0],[1,0],"小猫","小狗"]
             result=sampling.analyze(self.db,sample,lambda _:None)
+            self.assertFalse(factory.call_args.kwargs["require_encoder"])
+            self.assertEqual([c.kwargs["vl"] for c in model.predict.call_args_list],
+                             ["survey-vector"]*2+["survey-title"]*2)
             self.assertIn("动物",model.survey_prompt)
             self.assertEqual(set(result["matches"]),set(ids))
             self.assertEqual(set(result["labels"].values()),{"小猫","小狗"})
@@ -191,3 +194,22 @@ class Survey(test_v2.Library):
             state.start_ai(db,dict(data,plan=plan))
             self.assertEqual([call.args[1] for call in execute.call_args_list],[2,1])
             self.assertEqual(write.call_count,2)
+
+    def test_gpu_only_never_uses_cpu(self):
+        from unittest.mock import Mock
+        model = object.__new__(sampling.models.Models)
+        model.budget = 6144
+        model.gpu_only = True
+        model.torch = Mock()
+        model.torch.cuda.is_available.return_value = False
+        model.infer = Mock()
+        with self.assertRaises(sampling.models.SurveyDeviceError):
+            model.predict([object()], vl="survey-vector")
+        with self.assertRaises(sampling.models.SurveyDeviceError):
+            sampling.classify_sample(model,"qwen",[object()],{"a":"a"})
+        model.torch.cuda.is_available.return_value = True
+        model.torch.cuda.mem_get_info.return_value = (512*2**20,8192*2**20)
+        model.torch.cuda.memory_reserved.return_value = 0
+        with self.assertRaises(sampling.models.SurveyDeviceError):
+            model.predict([object()], vl="survey-vector")
+        model.infer.assert_not_called()

@@ -127,7 +127,7 @@ def classify_sample(model, key, images, hints):
             raise ValueError("抽样模型输出数量异常")
         return answers
     except Exception as exc:
-        if (isinstance(exc, MemoryError) or getattr(model, "loading_weights", False) is True
+        if (isinstance(exc, (MemoryError, models.SurveyDeviceError)) or getattr(model, "loading_weights", False) is True
                 or str(exc).startswith("4B 模型可用显存不足") or "out of memory" in str(exc).lower()):
             raise
         if len(images) > 1:
@@ -143,16 +143,24 @@ def read_frame(db, item):
     return image
 
 
+def device_label(model):
+    device = getattr(model,"last_device",None)
+    return device if isinstance(device,str) else "正在准备设备"
+
+
 def discover(db, sample, model, items, progress):
     from ..schemes import directory
     features, valid, hints = [], [], {}
     matches = {item["version"]:None for item in items}
+    name = MODEL_NAMES[sample["model"]]
+    devices = set()
     for i,item in enumerate(items):
-        progress(f"正在提取画面特征 · {i} / {len(items)}")
+        progress(f"{name} · {device_label(model)} · 正在提取画面特征 · {i} / {len(items)}")
         try:
             image = read_frame(db,item)
-            (_,vector), = model.predict([image])
-        except (MemoryError, sqlite3.Error):
+            vector = model.predict([image],vl="survey-vector")
+            devices.add(device_label(model))
+        except (MemoryError, sqlite3.Error, models.SurveyDeviceError):
             raise
         except Exception:
             if getattr(model,"loading_weights",False) is True:
@@ -162,10 +170,11 @@ def discover(db, sample, model, items, progress):
         features.append(vector)
     if not valid:
         raise ValueError("可用样本不足，请检查图片")
-    model.release()
+    feature_device = " / ".join(sorted(devices))
+    progress(f"{name} · {feature_device} · 已提取 {len(valid)} 张 · 正在用 CPU 分组")
     clusters = list(surveys.groups(features,sample["low"],sample["high"]))
     for i,group in enumerate(clusters,1):
-        progress(f"正在为相似图片命名 · {i} / {len(clusters)}")
+        progress(f"{name} · {device_label(model)} · 正在为相似图片命名 · {i} / {len(clusters)}")
         model.survey_prompt = ("请概括这些图片共同的主题。只返回一个简短中文分类名称，不要解释。"
                                "分类方向："+sample["direction"]+"。避免重复："+ "、".join(hints))
         title = ""
@@ -177,7 +186,7 @@ def discover(db, sample, model, items, progress):
                 if title.casefold() not in {k.casefold() for k in hints}:
                     break
                 title = ""
-            except (MemoryError,sqlite3.Error):
+            except (MemoryError,sqlite3.Error,models.SurveyDeviceError):
                 raise
             except Exception as exc:
                 if getattr(model,"loading_weights",False) is True or "显存" in str(exc):
@@ -189,7 +198,7 @@ def discover(db, sample, model, items, progress):
         hints[title] = (title+" "+sample["direction"]).strip()[:240]
         for idx in group:
             matches[valid[idx]["version"]] = [title]
-    return summary(sample, matches, hints)
+    return dict(summary(sample, matches, hints),featureDevice=feature_device,device=device_label(model))
 
 
 def summary(sample, matches, hints):
@@ -214,7 +223,8 @@ def analyze(db, sample, progress):
     key = selected_model(sample)
     name = MODEL_NAMES[key]
     progress(f"正在校验本地模型 · {name}")
-    model = models.Models(2048 if key == "siglip" else 6144, cpu_threads=2)
+    model = models.Models(2048 if key == "siglip" else 6144, cpu_threads=2, require_encoder=key=="siglip")
+    model.gpu_only = sample.get("gpuOnly", False)
     try:
         if key == "qwen4":
             model.enable_large()
@@ -231,13 +241,13 @@ def analyze(db, sample, progress):
             return discover(db,sample,model,items,progress)
         labels = {}
         for batch in batched(items, 8 if key == "siglip" else 1):
-            progress(f"{name} · 正在分析样本 · {len(labels)} / {len(items)}")
+            progress(f"{name} · {device_label(model)} · 正在分析样本 · {len(labels)} / {len(items)}")
             images, versions = [], []
             for item in batch:
                 v = item["version"]
                 try:
                     image = read_frame(db,item)
-                except (MemoryError, sqlite3.Error):
+                except (MemoryError, sqlite3.Error, models.SurveyDeviceError):
                     raise
                 except Exception:
                     labels[v] = None
@@ -249,7 +259,7 @@ def analyze(db, sample, progress):
                 for v, matches in zip(versions, answers, strict=True):
                     labels[v] = matches
         progress(f"已分析样本 · {len(labels)} / {len(items)}")
-        return summary(sample,labels,hints)
+        return dict(summary(sample,labels,hints),device=device_label(model))
     finally:
         model.release()
 
@@ -266,7 +276,7 @@ def run(state, sample):
         result = dict(error=message)
     except Exception as exc:
         message = "抽样分析失败，请检查模型管理中的文件、显存和图片索引后重试"
-        if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith(("4B ", "图库已更新", "可用样本不足")):
+        if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith(("4B ", "仅使用 GPU", "图库已更新", "可用样本不足")):
             message = str(exc)
         result = dict(error=message)
     state.activity.publish(message,False)

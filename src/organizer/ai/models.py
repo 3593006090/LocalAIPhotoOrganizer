@@ -17,6 +17,10 @@ PREVIOUS_PIPELINE=ENCODER+"+"+VLM+"/rules-3"
 PIPELINE=ENCODER+"+"+VLM+"/rules-4"
 
 
+class SurveyDeviceError(RuntimeError):
+    """The requested inference device cannot be used."""
+
+
 class BatchMemoryError(ValueError):
     """Retry a smaller group without treating the images as failures."""
 
@@ -56,9 +60,10 @@ def quantize_language(model,torch):
 
 
 class Models:
-    def __init__(self, budget, *, cpu_threads=4):
+    def __init__(self, budget, *, cpu_threads=4, require_encoder=True):
         from .download import install
-        install(offline=True,quiet=True,models=(ENCODER,))
+        if require_encoder:
+            install(offline=True,quiet=True,models=(ENCODER,))
         os.environ.update(HF_HUB_OFFLINE="1",HF_HUB_DISABLE_TELEMETRY="1")
         import torch
         self.torch = torch
@@ -182,6 +187,17 @@ class Models:
         elif self._labels is None or self.loaded!=(False,device):
             self.load(False,device)
         with self.torch.inference_mode():
+            if vl == "survey-vector":
+                inputs = self.processor.image_processor(images=frames, return_tensors="pt").to(device)
+                output = self.model.get_image_features(
+                    pixel_values=inputs.pixel_values, image_grid_thw=inputs.image_grid_thw,
+                    return_dict=True)
+                # Pool the selected Qwen visual tower's merged patch tokens per image.
+                tokens, = output.pooler_output
+                vector = tokens.float().mean(dim=0)
+                if not self.torch.isfinite(vector).all() or vector.norm() == 0:
+                    raise ValueError("视觉特征无效")
+                return self.torch.nn.functional.normalize(vector,dim=0).cpu().numpy()
             if vl == "survey-title":
                 return self.generate([(frames,False)],device,self.survey_prompt,limit=48)[0]
             if isinstance(vl,TagBatch):
@@ -274,7 +290,9 @@ class Models:
         if grouped:
             raise BatchMemoryError("可用显存不足，使用单张复判")
         if large:
-            raise RuntimeError("4B 模型可用显存不足，请关闭占用显存的程序或使用 2B")
+            raise SurveyDeviceError("4B 模型可用显存不足，请关闭占用显存的程序或使用 2B")
+        if getattr(self,"gpu_only",False):
+            raise SurveyDeviceError("仅使用 GPU 已开启，但 CUDA 不可用或显存不足。请释放显存后重试。")
         self.devices.add("cpu")
         self.last_device="CPU"
         return self.infer(frames,vl,"cpu")

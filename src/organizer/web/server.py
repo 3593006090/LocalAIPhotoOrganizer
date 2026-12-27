@@ -389,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.context.info:
                 from ..ai.management import inventory
                 missing = [m["name"] for m in inventory()
-                           if m["key"] in ("siglip", key) and not m["complete"]]
+                           if m["key"] == key and not m["complete"]]
                 if missing:
                     raise ValueError("请先在模型管理中下载 " + "、".join(missing))
             from . import surveys

@@ -17,8 +17,8 @@ function samplePanel(scopes,getLabels,createDraft){
  model.onchange=()=>{
   help.textContent=model.value==='siglip'?'快速匹配，每张最多推荐一类。适合大批量抽样。':
    (model.value==='qwen4'?'需要 NVIDIA 显卡及量化依赖。':'支持 CPU。')+'逐张看图，可推荐多类。大批量耗时较长，建议先试 60 张。';
+  if(mode.value==='discover')help.textContent=models[model.value]+' 负责提取特征和命名，CPU 负责相似度分组。'+(model.value==='qwen4'?'需要 NVIDIA 显卡及量化依赖。':'优先使用 GPU。');
  };
- model.onchange();
  const config=el('div',null,'sample-config'),mode=el('select'),limit=el('select'),lo=el('input'),hi=el('input'),direction=el('textarea');
  function fieldFor(text,node,id){
   const label=el('label',text);node.id=id;node.setAttribute('aria-label',text);label.append(node);config.append(label);
@@ -33,6 +33,9 @@ function samplePanel(scopes,getLabels,createDraft){
  fieldFor('分类方向（可选）',direction,'surveyDirection');
  limit.onchange=()=>{lo.parentNode.hidden=limit.value==='auto';hi.parentNode.hidden=limit.value!=='range'};
  limit.onchange();
+ const gpu=el('input'),gpuLabel=el('label',null,'sample-restrict');
+ gpu.type='checkbox';gpu.id='sampleGpuOnly';
+ gpuLabel.append(gpu,'仅使用 GPU 推理（显存不足时停止，不切换到 CPU）');
  const jump=button('查看抽样结果',()=>{
   panel.open=true;
   requestAnimationFrame(()=>result.scrollIntoView({block:'start'}));
@@ -58,8 +61,8 @@ function samplePanel(scopes,getLabels,createDraft){
   model.options[0].disabled=auto;
   if(auto&&model.value==='siglip')model.value='qwen';
   restrict.hidden=auto;model.onchange();
-  if(auto)help.textContent+=' SigLIP 2 按画面相似度分组，所选模型按方向为代表图命名。';
  };
+ mode.onchange();
  const history=el('div'),historyButton=button('抽样历史',async()=>{
   if(history.childElementCount){history.replaceChildren();return}
   try{renderHistory(await api('sample/history/list'))}catch(e){status.textContent=e.message}
@@ -107,7 +110,7 @@ function samplePanel(scopes,getLabels,createDraft){
    const names=(subset?sample.tags:getLabels()).map(t=>t.name.trim()).filter(Boolean);
    const min=limit.value==='auto'?0:Number(lo.value),max=limit.value==='range'?Number(hi.value):min;
    if(limit.value!=='auto'&&(!min||!max))throw Error('请输入分类数量');
-   const settings={mode:mode.value,low:min,high:max,direction:direction.value,model:model.value,onlyCurrent:mode.value==='preset'&&(!!subset||only.checked)};
+   const settings={gpuOnly:gpu.checked,mode:mode.value,low:min,high:max,direction:direction.value,model:model.value,onlyCurrent:mode.value==='preset'&&(!!subset||only.checked)};
    await api('sample/analyze',{token:sample.token,...settings,min,max,names,subset});
    sample.pending={settings,subset};sample.running=true;
    jump.hidden=false;jump.textContent='查看抽样进度与结果';
@@ -119,7 +122,7 @@ function samplePanel(scopes,getLabels,createDraft){
  analyze.id='sampleAnalyze';
  function lock(flag){
   running=flag;config.inert=result.inert=history.inert=flag;historyButton.disabled=flag;
-  model.disabled=only.disabled=count.disabled=scope.disabled=draw.disabled=analyze.disabled=flag;
+  gpu.disabled=model.disabled=only.disabled=count.disabled=scope.disabled=draw.disabled=analyze.disabled=flag;
  }
  function cleanup(){
   serial++;
@@ -283,7 +286,9 @@ function samplePanel(scopes,getLabels,createDraft){
    tally.textContent='已勾选 '+n+' 项';append.disabled=use.disabled=!n;
   }
   updateApply();footer.append(tally,append,use);
-  const summary=el('small',models[sample.model]+' · '+(sample.mode==='discover'?'自主发现':'候选推荐')+' · 待辨认 '+uncertain+' 张 · 跳过 '+failed+' 张'+(sample.direction?' · '+sample.direction:''));
+  const hardware=sample.result.featureDevice?' · 特征提取 '+sample.result.featureDevice+' · 命名 '+sample.result.device:
+   sample.result.device?' · '+sample.result.device:'';
+  const summary=el('small',models[sample.model]+hardware+' · '+(sample.mode==='discover'?'自主发现':'候选推荐')+' · 待辨认 '+uncertain+' 张 · 跳过 '+failed+' 张'+(sample.direction?' · '+sample.direction:''));
   result.replaceChildren(head,summary,el('small','勾选分类决定应用范围，点「查看」编辑。可选多个内容标签，归档时按方案顺序取首个匹配主分类。'),feedback,body,footer);
   previews();
  }
@@ -315,6 +320,7 @@ function samplePanel(scopes,getLabels,createDraft){
  function show(){
   restoreGallery();jump.hidden=!sample.result&&!sample.running;
   if(sample.mode){
+   gpu.checked=!!sample.gpuOnly;
    mode.value=sample.mode;direction.value=sample.direction;limit.value=!sample.low?'auto':sample.low===sample.high?'exact':'range';
    lo.value=sample.low||10;hi.value=sample.high||20;limit.onchange();
   }
@@ -333,7 +339,7 @@ function samplePanel(scopes,getLabels,createDraft){
  scope.onchange=count.oninput=()=>{if(sample)status.textContent='点击「重新抽样」应用新的数量和范围。当前结果仍保留。'};
  controls.append(restrict,analyze,notice);controls.hidden=true;
  panel.append(el('p','每次可抽取 1 至 5000 张。按子目录和修改月份分层随机抽取，包含已确认图片。样本可能漏掉少见类型。'),
-  historyButton,history,form,config,modelField,help,status,gallery,pages,controls,result,
+  historyButton,history,form,config,modelField,help,gpuLabel,status,gallery,pages,controls,result,
   el('small','自主发现按相似度分组。候选模式按命中数选类，指定数量时可能包含 0 张的类别。应用只更新方案草稿，保存后再进行正式识别。'));
  panel.ontoggle=()=>{
   if(!panel.open){cleanup();return}

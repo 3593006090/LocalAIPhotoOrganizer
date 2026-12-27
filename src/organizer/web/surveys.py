@@ -26,7 +26,7 @@ def configure(sample, data, key, hints):
         raise ValueError("分类数量请填写 1 至 100 的整数，最小值不能超过最大值")
     if low > len(subset or sample["items"]) or mode == "preset" and low > len(hints):
         raise ValueError("目标类别数超过样本数或候选分类数，请调小数量")
-    sample.update(mode=mode, low=low, high=high, direction=direction.strip(),
+    sample.update(gpuOnly=data.get("gpuOnly") is True,mode=mode, low=low, high=high, direction=direction.strip(),
                   model=key, hints=hints, subset=subset)
 
 
@@ -81,7 +81,7 @@ def history(state, action, data):
         title = review.tag_name(data.get("title"))
         uid = uuid4().hex
         records[uid] = dict(title=title, saved=datetime.now().isoformat(timespec="seconds"),
-                            sample=dict(sample,result=dict(model=sample["model"]) if "model" in sample else sample["result"]),
+                            sample=dict(sample,result={k:v for k,v in sample["result"].items() if k in ("model","device","featureDevice")}),
                             edit=dict(scope=edit.get("scope","0"),tags=tags,picks=picks))
         projects.write_state(path, {"surveys":records})
     elif action in ("load", "delete"):
