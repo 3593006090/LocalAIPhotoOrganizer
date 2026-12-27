@@ -6,14 +6,16 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "LPO-2.1.0-win-x64.exe"
+EXE = "LPO-2.2.0-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
-from organizer.web import jobs
+from organizer.web import jobs, surveys, sampling, project_manager
+from organizer import __version__
+assert __version__ == '2.2.0'
 from organizer.web.server import Server
 
 home = Path.cwd()
@@ -29,7 +31,7 @@ with patch('organizer.web.__main__.main') as serve, patch('subprocess.run') as r
         patch.dict(launch.__globals__, prepare_vc=lambda: None):
     run.return_value.returncode = 1
     assert launch('') == 0
-    serve.assert_called_once_with('settings')
+    serve.assert_called_once_with('')
     assert not (home / '.ai-ready').exists()
     try:
         jobs.ai_tasks(None, {})
@@ -83,9 +85,9 @@ def main():
         subprocess.run([py, "-X", "utf8", "-m", "organizer", "--root", str(work / "样本"),
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
-        # A populated 2.0.2 installation needs a one-time UI refresh.
-        (home / ".shiguang-2.1.0").unlink()
-        (home / ".shiguang-2.0.2").touch()
+        # A populated 2.1.0 installation needs a one-time UI refresh.
+        (home / ".shiguang-2.2.0").unlink()
+        (home / ".shiguang-2.1.0").touch()
         assert (home / "docs/图文教程.md").is_file()
         assert len(list((home / "docs/tutorial").glob("*.png"))) == 6
         mark = home / "src/organizer/web/static/lpo.svg"
