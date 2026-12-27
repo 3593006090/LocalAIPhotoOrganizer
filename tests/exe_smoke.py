@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = "LPO-2.2.0-win-x64.exe"
+EXE = "LPO-2.3.0-win-x64.exe"
 
 PROBE = """
 import os, runpy, sys, tkinter
@@ -15,7 +15,7 @@ from unittest.mock import patch
 from PIL import Image
 from organizer.web import jobs, surveys, sampling, project_manager
 from organizer import __version__
-assert __version__ == '2.2.0'
+assert __version__ == '2.3.0'
 from organizer.web.server import Server
 
 home = Path.cwd()
@@ -86,7 +86,7 @@ def main():
                         "--target", str(work / "目标"), "--confirm"], cwd=home, check=True,
                        stdout=subprocess.PIPE)
         # A populated 2.1.0 installation needs a one-time UI refresh.
-        (home / ".shiguang-2.2.0").unlink()
+        (home / ".shiguang-2.3.0").unlink()
         (home / ".shiguang-2.1.0").touch()
         assert (home / "docs/图文教程.md").is_file()
         assert len(list((home / "docs/tutorial").glob("*.png"))) == 6

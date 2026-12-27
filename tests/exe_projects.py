@@ -12,7 +12,8 @@ from organizer import projects, storage, __version__
 from organizer.web.server import Server
 from organizer.web import surveys
 home = Path.cwd()
-assert __version__ == "2.2.0"
+assert __version__ == "2.3.0"
+assert "delete_marked" in (home/"src/organizer/web/static/organize.js").read_text(encoding="utf8")
 assert "sampleGpuOnly" in (home/"src/organizer/web/static/sampling.js").read_text(encoding="utf8")
 with Server(home=home) as server:
     manager = server.projects
@@ -42,6 +43,7 @@ def main():
         finally:
             db.close()
         menu(base,"2.2.0")
+        menu(base,"2.3.0")
         subprocess.run([home/"runtime/python.exe","-I","-X","utf8","-c",PROBE],
                        cwd=home,check=True,timeout=120)
         print("EXE upgrade v6 to v7 and project restart OK")

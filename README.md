@@ -6,7 +6,7 @@
 
 Windows 本地图片整理工具。先给照片、截图和插画设计一套分类，让本机 AI 提出标签和目录建议，再由你决定每张图放在哪里。**建立索引和 AI 识别都不会移动原图。**
 
-[下载 Windows x64 版 v2.2.0](https://github.com/3593006090/LocalAIPhotoOrganizer/releases/tag/v2.2.0)　·　[图文教程](docs/图文教程.md)　·　[中文手册](docs/中文使用手册.md)　·　[更新日志](CHANGELOG.md)
+[下载 Windows x64 版 v2.3.0](https://github.com/3593006090/LocalAIPhotoOrganizer/releases/tag/v2.3.0)　·　[图文教程](docs/图文教程.md)　·　[中文手册](docs/中文使用手册.md)　·　[更新日志](CHANGELOG.md)
 
 ![确认工作台：按目录筛选，在右侧审核海边与帆船标签，指定唯一归档位置](docs/tutorial/04-board.png)
 
@@ -14,9 +14,9 @@ Windows 本地图片整理工具。先给照片、截图和插画设计一套分
 
 ## 第一次使用
 
-1. 在 [Releases](https://github.com/3593006090/LocalAIPhotoOrganizer/releases/latest) 的 **Assets** 中下载 `LPO-2.2.0-win-x64.exe` 和同名 `.sha256`。放入可写的本地短路径，例如 `D:\LPO`。EXE 未签名，请先[核对 SHA-256](docs/图文教程.md#安装和启动)。
+1. 在 [Releases](https://github.com/3593006090/LocalAIPhotoOrganizer/releases/latest) 的 **Assets** 中下载 `LPO-2.3.0-win-x64.exe` 和同名 `.sha256`。放入可写的本地短路径，例如 `D:\LPO`。EXE 未签名，请先[核对 SHA-256](docs/图文教程.md#安装和启动)。
 2. 双击 EXE。内置 Python，首次联网安装依赖并下载约 5.8 GB 基础模型。若缺少微软运行库，按安装窗口提示确认。以后用同一个 EXE 启动，使用期间保留启动窗口。
-3. 准备几张图片的**副本**和一个空结果文件夹。在浏览器里按下方五步练习一次。想先离线试用基础图库，可在 EXE 所在目录打开 PowerShell，运行 `.\LPO-2.2.0-win-x64.exe --basic`。
+3. 准备几张图片的**副本**和一个空结果文件夹。在浏览器里按下方五步练习一次。想先离线试用基础图库，可在 EXE 所在目录打开 PowerShell，运行 `.\LPO-2.3.0-win-x64.exe --basic`。
 
 > **旧版升级**　保存审核、停止任务、备份数据库并退出。另行备份原图、旧 EXE 和整个 `ShiGuang-v1`，再把新版放在原 EXE 旁启动。这个兼容目录保存运行环境、索引和模型，请勿删除。v1 用户请先阅读[升级说明](docs/中文使用手册.md)。
 
