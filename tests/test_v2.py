@@ -97,6 +97,25 @@ class Inference(Library):
         entry = schemes.change(self.db, preset())
         self.plan = schemes.freeze(self.db,entry["id"])
 
+    def test_model_specific_questions(self):
+        rules={"截图":("界面","拍摄的屏幕"),"兽人插画":("立绘","兽装")}
+        small=tagging.question(list(rules),rules,large=False)
+        large=tagging.question(list(rules),rules,large=True)
+        self.assertNotEqual(small,large)
+        self.assertIn("plain photograph",large)
+        expanded=dict(rules,照片=("实拍","截图"))
+        self.assertIn("perspective",tagging.question(list(expanded),expanded,large=True))
+        daily=dict(rules,兽装照片=("头套","插画"))
+        for big in (False,True):
+            q=tagging.question(list(daily),daily,large=big,filename_hint="疑似相机照片")
+            for part in ("头套","拍摄的屏幕","疑似相机照片","JSON"):
+                self.assertIn(part,q)
+        for prompt in small,large:
+            self.assertIn("拍摄的屏幕",prompt)
+            self.assertIn("兽装",prompt)
+        self.assertNotIn("疑似相机照片",small)
+        self.assertIn("疑似相机照片",tagging.question(list(rules),rules,filename_hint="疑似相机照片"))
+
     def test_filename_evidence(self):
         self.assertEqual(candidates.filename_hint("Screenshot_20261201.png"),"疑似屏幕截图")
         self.assertEqual(candidates.filename_hint("IMG_20261201_112201.jpg"),"疑似相机照片")

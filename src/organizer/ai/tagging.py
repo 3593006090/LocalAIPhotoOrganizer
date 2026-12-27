@@ -98,7 +98,7 @@ def use_tag_names(names,conditions):
     return bool(conditions and set(names).intersection(("截图","屏幕截图","手机截图","截屏","照片","相机照片")))
 
 
-def question(names, conditions=None):
+def question(names, conditions=None, *, large=False, filename_hint=""):
     labels=json.dumps(names,ensure_ascii=False).replace("<",r"\u003c")
     if use_tag_names(names,conditions):
         def quote(value):
@@ -114,15 +114,45 @@ def question(names, conditions=None):
             lines.append(line)
         # Small models sometimes echo whole numbered rows. Use names for these schemes.
         language="in Chinese" if all(any("\u4e00"<=c<="\u9fff" for c in n) for n in names) else "exactly as listed"
-        return ("Classify the whole image. A screenshot has visible UI such as toolbars, settings or buttons. A plain photograph has no UI. Do not transcribe. Candidate tags:\n"
+        if "兽装照片" in names and "兽人插画" in names:
+            instruction=(
+                "先判断画面载体，再找主体。实拍有真实光影、透视和材质。拍到电脑、纸张仍是实拍。"
+                "仅完整的软件界面算截图，按支付凭证、游戏等具体用途同时标注。绘画软件中的作品不算独立插画。"
+                "根据毛绒质感和环境区分真人穿戴的兽装与绘制角色。忽略背景路人和次要物件。"
+                if large else
+                "请识别图中最主要的事物。区分实拍、绘画和软件界面。不要选择背景中的物品。")
+            clue="仅画面有歧义时参考："+filename_hint+"。 " if filename_hint else ""
+            return (instruction+"按下列标签说明与排除条件分类。禁止转录图片文字。\n"
+                    +"\n".join(lines)+"\n"+clue+"从以下名称中选择所有明确匹配的标签："+labels+
+                    "。只输出标签原名的 JSON 数组，无匹配输出 []。")
+        # Keep the concise 4B binary prompt. Expanding it caused out-of-list
+        # answers on drawings when no illustration label was available.
+        if large and len(names)<=2:
+            prefix=("文件名弱线索："+filename_hint+"。仅在画面不明确时参考，以可见内容为准。\n") if filename_hint else ""
+            guide=prefix+"Classify the whole image. A screenshot has visible UI such as toolbars, settings or buttons. A plain photograph has no UI. Do not transcribe. "
+        elif large:
+            guide=("Classify the whole image by its outer frame. First determine how it was captured. "
+                   "Real-world perspective, a laptop keyboard, a paper edge or a desk around a document indicate a camera photo, even if the subject shows software or text. "
+                   "A flat app interface with toolbars, status bar, navigation or drawing controls is a screenshot. "
+                   "Photos and drawings inside that UI are embedded content, not the medium of the whole image. "
+                   "Standalone cartoons, sketches and graphics are not camera photos. "
+                   "Apply user criteria and exclusions independently. Other content tags may coexist. Do not transcribe. ")
+        else:
+            guide=("Classify the whole image. Visible app controls at the edges = screenshot, even with art or photos inside. "
+                   "A physical laptop or paper on a desk = photo. Standalone cartoons, drawings and graphics are neither photos nor screenshots. "
+                   "Follow each tag's rules. Do not transcribe. ")
+        if filename_hint and not (large and len(names)<=2):
+            guide+="Only break visual ties with this weak hint: "+filename_hint+". "
+        return (guide+"Candidate tags:\n"
                 +"\n".join(lines)
                 +f"\nReturn only a JSON array of matching tag names {language}. If none match, return [].")
+    prefix=("文件名弱线索："+filename_hint+"。仅在画面不明确时参考，以可见内容为准。\n") if filename_hint else ""
     if conditions:
         rows = [[i,n,*conditions[n]] for i,n in enumerate(names,1)]
-        return ("请看图，禁止转录文字。逐项判断候选标签，排除条件符合则不选。"
+        return prefix+("请看图，禁止转录文字。逐项判断候选标签，排除条件符合则不选。"
                 "每行格式为[编号,标签,识别说明,排除条件]。只输出选中编号组成的JSON数组，"
                 "例如[1]，无匹配输出[]。候选列表："+json.dumps(rows,ensure_ascii=False).replace("<",r"\u003c"))
-    return ("请看图，从给定的候选标签中选择与图片内容直接相关的所有标签。"
+    return prefix+("请看图，从给定的候选标签中选择与图片内容直接相关的所有标签。"
             "只能使用候选标签中的原词，不要自行添加。只输出JSON数组，无匹配则输出[]。候选标签："+labels)
 
 

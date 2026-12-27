@@ -39,7 +39,7 @@ class Candidates:
         self.names = [t["name"] for t in self.labels]
         self.custom = self.labels
         self.conditions = {t["name"]: [t.get("hint", ""), t.get("exclude", "")] for t in self.labels}
-        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-5"
+        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-6"
         self.key = sha256(schemes.dump([self.pipeline, self.model, self.conditions,
                                        [t["id"] for t in self.labels]]).encode()).hexdigest()
 

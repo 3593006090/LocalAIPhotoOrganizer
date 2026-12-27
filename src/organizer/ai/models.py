@@ -202,16 +202,15 @@ class Models:
                 return self.generate([(frames,False)],device,self.survey_prompt,limit=48)[0]
             if isinstance(vl,TagBatch):
                 names=vl.names
-                texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None)),limit=192)
+                texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None),large=self.large),limit=192)
                 conditions=getattr(self,"conditions",None)
                 numbered=bool(conditions) and not tagging.use_tag_names(names,conditions)
                 return parse_batch(texts,lambda text:tagging.parse_selection(text,names,numbered))
             if isinstance(vl,tuple):
                 conditions=getattr(self,"conditions",None)
                 numbered=bool(conditions) and not tagging.use_tag_names(vl,conditions)
-                prompt=tagging.question(vl,conditions)
-                if getattr(self,"filename_hint",""):
-                    prompt="文件名弱线索："+self.filename_hint+"。仅在画面不明确时参考，以可见内容为准。\n"+prompt
+                prompt=tagging.question(vl,conditions,large=self.large,
+                                        filename_hint=getattr(self,"filename_hint",""))
                 for attempt in range(2):
                     text,=self.generate([(frames,False)],device,prompt,limit=192)
                     try:
