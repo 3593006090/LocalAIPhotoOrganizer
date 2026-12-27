@@ -191,6 +191,13 @@ function markBatch(all){
  },'已标记，请核对待删除图片');
 }
 $('markSelected').onclick=()=>markBatch(false);
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Delete'||e.defaultPrevented||e.repeat||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||
+    !selected.size||$('bulk').hidden||$('markSelected').disabled||document.querySelector('dialog[open]')||
+    e.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]'))return;
+ e.preventDefault();
+ markBatch(false);
+});
 $('filteredBatch').onclick=()=>{
  if(loadingPage||busy||!state.total)return;
  const d=modal('全选筛选结果');

@@ -222,6 +222,47 @@ class Safety(unittest.TestCase):
             self.commit(token)
         self.assertEqual(path.read_bytes(),b"changed")
 
+    def test_direct_delete_checks_mark_and_identity(self):
+        from organizer.organize import rejections
+        with self.assertRaises(ValueError):
+            self.preview("delete_marked",ids=[1])
+        data=dict(action="batch",ids=[1],revision=self.db.execute("SELECT revision FROM review_settings").fetchone()[0])
+        def mark():
+            preview=rejections.marks(self.db,self.folder,dict(data,preview=True))
+            rejections.marks(self.db,self.folder,dict(data,digest=preview["digest"]))
+        mark()
+        token=self.preview("delete_marked",ids=[1])
+        rejections.marks(self.db,self.folder,dict(action="remove",items=rejections.marks(self.db,self.folder,{})["rows"]))
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        mark()
+        token=self.preview("delete_marked",ids=[1])
+        self.pic.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertEqual(self.pic.read_bytes(),b"changed")
+
+    def test_direct_delete_index_and_rescan(self):
+        from organizer.organize import rejections
+        from organizer.web import queries
+        self.reopen(1)
+        rejections.marks(self.db,self.folder,dict(action="mark",version=1,sha256=review.item(self.db,1)["sha256"]))
+        with patch.object(rejections.winfiles,"dispose",side_effect=OSError("busy")):
+            self.assertTrue(self.commit(self.preview("delete_marked",ids=[1]))["errors"])
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        self.assertTrue(rejections.marks(self.db,self.folder,{})["rows"][0]["valid"])
+        self.act("delete_marked",ids=[1])
+        self.assertFalse(self.pic.exists())
+        self.assertEqual(rejections.marks(self.db,self.folder,{})["rows"],[])
+        with self.assertRaises(ValueError):
+            review.item(self.db,1)
+        self.assertEqual(queries.library(self.db,dict(q=self.pic.name))["total"],0)
+        self.assertEqual(self.db.execute("SELECT state FROM operations ORDER BY rowid DESC").fetchone()[0],"purged")
+        scan.run(self.db,self.config,progress=lambda _:None)
+        self.assertEqual(queries.library(self.db,{})["total"],0)
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+
     def test_purge_only_staged(self):
         from organizer.organize import rejections
         self.act("trash",ids=[1])

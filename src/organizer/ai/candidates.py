@@ -17,11 +17,16 @@ def parts(text):
 def filename_hint(name):
     """Only fixed, local hints. Never insert arbitrary filename text into prompts."""
     text = (name or "").casefold()
+    # Android trash keeps the old basename after the expiration timestamp.
+    original = re.sub(r"^\.trashed-\d+-", "", text)
     hints = []
     if re.search(r"screen[ _-]?shot|屏幕截图|截屏|截图", text):
         hints.append("疑似屏幕截图")
-    elif re.match(r"^(img|pxl|dsc)[_ -]?(?:19|20)\d{2}[-_]?\d{2}[-_]?\d{2}", text):
+    elif (re.match(r"^(?:mvimg|img|pxl|dsc)[_ -]?(?:19|20)\d{2}[-_]?(?:0[1-9]|1[0-2])[-_]?(?:0[1-9]|[12]\d|3[01])(?:\D|$)", original)
+          or re.match(r"^(?:dsc_?\d{4,5}|img_\d{4}|pict\d{4})\.", original)):
         hints.append("疑似相机照片")
+    elif re.match(r"^mmqrcode[_ -]?\d+", original):
+        hints.append("疑似二维码")
     if re.search(r"(?:^|[._ -])(?:trash(?:ed)?|recycle(?:d)?)(?:[._ -]|$)|回收站", text):
         hints.append("疑似回收站来源")
     return "、".join(hints)
@@ -34,7 +39,7 @@ class Candidates:
         self.names = [t["name"] for t in self.labels]
         self.custom = self.labels
         self.conditions = {t["name"]: [t.get("hint", ""), t.get("exclude", "")] for t in self.labels}
-        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-4"
+        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-5"
         self.key = sha256(schemes.dump([self.pipeline, self.model, self.conditions,
                                        [t["id"] for t in self.labels]]).encode()).hexdigest()
 

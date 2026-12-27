@@ -124,18 +124,33 @@ def execute(db,folder,plan):
             event(db,op,"planned",json.dumps(item["route"]) if "route" in item else None)
             entries.append((op,item,stage))
     failures=[]
+    removed=[]
     for op,item,stage in entries:
         with db:
             event(db,op,"writing")
         try:
-            execute_one(db,op,item,item.get("step",action),stage,plan)
+            if action=="delete_marked":
+                from . import rejections
+                rejections.delete_file(db,op,item)
+            else:
+                execute_one(db,op,item,item.get("step",action),stage,plan)
+            if action in ("trash","delete_marked"):
+                removed.append(dict(version=item["version"],sha256=item["digest"]))
         except Exception as exc:
             logging.exception("整理操作 %s 已停止",op)
             failures.append(f"{item['src']}：{exc}")
             with db:
                 state=db.execute("SELECT state FROM operations WHERE id=?",(op,)).fetchone()[0]
                 event(db,op,state if state in ("ready","registered") else "error",str(exc))
+    if removed:
+        from . import rejections
+        try:
+            rejections.marks(db,folder,dict(action="remove",items=removed))
+        except (OSError,ValueError):
+            failures.append("文件操作已完成，待删除标记未能清理，请刷新后核对。")
     text=f"共 {len(entries)} 项，成功 {len(entries)-len(failures)} 项。"
+    if action=="delete_marked":
+        text=f"已永久删除 {len(removed)} 张，图库索引已更新。"
     if action=="move" and plan["mode"]=="once":
         text+="一次确认批次。请核对逐项结果，异常项请先对账。"
     elif action=="move":

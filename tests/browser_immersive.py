@@ -128,6 +128,47 @@ def run(page, server, folder, src, target):
     print("Edge immersive review OK")
 
 
+def direct_delete(page,server,folder,src,target):
+    page.set_default_timeout(10000)
+    page.goto(server.origin+"/#"+server.token)
+    expect(page.locator("#rejectCount")).to_have_text("0")
+    cards=page.locator("#grid .card")
+    names=[cards.nth(i).locator("p").inner_text() for i in range(2)]
+    for i in range(2):
+        cards.nth(i).locator("input").check()
+    page.once("dialog",lambda d:d.accept())
+    page.keyboard.press("Delete")
+    expect(page.locator(".reject-grid article")).to_have_count(2)
+    page.click("#close")
+    expect(page.locator("#rejectCount")).to_have_text("2")
+    expect(page.locator("#grid .reject-mark")).to_have_count(2)
+    cards.nth(2).locator("input").check()
+    page.once("dialog",lambda d:d.accept())
+    page.click("#markSelected")
+    expect(page.locator(".reject-grid article")).to_have_count(3)
+    page.click("#close")
+    page.click("#rejectSection")
+    page.locator("#body").get_by_text("全选本页",exact=True).click()
+    page.get_by_text("永久删除原图",exact=True).click()
+    page.once("dialog",lambda d:d.dismiss())
+    page.get_by_text("确认执行",exact=True).click()
+    assert len(list(src.glob("*.jpg")))==24
+    page.once("dialog",lambda d:d.accept("永久删除"))
+    page.get_by_text("确认执行",exact=True).click()
+    expect(page.locator("#body")).to_contain_text("已永久删除 3 张")
+    page.click("#close")
+    expect(page.locator("#rejectCount")).to_have_text("0")
+    expect(page.locator("#total")).to_contain_text("21 张")
+    assert len(list(src.glob("*.jpg")))==21 and not list(target.rglob("*.jpg"))
+    page.reload()
+    expect(page.locator("#total")).to_contain_text("21 张")
+    for name in names:
+        page.fill("#search",name)
+        page.press("#search","Enter")
+        expect(page.locator("#total")).to_contain_text("共 0 张")
+    print("Edge marked originals and index OK")
+
+
 def deletion(page,server,folder,src,target):
     page.goto(server.origin+"/#"+server.token)
     page.click("#immersiveStart")
@@ -201,6 +242,7 @@ def filters(page,server,folder,src,target):
 
 
 if __name__=="__main__":
+    check(direct_delete)
     check(filters)
     check(deletion)
     check(run)

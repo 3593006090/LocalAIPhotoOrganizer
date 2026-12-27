@@ -380,6 +380,7 @@ async function startSingle(immersive){
   singleDraft=null;
   dialog.remove();
   if(projectChanged||state!==origin)return;
+  if(quick)refreshRejectCount();
   if(!dirty&&index<0)return;
   focus=ids[index]||null;
   // A reviewed item may no longer belong to the live status/category filter.

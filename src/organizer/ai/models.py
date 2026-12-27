@@ -203,20 +203,23 @@ class Models:
             if isinstance(vl,TagBatch):
                 names=vl.names
                 texts=self.generate([(images,False) for images in frames],device,tagging.question(names,getattr(self,"conditions",None)),limit=192)
-                numbered=bool(getattr(self,"conditions",None))
+                conditions=getattr(self,"conditions",None)
+                numbered=bool(conditions) and not tagging.use_tag_names(names,conditions)
                 return parse_batch(texts,lambda text:tagging.parse_selection(text,names,numbered))
             if isinstance(vl,tuple):
-                prompt=tagging.question(vl,getattr(self,"conditions",None))
+                conditions=getattr(self,"conditions",None)
+                numbered=bool(conditions) and not tagging.use_tag_names(vl,conditions)
+                prompt=tagging.question(vl,conditions)
                 if getattr(self,"filename_hint",""):
-                    prompt+="\n文件名弱线索："+self.filename_hint+"。以画面为准，不要只凭来源打标签，回收站来源不代表内容应删除。"
+                    prompt="文件名弱线索："+self.filename_hint+"。仅在画面不明确时参考，以可见内容为准。\n"+prompt
                 for attempt in range(2):
                     text,=self.generate([(frames,False)],device,prompt,limit=192)
                     try:
-                        return tagging.parse_selection(text,vl,bool(getattr(self,"conditions",None)))
+                        return tagging.parse_selection(text,vl,numbered)
                     except ValueError:
                         if attempt:
                             raise
-                        prompt+=("\n仅返回整数编号数组。" if getattr(self,"conditions",None)
+                        prompt+=("\n仅返回整数编号数组。" if numbered
                                  else "\n只返回列表中的原名组成的JSON数组，不能添加新名称。")
                         self.format_retries+=1
             if vl and getattr(self,"conditions",None):

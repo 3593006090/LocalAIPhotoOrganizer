@@ -261,6 +261,7 @@ async function refresh(){
   return reset();
  }
  state=r;filter.page=r.page;
+ if(!busy)refreshRejectCount();
  $('reviewProgress').max=Math.max(1,r.statuses.visible);
  $('reviewProgress').value=r.statuses.confirmed;
  $('progressText').textContent=r.statuses.confirmed+' / '+r.statuses.visible;

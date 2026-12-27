@@ -1,6 +1,7 @@
 'use strict';
-const operations={purge:"永久删除已暂存图片",trash:'移至待删除',copy:'复制',move:'移动第一步 · 创建副本',finish:'完成移动 · 移除源文件',undo_move:'撤销移动',undo_copy:'撤销复制',backup:'备份索引',restore:'恢复备份',recheck:'核对中断记录'};
+const operations={delete_marked:"永久删除已标记原图",purge:"永久删除已暂存图片",trash:'移至待删除',copy:'复制',move:'移动第一步 · 创建副本',finish:'完成移动 · 移除源文件',undo_move:'撤销移动',undo_copy:'撤销复制',backup:'备份索引',restore:'恢复备份',recheck:'核对中断记录'};
 const warnings={
+ delete_marked:'将直接从原位置永久删除以下文件，并从图库索引移除。不经过暂存区或回收站，无法恢复。',
  purge:'以下文件将永久删除，不经过回收站，无法撤销。数据库备份不包含图片。',
  undo_batch:'逐项撤销本批。已移动的文件将恢复到原位置，复制和待完成移动产生的副本将被移除。请核对下面的操作明细。',
  trash:'确认后将图片移至整理目标下的“待删除”文件夹。校验通过后移除来源文件，可在文件整理记录中撤销。不会自动清空此文件夹。',
@@ -53,6 +54,8 @@ async function showPreview(action,extra,back){
  const {token,plan}=await api('organize/preview',{action,...extra});
  const kind=plan.action,title=plan.mode==='once'?'一次确认移动':operations[kind],d=modal('操作预览 · '+title);
  $('modal').scrollTop=0;
+ const permanent=kind==='purge'||kind==='delete_marked';
+ if(permanent)d.append(el('h3','将永久删除 '+plan.items.length+' 张 · '+(plan.items.reduce((n,i)=>n+i.src_sig[1],0)/1048576).toFixed(2)+' MiB'));
  const warning=plan.mode==='once'?'本批 '+plan.items.length+' 张，逐项校验成功后立即移除对应来源文件。':warnings[kind];
  d.append(el('p',warning,plan.mode==='once'?'risk':''));
  if(kind==='move'){
@@ -76,18 +79,18 @@ async function showPreview(action,extra,back){
  }else if(plan.target)d.append(el('p','整理目标：'+plan.target+' · '+plan.items.length+' 张 · '+ '待删除'+' · '+(plan.size/1048576).toFixed(2)+' MiB'));
  if(plan.batch)d.append(el('strong','本批共 '+plan.items.length+' 项 · '+plan.batch));
  if(plan.items)paged(d,plan.items,(box,i)=>{
-  if(kind==='purge'){box.append(el('pre',i.src));return}
+  if(permanent){box.append(el('pre',i.src));return}
   const remove=(i.step||kind)==='undo_copy';
   const label=i.route?'标签 · '+i.route.name+'\n':'';
   box.append(el('pre',label+(i.renamed?'重名已编号\n':'')+(remove?'移除副本：':'来源：')+i.src+'\n'+(remove?'保留原图：':'目标：')+i.dst+'\n大小：'+i.src_sig[1]+' 字节'));
  });
  const accept=button('确认执行',async()=>{
-  if(kind==='purge'){
+  if(permanent){
    if(prompt(warning+'共 '+plan.items.length+' 张。输入「永久删除」确认')!=='永久删除')return;
   }else if(!confirm(title+(plan.items?'（'+plan.items.length+' 项）':'')+'？\n'+warning))return;
   accept.disabled=true;accept.textContent='执行中，请勿关闭';
   await perform('执行'+title,async stage=>{
-   const result=await api('organize/confirm',{token,confirm:kind==='purge'?'永久删除':undefined});
+   const result=await api('organize/confirm',{token,confirm:permanent?'永久删除':undefined});
    if(kind==='restore'&&projectPage?.current){
     sessionStorage.setItem('lpo-restore-result',result.message);
     location.reload();
@@ -96,14 +99,13 @@ async function showPreview(action,extra,back){
    stage('刷新记录',result.errors?.length?'操作有异常，请核对记录':'操作已完成');
    selected.clear();if(kind==='trash')await refresh();else await clearFilters();
    if(extra.fromRejects){
-    if(kind==='trash'&&!result.errors.length)await api('rejections',{action:'remove',items:plan.items.map(i=>({version:i.version,sha256:i.digest}))});
-    await showRejected(kind!=='purge'||!!result.errors.length);
+    await showRejected(kind==='trash'||kind==='undo_move'||(kind==='purge'&&!!result.errors.length));
    }else await showOrganization(['backup','restore'].includes(kind));
    $('body').prepend(el('pre',[result.message,...(result.errors||[])].join('\n')));
    return result;
   },'操作已完成，请核对下方结果');
   accept.textContent='请重新预览';
- },'primary');
+ },permanent?'library-delete':'primary');
  d.append(button('返回',back||(()=>organizePanel(['backup','restore'].includes(kind)))),accept);
 }
 function organizePanel(backups=false){
@@ -154,8 +156,10 @@ async function showOrganization(backups){
   }
   const render=(container,op)=>{
   const item=section(container,(op.mode==='once'?'一次确认移动':operations[op.kind])+' · '+labels[op.state]+' · '+op.src.split('\\').pop());
-  item.append(el('pre',op.started+' UTC\n'+op.src+'\n→ '+op.dst+'\n批次 '+op.batch+'\nSHA-256 '+op.digest));
-  if(op.error||op.state==='writing')item.append(el('p',(op.error||'上次操作未结束')+'。请核对两处文件及临时路径 '+op.stage));
+  item.append(el('pre',op.started+' UTC\n'+op.src+(op.kind==='delete_marked'?'':'\n→ '+op.dst)+'\n批次 '+op.batch+'\nSHA-256 '+op.digest));
+  if(op.kind==='delete_marked'&&(op.error||op.state==='writing')){
+   item.append(el('p',(op.error||'删除中断')+'。请核对来源并更新索引。'));
+  }else if(op.error||op.state==='writing')item.append(el('p',(op.error||'上次操作未结束')+'。请核对两处文件及临时路径 '+op.stage));
   if(op.state==='error'&&['move','copy'].includes(op.kind))item.append(button('重新预览此项',()=>previewAction(op.kind,{retry:op.id,revision:state.revision})));
   if(op.state==='registered')item.append(button('重新核对',()=>previewAction('recheck',{id:op.id})));
   if(op.state==='ready'&&['move','trash'].includes(op.kind))item.append(button('完成移动',()=>previewAction('finish',{id:op.id}),'primary'));
@@ -234,19 +238,36 @@ function backupList(d,rows){
 }
 $('backups').onclick=()=>organizePanel(true);
 
-$('rejectList').onclick=()=>openRejected(false);
+$('rejectSection').onclick=$('rejectList').onclick=()=>openRejected(false);
+let rejectRequest=0;
+async function refreshRejectCount(){
+ const ticket=++rejectRequest;
+ try{
+  const page=state?.items?.map(row=>row.version)||[];
+  const {count,marked}=await api('rejections',{action:'count',page});
+  if(ticket!==rejectRequest)return;
+  $('rejectCount').textContent=count;
+  const ids=new Set(marked);
+  for(const card of $('grid').querySelectorAll('.card')){
+   card.classList.toggle('reject-mark',ids.has(+card.dataset.id));
+  }
+ }catch{
+  if(ticket===rejectRequest)$('rejectCount').textContent='';
+ }
+}
 function openRejected(staged){
  return perform('读取待删除图片',()=>showRejected(staged));
 }
 async function showRejected(staged){
  const {rows}=await api('rejections',{action:staged?'staged':'list'});
+ refreshRejectCount();
  const panel=modal('待删除'),tabs=el('div',null,'library-tabs');
  for(const [label,value] of [['已标记',false],['已暂存',true]]){
   const tab=button(label,()=>openRejected(value));
   tab.setAttribute('aria-pressed',String(value===staged));tabs.append(tab);
  }
  panel.append(tabs,el('p',staged?'以下是本工程已移到待删除目录的图片。可单张恢复，永久删除不可撤销。':
-  '沉浸选图中按 Delete 标记或取消。图片仍在原位置，移至暂存区后才能永久删除。'));
+  '沉浸选图按 Delete 或在工作台勾选后标记。原图仍在原位置，可暂存后恢复，也可核对后永久删除。'));
  if(!rows.length){panel.append(el('p',staged?'没有已暂存图片':'暂无标记'));return}
  const grid=el('div',null,'reject-grid'),bar=el('div',null,'sample-actions'),amount=el('b');
  let page=0;
@@ -256,6 +277,9 @@ async function showRejected(staged){
   const extra=staged?{operations:chosen.map(r=>r.id)}:{ids:chosen.map(r=>r.version)};
   return perform('检查文件',()=>showPreview(staged?'purge':'trash',{...extra,fromRejects:true},back));
  },staged?'library-delete':'primary');
+ const direct=button('永久删除原图',()=>perform('核验已标记原图',()=>showPreview('delete_marked',{
+  ids:[...picked].map(r=>r.version),revision:state.revision,fromRejects:true
+ },back)),'library-delete');
  const remove=button('取消标记',()=>perform('取消标记',async()=>{
   await api('rejections',{action:'remove',items:[...picked].map(({version,sha256})=>({version,sha256}))});
   await showRejected(false);
@@ -263,7 +287,7 @@ async function showRejected(staged){
  function sync(){
   amount.textContent='共 '+rows.length+' 张 · 已选 '+picked.size+' / 100';
   remove.disabled=!picked.size;
-  execute.disabled=!picked.size||[...picked].some(r=>r.valid===false);
+  direct.disabled=execute.disabled=!picked.size||[...picked].some(r=>r.valid===false);
  }
  const prev=button('上一页',()=>{page--;draw()}),next=button('下一页',()=>{page++;draw()});
  const current=()=>rows.slice(page*24,page*24+24);
@@ -271,6 +295,7 @@ async function showRejected(staged){
  button('取消选择',()=>{picked.clear();draw()}),prev,next);
  if(!staged)bar.append(remove);
  bar.append(execute);
+ if(!staged)bar.append(direct);
  function draw(){
   grid.replaceChildren();prev.disabled=!page;next.disabled=(page+1)*24>=rows.length;sync();
   for(const row of current()){

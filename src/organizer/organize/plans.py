@@ -60,7 +60,8 @@ def destination(db,folder):
 
 def forward(db,folder,data,action):
     from ..schemes import directory
-    trash=action=="trash"
+    deleting=action=="delete_marked"
+    trash=deleting or action=="trash"
     config,target=destination(db,folder)
     if "routing" in data:
         raise ValueError("旧版规则不能授权整理，请在工作台确认唯一目标")
@@ -105,6 +106,11 @@ def forward(db,folder,data,action):
             continue
         with locked(src,signature(row),row["sha256"]):
             pass
+        if deleting:
+            items.append(dict(image=row["image"],version=version,src=str(src),dst=str(src),
+                              src_sig=signature(row),digest=row["sha256"]))
+            usage+=row["size"]
+            continue
         relative="待删除" if trash else directory(rule["name"],rule["path"])
         dest=safe(target/relative)
         if dest==target or not dest.is_relative_to(target):
@@ -124,6 +130,8 @@ def forward(db,folder,data,action):
         usage+=row["size"]
     if not items:
         raise ValueError("没有可整理的图片。"+"、".join(skipped))
+    if deleting:
+        return dict(items=items,size=usage)
     if usage>shutil.disk_usage(target).free:
         raise ValueError("目标磁盘空间不足")
     if any(parent in reserved for item in items for parent in map(scan.key,Path(item["dst"]).parents)):
@@ -210,16 +218,16 @@ def build(db,folder,data,protected=None):
         raise ValueError("请先结束未完成的扫描")
     action=data["action"]
     plan=dict(action=action,revision=db.execute("SELECT revision FROM review_settings").fetchone()[0])
-    if action in ("copy","move","trash"):
+    if action in ("copy","move","trash","delete_marked"):
         if protected:
             config=json.loads(db.execute("SELECT config FROM review_settings").fetchone()[0] or "{}")
             projects.validate_scope(folder, config, protected(exclude=folder))
         if data.get("revision",plan["revision"])!=plan["revision"]:
             raise ValueError("图库已变化，请刷新后重新选择")
-        if action=="trash" and data.get("fromRejects"):
+        if action=="delete_marked" or (action=="trash" and data.get("fromRejects")):
             from . import rejections
             valid={r["version"] for r in rejections.marks(db,folder,{})["rows"] if r["valid"]}
-            if not set(data["ids"])<=valid:
+            if not isinstance(data.get("ids"),list) or any(type(v)!=int or v not in valid for v in data["ids"]):
                 raise ValueError("待删除标记已变化，请重新选择")
         plan.update(forward(db,folder,data,action))
     elif action in ("finish","undo") and "batch" in data:

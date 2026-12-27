@@ -1,4 +1,4 @@
-"""Per-project review marks. Only journaled, verified trash can be purged."""
+"""Per-project review marks. Permanent deletion requires verified marks or journaled trash."""
 import json
 import hashlib
 from pathlib import Path
@@ -22,6 +22,13 @@ def marks(db,folder,data):
     path = storage.internal_file(folder,"lpo-rejections.json")
     records = json.loads(path.read_text(encoding="utf8"))["marks"] if path.exists() else {}
     action = data.get("action","list")
+    if action == "count":
+        # Only inspect the current page for badges, even for a large queue.
+        page=data.get("page",[])
+        if not isinstance(page,list) or len(page)>100:
+            raise ValueError("无效的图库页面")
+        marked=[v for v in page if type(v) is int and str(v) in records]
+        return dict(count=len(records)+staged(db,count=True),marked=marked)
     if action == "batch":
         if data.get("revision") != db.execute("SELECT revision FROM review_settings").fetchone()[0]:
             raise ValueError("图库有更新，请刷新后重新选择")
@@ -69,12 +76,15 @@ def marks(db,folder,data):
     return dict(rows=rows)
 
 
-def staged(db):
-    return [dict(id=r["id"],version=r["version"],path=r["dst"],sha256=r["digest"])
-            for r in db.execute("""SELECT o.* FROM operations o JOIN files f
+def staged(db,*,count=False):
+    source=""" FROM operations o JOIN files f
               ON f.version=o.version AND f.image=o.image AND f.path=o.dst AND f.sha256=o.digest
               WHERE o.kind='trash' AND o.state='done' AND f.state='online'
-              ORDER BY o.rowid DESC""")]
+              """
+    if count:
+        return db.execute("SELECT count(*)"+source).fetchone()[0]
+    return [dict(id=r["id"],version=r["version"],path=r["dst"],sha256=r["digest"])
+            for r in db.execute("SELECT o.*"+source+" ORDER BY o.rowid DESC")]
 
 
 def purge_items(db,folder,ids):
@@ -99,22 +109,29 @@ def purge_items(db,folder,ids):
     return items
 
 
+def delete_file(db,op,item):
+    from . import executor
+    row=db.execute("SELECT * FROM files WHERE version=? AND state='online'",(item["version"],)).fetchone()
+    if not row or row["path"]!=item["src"] or row["sha256"]!=item["digest"] or plans.signature(row)!=item["src_sig"]:
+        raise ValueError("索引已变化，已停止删除")
+    with winfiles.locked(item["src"],item["src_sig"],item["digest"],remove=True) as stream:
+        with db:
+            db.execute("INSERT INTO operation_events(op,state) VALUES(?, 'purging')",(op,))
+        winfiles.dispose(stream)
+    with db:
+        index.retire(db,row["last_task"],row,"missing")
+        executor.event(db,op,"purged")
+        db.execute("UPDATE review_settings SET revision=revision+1")
+
+
 def purge(db,folder,items):
-    from . import snapshots, executor
+    from . import snapshots
     snapshots.save(db,folder,"永久删除暂存图片前")
     errors = []
     for item in items:
         try:
-            row = db.execute("SELECT * FROM files WHERE version=?",(item["version"],)).fetchone()
-            with winfiles.locked(item["src"],item["src_sig"],item["digest"],remove=True) as stream:
-                with db:
-                    db.execute("INSERT INTO operation_events(op,state) VALUES(?, 'purging')",(item["id"],))
-                winfiles.dispose(stream)
-            with db:
-                index.retire(db,row["last_task"],row,"missing")
-                executor.event(db,item["id"],"purged")
-                db.execute("UPDATE review_settings SET revision=revision+1")
-        except OSError as exc:
+            delete_file(db,item["id"],item)
+        except (OSError,ValueError) as exc:
             errors.append(f"{item['src']} · {exc}")
             break
     return dict(message="已停止，请核对文件和记录" if errors else f"已永久删除 {len(items)} 张",errors=errors)

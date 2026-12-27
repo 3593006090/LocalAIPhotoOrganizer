@@ -6,6 +6,7 @@
 <body>
 <svg class="symbols" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
  <defs>
+  <path id="i-trash" d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
   <path id="i-index" d="M3 17V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm6-4h6m-3-3v6"/>
   <path id="i-scheme" d="M12 3 2 8l10 5 10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>
   <path id="i-spark" d="M10 4q1.4 8 8 9-6.6 1-8 9-1.4-8-8-9 6.6-1 8-9Zm9-2v6m-3-3h6"/>
@@ -55,6 +56,7 @@
 <nav id="filters" aria-label="筛选与工具">
  <div class="progress-title"><label for="reviewProgress">审核进度</label><span id="progressText"></span></div>
  <progress id="reviewProgress" value="0" max="1"></progress><div id="statuses"></div>
+ <button id="rejectSection" data-icon="trash">待删除<span class="count" id="rejectCount"></span></button>
  <label for="filterScheme">归档目录</label>
  <select id="filterScheme" aria-label="分类方案筛选"></select>
  <select id="filterFlag" aria-label="把握程度"><option value="">全部把握程度</option><option value="low">低把握</option><option value="conflict">冲突</option></select>
@@ -78,7 +80,7 @@
   <div class="push"></div>
   <button id="resetFilters">清除筛选</button>
   <button id="singleStart" disabled>逐张审核</button>
-  <button id="rejectList" class="write-action">待删除</button>
+  <button id="rejectList" data-icon="trash" class="write-action">待删除</button>
   <button id="immersiveStart" data-icon="focus" disabled class="primary" title="连续判断当前筛选中的待确认图片">沉浸选图</button>
  </div>
  <form id="find">
@@ -100,7 +102,7 @@
  </div>
  <p id="guidance"></p>
  <button id="groupConfirm" hidden>跨页确认整组</button><datalist id="existingLabels"></datalist><section id="grid"></section><div id="empty" hidden></div>
-<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="accept">确认勾选项</option><option value="target">改选目标并确认</option><option value="skip">跳过</option><option value="reopen">重新审核 / 待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="markSelected">标记待删除</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
+<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="accept">确认勾选项</option><option value="target">改选目标并确认</option><option value="skip">跳过</option><option value="reopen">重新审核 / 待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="markSelected" data-icon="trash" title="加入待删除分区，不移动文件">标记待删除 · Del</button><button id="trash" title="移动到整理目标下的待删除文件夹，可恢复原位">直接暂存</button><button id="clear">取消选择</button></div>
 </main><aside id="detail" aria-label="图片详情"></aside></div>
 <template id="singleTemplate">
  <dialog id="single" aria-label="逐张审核">

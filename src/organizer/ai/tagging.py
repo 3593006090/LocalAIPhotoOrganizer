@@ -94,8 +94,29 @@ def options(db):
     return groups
 
 
+def use_tag_names(names,conditions):
+    return bool(conditions and set(names).intersection(("截图","屏幕截图","手机截图","截屏","照片","相机照片")))
+
+
 def question(names, conditions=None):
     labels=json.dumps(names,ensure_ascii=False).replace("<",r"\u003c")
+    if use_tag_names(names,conditions):
+        def quote(value):
+            return json.dumps(value,ensure_ascii=False).replace("<",r"\u003c")
+        lines=[]
+        for name in names:
+            hint,exclude=conditions[name]
+            line=quote(name)
+            if hint:
+                line+=" 识别说明 "+quote(hint)
+            if exclude:
+                line+=" 排除 "+quote(exclude)
+            lines.append(line)
+        # Small models sometimes echo whole numbered rows. Use names for these schemes.
+        language="in Chinese" if all(any("\u4e00"<=c<="\u9fff" for c in n) for n in names) else "exactly as listed"
+        return ("Classify the whole image. A screenshot has visible UI such as toolbars, settings or buttons. A plain photograph has no UI. Do not transcribe. Candidate tags:\n"
+                +"\n".join(lines)
+                +f"\nReturn only a JSON array of matching tag names {language}. If none match, return [].")
     if conditions:
         rows = [[i,n,*conditions[n]] for i,n in enumerate(names,1)]
         return ("请看图，禁止转录文字。逐项判断候选标签，排除条件符合则不选。"

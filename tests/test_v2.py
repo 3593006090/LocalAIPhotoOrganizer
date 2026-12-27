@@ -101,7 +101,12 @@ class Inference(Library):
         self.assertEqual(candidates.filename_hint("Screenshot_20261201.png"),"疑似屏幕截图")
         self.assertEqual(candidates.filename_hint("IMG_20261201_112201.jpg"),"疑似相机照片")
         self.assertEqual(candidates.filename_hint(".trashed-123-Screenshot_test.png"),"疑似屏幕截图、疑似回收站来源")
-        self.assertEqual(candidates.filename_hint("IMG_abcd.jpg"),"")
+        for name in ("MVIMG_20261201_120000.jpg","DSC_01234.jpg","IMG_0012.HEIC"):
+            self.assertEqual(candidates.filename_hint(name),"疑似相机照片")
+        self.assertEqual(candidates.filename_hint(".trashed-123-MVIMG_20261201_120000.jpg"),"疑似相机照片、疑似回收站来源")
+        self.assertEqual(candidates.filename_hint("mmqrcode12345.png"),"疑似二维码")
+        for name in ("IMG_abcd.jpg","image_1234567890123_456.jpg","IMG_20269999.jpg","mmexport12345.jpg"):
+            self.assertEqual(candidates.filename_hint(name),"")
 
     def test_run_model_override(self):
         args=dict(task=1,scheme=self.plan["id"],tagModel="qwen")
