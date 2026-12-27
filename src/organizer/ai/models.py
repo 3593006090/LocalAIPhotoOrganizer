@@ -90,6 +90,11 @@ class Models:
             self.torch.cuda.empty_cache()
 
     def load(self, vl, device):
+        self.loading_weights = True
+        self._load_weights(vl, device)
+        self.loading_weights = False
+
+    def _load_weights(self, vl, device):
         from transformers import AutoModel, AutoModelForImageTextToText, AutoProcessor
         if self.loaded == (vl,device) and self.model is not None:
             return

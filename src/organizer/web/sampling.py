@@ -4,6 +4,7 @@ from itertools import batched
 import json
 import ntpath
 import random
+import sqlite3
 from uuid import uuid4
 
 from .. import storage
@@ -69,8 +70,8 @@ def stratified(groups, count, rng):
 
 def draw(db, data):
     count, task = data.get("count"), data.get("task")
-    if type(count) is not int or not 1 <= count <= 3000:
-        raise ValueError("抽样数量请填写 1 至 3000 的整数")
+    if type(count) is not int or not 1 <= count <= 5000:
+        raise ValueError("抽样数量请填写 1 至 5000 的整数")
     if type(task) is not int or task < 0:
         raise ValueError("请选择索引范围")
     groups = defaultdict(list)
@@ -102,18 +103,55 @@ def vocabulary(data):
     return hints
 
 
+MODEL_NAMES = {"siglip": "SigLIP 2", "qwen": "Qwen3-VL 2B", "qwen4": "Qwen3-VL 4B"}
+
+
+def selected_model(data):
+    key = data.get("model", "siglip")
+    if not isinstance(key, str) or key not in MODEL_NAMES:
+        raise ValueError("请选择有效的抽样模型")
+    return key
+
+
+def classify_sample(model, key, images, hints):
+    try:
+        if key != "siglip":
+            chosen = model.predict_tags(images, tuple(hints))
+            return [[label for label in hints if label in chosen]]
+        answers = []
+        for scores, _ in model.predict(images):
+            rank = dict(zip(hints, scores[len(rules.PROMPTS):], strict=True))
+            best = max(rank, key=rank.get)
+            answers.append([best] if rank[best] >= -11 else [])
+        if len(answers) != len(images):
+            raise ValueError("抽样模型输出数量异常")
+        return answers
+    except Exception as exc:
+        if (isinstance(exc, MemoryError) or getattr(model, "loading_weights", False) is True
+                or str(exc).startswith("4B 模型可用显存不足") or "out of memory" in str(exc).lower()):
+            raise
+        if len(images) > 1:
+            return [classify_sample(model, key, [image], hints)[0] for image in images]
+        return [None]
+
+
 def analyze(db, sample, progress):
     if sample["revision"] != db.execute("SELECT revision FROM review_settings").fetchone()[0]:
         raise ValueError("图库已更新，请重新抽样")
-    progress("正在校验本地模型 · SigLIP 2")
-    model = models.Models(2048, cpu_threads=2)
+    key = selected_model(sample)
+    name = MODEL_NAMES[key]
+    progress(f"正在校验本地模型 · {name}")
+    model = models.Models(2048 if key == "siglip" else 6144, cpu_threads=2)
     try:
+        if key == "qwen4":
+            model.enable_large()
         hints = sample.get("hints",TYPES)
         model.extra_prompts = list(hints.values())
         items = sample["items"]
         labels = {}
-        for batch in batched(items, 8):
-            progress(f"正在分析样本 · {len(labels)} / {len(items)}")
+        counts = Counter()
+        for batch in batched(items, 8 if key == "siglip" else 1):
+            progress(f"{name} · 正在分析样本 · {len(labels)} / {len(items)}")
             images, versions = [], []
             for item in batch:
                 v = item["version"]
@@ -122,22 +160,25 @@ def analyze(db, sample, progress):
                     if row["status"] not in ("pending","confirmed") or row["sha256"] != item["sha256"]:
                         raise ValueError("样本已变化")
                     image, = frames.decode(row,frames.snapshot(row),first_only=True)
-                except (ValueError, OSError, RuntimeError, SyntaxError, EOFError):
+                except (MemoryError, sqlite3.Error):
+                    raise
+                except Exception:
                     labels[v] = None
                     continue
                 images.append(image)
                 versions.append(v)
             if images:
-                for v,(scores,_) in zip(versions,model.predict(images),strict=True):
-                    rank = dict(zip(hints,scores[len(rules.PROMPTS):],strict=True))
-                    best = max(rank,key=rank.get)
-                    labels[v] = best if rank[best] >= -11 else ""
+                answers = classify_sample(model, key, images, hints)
+                for v, matches in zip(versions, answers, strict=True):
+                    labels[v] = None if matches is None else "、".join(matches)
+                    if matches:
+                        counts.update(matches)
         progress(f"已分析样本 · {len(labels)} / {len(items)}")
-        counts = Counter(labels.values())
+        outcomes = Counter(labels.values())
         recommendations = [dict(name=name,hint=hints[name],count=n)
                            for name,n in counts.most_common() if name in hints]
-        return dict(labels=labels,recommendations=recommendations,failed=counts[None],
-                    uncertain=counts[""])
+        return dict(model=key,labels=labels,recommendations=recommendations,failed=outcomes[None],
+                    uncertain=outcomes[""])
     finally:
         model.release()
 
@@ -148,12 +189,14 @@ def run(state, sample):
             review.views(db)
             db.execute("PRAGMA query_only=ON")
             result = analyze(db,sample,state.progress)
-        message = "抽样分析已完成"
+        message = f"抽样分析已完成，跳过 {result['failed']} 张"
     except KeyboardInterrupt:
         message = "抽样分析已停止，可重新分析"
         result = dict(error=message)
-    except Exception:
-        message = "抽样分析失败，请核对本地模型和索引后重试"
+    except Exception as exc:
+        message = "抽样分析失败，请检查模型管理中的文件、显存和图片索引后重试"
+        if isinstance(exc, (RuntimeError, ValueError)) and str(exc).startswith(("4B ", "图库已更新")):
+            message = str(exc)
         result = dict(error=message)
     state.activity.publish(message,False)
     sample["result"] = result

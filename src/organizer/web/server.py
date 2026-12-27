@@ -382,7 +382,15 @@ class Handler(BaseHTTPRequestHandler):
             if sample["revision"]!=db.execute("SELECT revision FROM review_settings").fetchone()[0]:
                 raise ValueError("图库已更新，请重新抽样")
             self.context.search.discard()
+            key = sampling.selected_model(data)
+            if self.context.info:
+                from ..ai.management import inventory
+                missing = [m["name"] for m in inventory()
+                           if m["key"] in ("siglip", key) and not m["complete"]]
+                if missing:
+                    raise ValueError("请先在模型管理中下载 " + "、".join(missing))
             sample["hints"]=sampling.vocabulary(data)
+            sample["model"]=key
             sample.pop("result",None)
             return state.launch("抽样推荐","正在准备抽样分析",sampling.run,state,sample)
         if self.path.startswith("/schemes"):

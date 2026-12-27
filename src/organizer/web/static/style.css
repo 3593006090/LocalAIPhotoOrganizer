@@ -685,3 +685,6 @@ body:not(.tasks-only) #activity:has(.log-row:only-child) :is(#logLines,#follow,#
 .library-links .library-folder {background:transparent;color:var(--blue);padding-left:0;text-decoration:underline;text-underline-offset:3px}
 .library-links .library-ignore {background:#edf0f4;color:#515b6b}
 .library-links button:hover {background:#e0e8f5}
+
+.sample-model {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0 6px}
+.sample-model select {flex:1 1 180px;min-width:0;margin:0}

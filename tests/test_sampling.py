@@ -41,19 +41,19 @@ class Survey(test_v2.Library):
         super().setUp()
         self.upgrade()
 
-    def test_draw_three_thousand(self):
+    def test_draw_five_thousand(self):
         db=self.db
         with db:
-            db.executemany("INSERT INTO images(id) VALUES(?)",[(i,) for i in range(4,4001)])
+            db.executemany("INSERT INTO images(id) VALUES(?)",[(i,) for i in range(4,6001)])
             db.execute("""INSERT INTO versions(id,image,task,sha256)
                        SELECT id,id,1,printf('%064x',id) FROM images WHERE id>3""")
             db.execute("""INSERT INTO files(image,version,key,path,state,last_task,mtime_ns)
                        SELECT id,id,'sample'||id,'folder'||(id%10)||'/'||id,'online',1,1000000000
                        FROM images WHERE id>3""")
-        sample=sampling.draw(db,dict(task=1,count=3000))
-        self.assertEqual(sample["total"],4000)
-        self.assertEqual(len(sample["items"]),3000)
-        self.assertEqual(len({t["version"] for t in sample["items"]}),3000)
+        sample=sampling.draw(db,dict(task=1,count=5000))
+        self.assertEqual(sample["total"],6000)
+        self.assertEqual(len(sample["items"]),5000)
+        self.assertEqual(len({t["version"] for t in sample["items"]}),5000)
 
     def test_scope_and_visibility(self):
         with self.db:
@@ -62,9 +62,9 @@ class Survey(test_v2.Library):
             self.db.execute("INSERT INTO excluded_images SELECT image,key FROM files WHERE version=2")
         self.assertEqual([r["total"] for r in sampling.scopes(self.db)],[1,1])
         for task,expected in [(1,[1]),(2,[3]),(0,[1,3])]:
-            result=sampling.draw(self.db,dict(task=task,count=3000))
+            result=sampling.draw(self.db,dict(task=task,count=5000))
             self.assertCountEqual([r["version"] for r in result["items"]],expected)
-        for invalid in (0,3001,True,3.5,None):
+        for invalid in (0,5001,True,3.5,None):
             with self.assertRaises(ValueError):
                 sampling.draw(self.db,dict(task=0,count=invalid))
 
@@ -82,3 +82,56 @@ class Survey(test_v2.Library):
             self.db.execute("UPDATE review_settings SET revision=revision+1")
         with self.assertRaises(ValueError):
             sampling.analyze(self.db,sample,lambda _:None)
+
+    def test_sample_models(self):
+        sample=sampling.draw(self.db,dict(task=1,count=3))
+        sample["hints"]={"人物":"人物","合影":"多人合影"}
+        for key in ("qwen","qwen4"):
+            with patch.object(sampling.models,"Models") as factory:
+                model=factory.return_value
+                model.predict_tags.side_effect=[{"人物","合影"},{"人物"},set()]
+                result=sampling.analyze(self.db,dict(sample,model=key),lambda _:None)
+                self.assertEqual(model.enable_large.called,key=="qwen4")
+                self.assertEqual(result["model"],key)
+                self.assertEqual(result["uncertain"],1)
+                self.assertEqual([r["count"] for r in result["recommendations"]],[2,1])
+                model.release.assert_called_once()
+        with self.assertRaises(ValueError):
+            sampling.selected_model({"model":"unknown"})
+
+    def test_skip_unknown_and_continue(self):
+        sample=sampling.draw(self.db,dict(task=1,count=3))
+        sample.update(model="qwen",hints={"人物":"人物"})
+        with patch.object(sampling.models,"Models") as factory, patch.object(sampling.frames,"decode") as decode:
+            decode.side_effect=[KeyError("unknown format"),[object()],[object()]]
+            factory.return_value.predict_tags.side_effect=[RuntimeError("bad image"),{"人物"}]
+            result=sampling.analyze(self.db,sample,lambda _:None)
+            self.assertEqual(result["failed"],2)
+            self.assertEqual(result["labels"][sample["items"][2]["version"]],"人物")
+
+    def test_batch_retry_and_stop(self):
+        with patch.object(sampling.models,"Models") as factory:
+            model=factory.return_value
+            model.predict.side_effect=[ValueError(),KeyError(),[([0]*(len(sampling.rules.PROMPTS)+1),None)]]
+            self.assertEqual(sampling.classify_sample(model,"siglip",[1,2],{"a":"a"}),[None,["a"]])
+            model.predict_tags.side_effect=KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                sampling.classify_sample(model,"qwen",[1],{"a":"a"})
+
+    def test_two_b_survives_middle_failure(self):
+        sample=sampling.draw(self.db,dict(task=1,count=1))
+        sample.update(model="qwen",hints={"a":"a"},
+                      items=[dict(version=i,sha256="abc") for i in range(3000)])
+        def decode(row,*args,**kwargs):
+            if row["version"]==1500:
+                raise LookupError("unknown file type")
+            return [row["version"]]
+        with (patch.object(sampling.models,"Models") as factory,
+              patch.object(sampling.review,"item",lambda db,v:dict(version=v,status="pending",sha256="abc")),
+              patch.object(sampling.frames,"snapshot",lambda row:None),
+              patch.object(sampling.frames,"decode",decode)):
+            factory.return_value.predict_tags.return_value={"a"}
+            result=sampling.analyze(self.db,sample,lambda _:None)
+            self.assertEqual(result["failed"],1)
+            self.assertEqual(result["labels"][2999],"a")
+            self.assertEqual(result["recommendations"][0]["count"],2999)

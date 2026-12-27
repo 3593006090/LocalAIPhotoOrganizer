@@ -17,6 +17,12 @@ class Demo:
             scores[i%min(2,len(scores))]=-4
             yield [0]*len(sampling.rules.PROMPTS)+scores,None
 
+    def enable_large(self):
+        pass
+
+    def predict_tags(self,images,names):
+        return {names[0]}
+
     def release(self):
         pass
 
@@ -28,10 +34,10 @@ def run(page,server,folder,src,target):
     page.click("#plans")
     page.click(".sample-panel summary")
     page.select_option("#sampleScope","1")
-    page.fill("#sampleCount","3001")
+    page.fill("#sampleCount","5001")
     page.click("#sampleDraw")
-    expect(page.locator(".sample-panel")).to_contain_text("1 至 3000")
-    page.fill("#sampleCount","3000")
+    expect(page.locator(".sample-panel")).to_contain_text("1 至 5000")
+    page.fill("#sampleCount","5000")
     page.click("#sampleDraw")
     expect(page.locator(".sample-panel")).to_contain_text("抽取 24 张")
     page.fill("#sampleCount","13")
@@ -76,11 +82,17 @@ def run(page,server,folder,src,target):
         assert db.execute("SELECT count(*) FROM schemes").fetchone()[0]==2
     page.click(".sample-panel summary")
     page.click("#sampleDraw")
+    page.select_option("#sampleModel","qwen")
     page.check("#sampleOnlyCurrent")
     with page.expect_request("**/sample/analyze") as request:
         page.click("#sampleAnalyze")
     assert request.value.post_data_json["names"]==["人物合影"]
     assert request.value.post_data_json["onlyCurrent"]
+    assert request.value.post_data_json["model"]=="qwen"
+    expect(page.locator(".sample-actions")).to_contain_text("Qwen3-VL 2B ·")
+    page.select_option("#sampleModel","qwen4")
+    page.click("#sampleAnalyze")
+    expect(page.locator(".sample-actions")).to_contain_text("Qwen3-VL 4B ·")
     expect(page.locator(".sample-types label")).to_have_count(1)
     expect(page.locator('#vocabulary option[value="人物合影"]')).to_have_count(0)
     expect(page.locator("#filter option",has_text="人物合影")).to_have_count(0)
