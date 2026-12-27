@@ -30,10 +30,12 @@ def info(db, version):
                 run=r and r["run"], task=r and r["task"], stamp=r and r["stamp"])
 
 
-def scope(db, data):
+def scope(db, data, folder_path=None):
     from .queries import library
     filters = data.get("filter",{})
-    if data.get("group"):
+    if data.get("allFiltered") is True:
+        ids = library(db,dict(filters,board=True,reviewQueue=True))["ids"]
+    elif data.get("group"):
         if not filters.get("folder") or not filters["folder"].startswith("dir/"):
             raise ValueError("请先选定一个建议目录")
         ids = library(db,dict(filters,board=True,reviewQueue=True))["ids"]
@@ -43,7 +45,14 @@ def scope(db, data):
             raise ValueError("请重新勾选图片")
     drafts = {x["version"]: x for x in data.get("entries",[])}
     items, skipped, paths = [], Counter(), Counter()
+    marked=set()
+    if folder_path:
+        from ..organize import rejections
+        marked={r["version"] for r in rejections.marks(db,folder_path,{})["rows"] if r["valid"]}
     for v in ids:
+        if v in marked:
+            skipped["已标记待删除"]+=1
+            continue
         row = review.item(db,v)
         b = info(db,v)
         if b["state"]!="pending" or row["status"] not in ("pending","confirmed"):
@@ -120,7 +129,7 @@ def save(db,folder,data,continuing=False):
     if revision!=data["revision"]:
         raise ValueError("图库已更新，请刷新并重新核对范围")
     if data.get("preview") or data.get("digest"):
-        summary,entries=scope(db,data)
+        summary,entries=scope(db,data,folder)
         if data.get("preview"):
             return summary
         if data["digest"]!=summary["digest"]:

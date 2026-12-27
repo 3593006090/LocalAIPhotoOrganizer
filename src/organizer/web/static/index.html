@@ -78,6 +78,7 @@
   <div class="push"></div>
   <button id="resetFilters">清除筛选</button>
   <button id="singleStart" disabled>逐张审核</button>
+  <button id="rejectList" class="write-action">待删除</button>
   <button id="immersiveStart" data-icon="focus" disabled class="primary" title="连续判断当前筛选中的待确认图片">沉浸选图</button>
  </div>
  <form id="find">
@@ -86,10 +87,12 @@
    <input id="search" aria-label="搜索图库" maxlength="120" placeholder="搜索文件名" type="search">
    <button type="submit">搜索</button>
   </div>
+  <button id="resolution" type="button">分辨率</button>
   <button id="dates" data-icon="calendar" type="button">日期</button>
  </form>
  <p id="queryInfo" hidden></p>
  <div class="line toolbar"><button id="select">全选本页</button>
+  <button id="filteredBatch" class="write-action">全选筛选结果</button>
   <select id="order" aria-label="显示顺序"><option value="folder">按目录分组</option><option value="date">按入库顺序</option></select>
   <div class="push"></div>
   <select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select>
@@ -97,7 +100,7 @@
  </div>
  <p id="guidance"></p>
  <button id="groupConfirm" hidden>跨页确认整组</button><datalist id="existingLabels"></datalist><section id="grid"></section><div id="empty" hidden></div>
-<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="accept">确认勾选项</option><option value="target">改选目标并确认</option><option value="skip">跳过</option><option value="reopen">重新审核 / 待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
+<div id="bulk" hidden><b id="number"></b><select id="operation"><option value="accept">确认勾选项</option><option value="target">改选目标并确认</option><option value="skip">跳过</option><option value="reopen">重新审核 / 待确认</option><option value="add">添加标签</option><option value="remove">移除标签</option><option value="ignore">本次忽略</option><option value="exclude">永久排除</option><option value="restore">恢复显示</option></select><select id="value"></select><button class="primary" id="apply">应用</button><button id="markSelected">标记待删除</button><button id="trash">移至待删除</button><button id="clear">取消选择</button></div>
 </main><aside id="detail" aria-label="图片详情"></aside></div>
 <template id="singleTemplate">
  <dialog id="single" aria-label="逐张审核">

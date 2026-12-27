@@ -2,6 +2,8 @@
 let referenceName='';
 function updateSearchInfo(){
  const notes=[];
+ if(filter.pixels)notes.push(pixelText());
+ $('resolution').classList.toggle('primary',!!filter.pixels);
  if(filter.semantic)notes.push('中文找图 · '+filter.semantic);
  if(filter.similar)notes.push('相似图片 · '+referenceName);
  if(filter.semantic||filter.similar)notes.push('按相似度排序，仅包含已分析的图片。分数不代表概率。');

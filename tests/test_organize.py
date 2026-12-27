@@ -204,6 +204,38 @@ class Safety(unittest.TestCase):
         self.act("undo",batch=batch)
         self.assertEqual(len(list(self.src.iterdir())),101)
 
+    def test_immersive_marks_and_purge(self):
+        from organizer.organize import rejections
+        self.reopen(1)
+        mark=dict(action="mark",version=1,sha256=review.item(self.db,1)["sha256"])
+        rejections.marks(self.db,self.folder,mark)
+        self.assertTrue(rejections.marks(self.db,self.folder,{})["rows"][0]["valid"])
+        self.assertEqual(self.pic.read_bytes(),self.payload)
+        with self.assertRaises(ValueError):
+            self.preview("purge",operations=["invalid"])
+        self.act("trash",ids=[1],fromRejects=True)
+        item,=rejections.staged(self.db)
+        path=Path(item["path"])
+        token=self.preview("purge",operations=[item["id"]])
+        path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.commit(token)
+        self.assertEqual(path.read_bytes(),b"changed")
+
+    def test_purge_only_staged(self):
+        from organizer.organize import rejections
+        self.act("trash",ids=[1])
+        item,=rejections.staged(self.db)
+        path=Path(item["path"])
+        other=path.with_name("other.png")
+        other.write_bytes(self.payload)
+        self.act("purge",operations=[item["id"]])
+        self.assertFalse(path.exists())
+        self.assertEqual(other.read_bytes(),self.payload)
+        self.assertFalse(rejections.staged(self.db))
+        with self.assertRaises(ValueError):
+            self.preview("undo",id=item["id"])
+
     def test_trash_pending_collision_and_undo(self):
         from organizer.web import queries
         from organizer.ai import repository
@@ -390,9 +422,20 @@ class Safety(unittest.TestCase):
         Image.new("RGB",(30,20),"orange").save(other)
         scan.run(self.db,self.config,progress=lambda _:None)
         backup=snapshots.save(self.db,self.folder,"before-swap")
+        created=[p.stat().st_birthtime_ns for p in (self.pic,other)]
         holding=self.pic.rename(self.root/"temp.png")
         other.rename(self.pic)
         holding.rename(other)
+        # NTFS filename tunneling can give both renamed files their destination's
+        # birth time. This test requires two moves with unchanged file identities.
+        import ctypes, msvcrt
+        for path,born in zip((other,self.pic),created):
+            if path.stat().st_birthtime_ns!=born:
+                with path.open("r+b") as f:
+                    handle=ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno()))
+                    timestamp=ctypes.c_ulonglong(born//100+116444736000000000)
+                    if not ctypes.windll.kernel32.SetFileTime(handle,ctypes.byref(timestamp),None,None):
+                        raise ctypes.WinError()
         scan.run(self.db,self.config,progress=lambda _:None)
         self.choose("pending")
         self.act("restore",name=backup.name)

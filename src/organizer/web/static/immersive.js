@@ -10,7 +10,7 @@ function immersiveReview(dialog,catalog,commit){
  dialog.setAttribute('aria-label','沉浸选图');
  dialog.querySelector('.single-bar b').textContent='沉浸选图';
  $('singleAuto').parentElement.hidden=true;
- $('singleTrash').hidden=$('singleAll').hidden=true;
+ $('singleAll').hidden=true;
  $('singleSkip').textContent='跳过此图';
  $('singleSave').before($('singlePending'));
  $('singleSave').title='写入待保存的判定 · Ctrl + S';
@@ -38,6 +38,7 @@ function immersiveReview(dialog,catalog,commit){
   for(const name of value.selected)chips.append(el('b',name));
   if(!value.selected.length)chips.append(el('p','暂无建议，请改选标签'));
   panel.append(chips);
+  if(b.evidence.filenameHint)panel.append(el('small','文件名线索 · '+b.evidence.filenameHint));
   const target=[...b.labels,...value.add].find(t=>t.name===value.target);
   panel.append(el('p',queued==='skip'?'已跳过':target?'归档到 '+target.path:'尚未选择归档目标'));
   if(!queued&&(b.evidence.low||b.evidence.conflict))panel.append(el('p',b.evidence.conflict?'建议有冲突，请仔细核对':'AI 把握较低，请仔细核对','risk'));

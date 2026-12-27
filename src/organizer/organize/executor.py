@@ -99,6 +99,9 @@ def execute_one(db,op,item,action,stage,plan):
 
 def execute(db,folder,plan):
     action=plan["action"]
+    if action=="purge":
+        from . import rejections
+        return rejections.purge(db,folder,plan["items"])
     if action=="delete_backups":
         return snapshots.delete_backups(folder,plan["backups"])
     if action=="restore":

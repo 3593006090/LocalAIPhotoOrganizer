@@ -19,7 +19,7 @@ from .project_manager import ProjectManager
 
 STATIC=Path(__file__).with_name("static")
 READ_ROUTES={"/list","/thumb","/detail","/feedback","/reports","/report","/config","/project/info","/project/unavailable"}
-ACTION_LABELS={"trash":"移至待删除","backup":"备份索引","delete_backups":"删除备份","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
+ACTION_LABELS={"purge":"永久删除已暂存图片","trash":"移至待删除","backup":"备份索引","delete_backups":"删除备份","restore":"恢复索引","copy":"复制已确认的图片","undo_batch":"撤销本批",
                "move":"创建并校验移动副本","finish":"完成移动","undo_copy":"撤销复制",
                "undo_move":"撤销移动","recheck":"核对中断记录"}
 ASSETS={"/projects.js":("projects.js","text/javascript"),"/catalog.js":("catalog.js","text/javascript"),"/board.js":("board.js","text/javascript"),"/schemes.js":("schemes.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
@@ -296,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200,reader.read(data))
             if self.path=="/thumb":
                 result=self.context.previews.get(int(data["version"]),data.get("sha256"),
-                                                large=data.get("large") is True)
+                                                large=data.get("large") is True,staged=data.get("staged") is True)
                 return self.send(200,result,"image/jpeg")
             return self.send(200,self.read_only(jobs_state,data))
         if jobs_state.status["busy"]:
@@ -328,6 +328,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.route(db,data,state)
 
     def route(self,db,data,state):
+        if self.path=="/rejections":
+            from ..organize import rejections
+            if data.get("action")=="staged":
+                return dict(rows=rejections.staged(db))
+            return rejections.marks(db,state.folder,data)
         if self.path=="/board":
             from . import board
             continuing=self.context.review_session==(data.get("session"),data.get("revision"))
@@ -495,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.context.authorizations.preview(db,state.folder,data,state.protected)
         if self.path=="/organize/confirm":
             plan=self.context.authorizations.consume(db,state.folder,data["token"],state.protected)
+            if plan["action"]=="purge" and data.get("confirm")!="永久删除":
+                raise ValueError("需要明确确认永久删除")
             label=ACTION_LABELS[plan["action"]]
             state.activity.note("文件整理",f"正在{label}")
             manager = self.server.projects

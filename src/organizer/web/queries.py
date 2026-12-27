@@ -58,6 +58,17 @@ def library(db,data,stats=None,matches=None,features=None):
         table="effective_tags" if group else "base_tags"
         conditions.append("version IN (SELECT version FROM "+table+" WHERE tag=?)")
         args.append(tag)
+    pixels = data.get("pixels")
+    if pixels:
+        if not isinstance(pixels,dict):
+            raise ValueError("分辨率条件无效")
+        edge = {"long":"max(width,height)","short":"min(width,height)"}.get(pixels.get("edge"))
+        op = {"lt":"<","ge":">=","gt":">","le":"<="}.get(pixels.get("op"))
+        value = pixels.get("value")
+        if not edge or not op or type(value) is not int or not 1 <= value <= 1000000:
+            raise ValueError("请选择有效的边长和像素数")
+        conditions.append(f"version IN (SELECT id FROM versions WHERE width>0 AND height>0 AND {edge}{op}?)")
+        args.append(value)
     dates.conditions(db,data,conditions,args)
     board=data.get("board")
     if board:
@@ -102,7 +113,7 @@ def library(db,data,stats=None,matches=None,features=None):
                 matches.clear()
                 matches[key]=ranked
         total=len(ranked)
-    elif not board and not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
+    elif not pixels and not board and not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
         if data.get("category"):
             total=counts.get(data["category"],0)
         elif status=="hidden":
@@ -134,7 +145,7 @@ def library(db,data,stats=None,matches=None,features=None):
                     autoNext=bool(config.get("reviewAutoNext",True)))
     page=min(max(int(data.get("page",0)),0),max(0,(total-1)//size))
     offset=page*size
-    columns="""SELECT version,sha256,name,category,status,capture_time,ctime_ns,mtime_ns,
+    columns="""SELECT version,sha256,name,width,height,category,status,capture_time,ctime_ns,mtime_ns,
         status='pending' AND coalesce((SELECT action FROM reviews WHERE version=?1
         AND action IN ('reject','confirm','class','pending') ORDER BY id DESC LIMIT 1)='reject',0) rejected"""
     if not total:
@@ -209,7 +220,7 @@ def detail(db,version):
     return obj
 
 
-def preview_source(db,version):
+def preview_source(db,version,*,staged=False):
     row=db.execute(f"""SELECT f.*,v.format,v.preview,x.image AS excluded,{IN_TRASH} AS trashed
         FROM versions v JOIN files f ON f.image=v.image AND f.version=v.id
         LEFT JOIN excluded_images x ON x.image=f.image
@@ -218,7 +229,7 @@ def preview_source(db,version):
         raise ValueError("图片版本已变化，请刷新")
     if row["excluded"] is not None:
         raise ValueError("已排除，恢复后可预览")
-    if row["trashed"]:
+    if bool(row["trashed"])!=staged:
         raise ValueError("图片已移至待删除，请刷新图库")
     return dict(row)
 

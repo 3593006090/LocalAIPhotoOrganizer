@@ -298,14 +298,15 @@ async function refresh(){
   card.dataset.id=id;card.tabIndex=0;box.type='checkbox';box.setAttribute('aria-label','选择 '+row.name);
   box.onclick=e=>e.stopPropagation();
   box.onchange=()=>{if(loadingPage||state!==r)return;if(box.checked)selected.add(id);else selected.delete(id);bulk()};
-  card.onclick=()=>{pane('detail');show(id)};
+  card.onclick=e=>{if(consumeDrag(e))return;pane('detail');show(id)};
   card.onkeydown=e=>{if(e.key==='Enter'&&e.target===card)card.click()};
   const caption=el('p',row.name);
-  caption.title=row.name;
+  const dimensions=row.width&&row.height?row.width+' × '+row.height:'尺寸未知';
+  caption.title=row.name+' · '+dimensions;
   const meta=el('small',(row.folder?row.folder+' · ':'')+phases[row.phase]+(row.conflict?' · 冲突':row.low?' · 低把握':''),'phase');
   meta.title=meta.textContent;
   meta.dataset.state=row.conflict||row.low?'warning':row.phase;
-  card.append(row.status==='excluded'?el('div','已排除','excluded'):photo(id,id===focus),box,caption,meta);cards.append(card);
+  card.append(row.status==='excluded'?el('div','已排除','excluded'):photo(id,id===focus),box,caption,meta,el('small',dimensions,'pixel-size'));cards.append(card);
   if(row.score!=null)card.append(el('small','相似度 '+row.score.toFixed(3),'match'));
   if(filter.fromDate||filter.toDate)card.append(el('small',row.day+' · '+row.dateSource));
  }
@@ -325,7 +326,7 @@ async function refresh(){
 function clearFilters(){
  clearTimeout(searchTimer);
  pane('gallery');
- Object.assign(filter,{folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
+ Object.assign(filter,{pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}

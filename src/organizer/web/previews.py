@@ -19,10 +19,10 @@ class Previews:
         self.cache=OrderedDict()
         self.cached_bytes=0
 
-    def get(self,version,expected=None,*,large=False):
+    def get(self,version,expected=None,*,large=False,staged=False):
         with self.slots:
             with storage.reader(self.folder) as db:
-                row=queries.preview_source(db,version)
+                row=queries.preview_source(db,version,staged=staged)
             if expected is not None and row["sha256"]!=expected:
                 raise ValueError("图片内容已变更，请刷新图库")
             payload=frames.snapshot(row)

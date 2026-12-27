@@ -26,7 +26,7 @@ def run(page, server, folder, src, target):
     expect(size).to_have_value("20")
     expect(tags).to_contain_text("人物")
     expect(tags).to_contain_text("风景")
-    expect(page.locator("#singleTrash")).to_be_hidden()
+    expect(page.locator("#singleTrash")).to_be_visible()
     for width,height in ((360,760),(960,540),(1280,800)):
         page.set_viewport_size(dict(width=width,height=height))
         assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth&&d.scrollHeight<=d.clientHeight"),width
@@ -57,6 +57,11 @@ def run(page, server, folder, src, target):
     press("ArrowRight")
     expect(count).to_have_text("4 / 24")
     press("Delete")
+    expect(count).to_have_text("5 / 24")
+    press("ArrowLeft")
+    expect(page.locator("#singleTrash")).to_contain_text("取消待删除")
+    press("Delete")
+    expect(page.locator("#singleTrash")).to_contain_text("标记待删除")
     expect(pending).to_contain_text("3 / 20")
     held=[]
     page.route("**/board",lambda route:held.append(route),times=1)
@@ -123,5 +128,79 @@ def run(page, server, folder, src, target):
     print("Edge immersive review OK")
 
 
+def deletion(page,server,folder,src,target):
+    page.goto(server.origin+"/#"+server.token)
+    page.click("#immersiveStart")
+    expect(page.locator("#singleCount")).to_have_text("1 / 24")
+    page.keyboard.press("Delete")
+    expect(page.locator("#singleCount")).to_have_text("2 / 24")
+    page.keyboard.press("Escape")
+    expect(page.locator("#single")).to_have_count(0)
+    assert len(list(src.glob("*.jpg")))==24
+    page.reload()
+    page.click("#rejectList")
+    expect(page.locator(".reject-grid img[src]")).to_have_count(1)
+    page.locator(".reject-grid input").check()
+    page.locator("#body").get_by_text("移至待删除",exact=True).click()
+    page.once("dialog",lambda d:d.accept())
+    page.get_by_text("确认执行",exact=True).click()
+    expect(page.locator(".reject-grid img[src]")).to_have_count(1)
+    assert len(list(src.glob("*.jpg")))==23
+    page.locator(".reject-grid input").check()
+    page.get_by_text("预览永久删除",exact=True).click()
+    page.once("dialog",lambda d:d.dismiss())
+    page.get_by_text("确认执行",exact=True).click()
+    assert len(list(target.rglob("*.jpg")))==1
+    page.once("dialog",lambda d:d.accept("永久删除"))
+    page.get_by_text("确认执行",exact=True).click()
+    expect(page.locator("#body")).to_contain_text("已永久删除 1 张")
+    assert len(list(src.glob("*.jpg")))==23 and not list(target.rglob("*.jpg"))
+    print("Edge delete queue OK")
+
+
+def check_widths(page,selector):
+    original=page.viewport_size
+    for w in (360,960,1280,2552):
+        page.set_viewport_size(dict(width=w,height=800))
+        assert page.locator(selector).evaluate("n=>n.scrollWidth<=n.clientWidth+1"), (selector,w)
+    page.set_viewport_size(original)
+
+
+def filters(page,server,folder,src,target):
+    page.goto(server.origin+"/#"+server.token)
+    cards=page.locator("#grid .card")
+    a,b=[cards.nth(i).bounding_box() for i in range(2)]
+    page.mouse.move(a["x"]+50,a["y"]+55)
+    page.mouse.down()
+    page.mouse.move(b["x"]+50,b["y"]+55,steps=12)
+    page.mouse.up()
+    expect(page.locator("#grid .card.picked")).to_have_count(2)
+    page.click("#clear")
+    check_widths(page,"#gallery")
+    page.click("#resolution")
+    check_widths(page,"#modal")
+    page.get_by_label("像素数").fill("2000")
+    page.get_by_text("应用筛选",exact=True).click()
+    expect(page.locator("#queryInfo")).to_contain_text("2000")
+    page.click("#filteredBatch")
+    expect(page.locator("#body")).to_contain_text("全部 24 张")
+    page.once("dialog",lambda d:d.accept())
+    page.locator("#body").get_by_text("标记待删除",exact=True).click()
+    expect(page.locator(".reject-grid article")).to_have_count(24)
+    check_widths(page,"#modal")
+    page.get_by_text("全选本页",exact=True).last.click()
+    page.get_by_text("取消标记",exact=True).click()
+    expect(page.locator("#body")).to_contain_text("暂无标记")
+    page.click("#close")
+    page.click("#filteredBatch")
+    page.once("dialog",lambda d:d.accept())
+    page.locator("#body").get_by_text("批量确认",exact=True).click()
+    expect(page.locator("#progressText")).to_contain_text("23 / 24")
+    assert len(list(src.glob("*.jpg")))==24
+    print("Edge resolution and cross-page review OK")
+
+
 if __name__=="__main__":
+    check(filters)
+    check(deletion)
     check(run)

@@ -16,6 +16,8 @@ async function startSingle(immersive){
   $('singleProject').onclick=showProjects;
  }
  const picture=$('singlePicture'),auto=$('singleAuto'),size=$('singleBatch');
+ const rejects=new Set();
+ let marking=false;
  const local=new Map();
  const quick=immersive?immersiveReview(dialog,origin.tags,entry=>{
   local.set(entry.version,entry);
@@ -26,7 +28,7 @@ async function startSingle(immersive){
  let generation=0,limit=10,sessionKey=null,flight=null,problem='',closing=false;
  let preferences=null,previewOpen=false;
  function unsaved(e){if(!acceptedDrafts&&!projectChanged&&(pending.size||flight)){e.preventDefault();e.returnValue=true}}
- singleDraft=()=>flight||preferences?'正在保存或处理操作':
+ singleDraft=()=>marking||flight||preferences?'正在保存或处理操作':
   pending.size?'逐张审核批次或待删除队列':quick?.correcting?'沉浸选图正在改选':'';
  window.addEventListener('beforeunload',unsaved);
  function message(text,error=false){
@@ -34,17 +36,18 @@ async function startSingle(immersive){
   $('singleMessage').classList.toggle('error',error);
  }
  function controls(){
-  const locked=closing||!current||writing.has(current.version)||moved.has(current.version);
-  $('singleClose').disabled=closing;
-  $('singlePrev').disabled=closing||index<=0;
-  $('singleNext').disabled=closing||index<0||index>=ids.length-1;
+  const locked=marking||closing||!current||writing.has(current.version)||moved.has(current.version);
+  $('singleClose').disabled=closing||marking;
+  $('singlePrev').disabled=closing||marking||index<=0;
+  $('singleNext').disabled=closing||marking||index<0||index>=ids.length-1;
   auto.disabled=size.disabled=closing||!!preferences||!ids.length;
   $('singleSave').disabled=closing||!!flight||!pending.size;
   $('singleSave').textContent=flight?'保存中…':'立即保存';
   $('singleDiscard').hidden=!problem||!pending.size||!!flight;
   $('singleTrash').disabled=locked;
-  const marked=pending.get(current?.version)?.trash;
-  $('singleTrash').lastChild.textContent=marked?' 取消待删除':' 移至待删除';
+  const marked=quick?rejects.has(current?.version):pending.get(current?.version)?.trash;
+  if(quick)$('singleTrash').disabled=locked||quick.correcting||current.board.state!=='pending'||!!pending.get(current.version)?.action;
+  $('singleTrash').lastChild.textContent=marked?' 取消待删除':quick?' 标记待删除':' 移至待删除';
   const disabled=locked||marked||current.board.state!=='pending';
   $('singleAll').disabled=$('singleYes').disabled=$('singleNo').disabled=$('singleSkip').disabled=disabled;
   $('singleEditor').inert=!!disabled;
@@ -55,6 +58,7 @@ async function startSingle(immersive){
   }
   const counter=$('singlePending');
   counter.textContent=(problem?problem+' · ':'')+(flight?'保存中 · ':'')+'待保存 '+pending.size+' / '+limit+' 张';
+  if(quick&&rejects.size)counter.textContent+=' · 待删除 '+rejects.size+' 张';
   counter.classList.toggle('error',!!problem);
  }
  function renderTags(){
@@ -63,7 +67,7 @@ async function startSingle(immersive){
   const value=local.get(id)||structuredClone((!quick&&drafts.get(id))||initial(row));
   local.set(id,value);
   if(quick){
-   $('singleStatus').textContent=row.width+' × '+row.height;
+   $('singleStatus').textContent=rejects.has(id)?'已标记待删除 · Delete 取消':row.width+' × '+row.height;
    quick.render(row,value,pending.get(id)?.action,index,ids.length);
    controls();
    return;
@@ -132,7 +136,7 @@ async function startSingle(immersive){
   picture.replaceChildren(item.img);
   $('singleName').textContent=current.name;
   renderTags();
-  message(note||(quick?'空格确认 · Q 改选':'E / P 确认目标 · Q 否认所选建议 · Delete 暂存待删除'));
+  message(note||(quick?'空格确认 · Q 改选 · Delete 标记待删除':'E / P 确认目标 · Q 否认所选建议 · Delete 暂存待删除'));
   for(const next of ids.slice(index+1,index+3))prepare(next);
  }
  function confirmMoves(plan){
@@ -260,7 +264,20 @@ async function startSingle(immersive){
  $('singleSkip').onclick=()=>{
   if(current&&!$('singleSkip').disabled)update(current,{...initial(current),action:'skip'},true,'已跳过');
  };
+ async function markRejected(){
+  if(marking||!current||$('singleTrash').disabled)return;
+  const {version,sha256}=current,remove=rejects.has(version);
+  marking=true;controls();
+  try{
+   await api('rejections',remove?{action:'remove',items:[{version,sha256}]}:{action:'mark',version,sha256});
+   if(remove)rejects.delete(version);else rejects.add(version);
+   if(!remove&&index+1<ids.length)await display(index+1,'已标记，退出后在「待删除」中核对');
+   else{renderTags();message(remove?'已取消待删除':'已标记最后一张，按 Esc 退出后核对')}
+  }catch(error){message(error.message,true)}
+  finally{marking=false;controls()}
+ }
  function trash(){
+  if(quick)return markRejected();
   if(!current||closing||writing.has(current.version))return;
   const {version,sha256}=current;
   const entry=pending.get(version)||{version,sha256,votes:{}};
@@ -299,7 +316,7 @@ async function startSingle(immersive){
   }
  };
  async function finish(){
-  if(closing||previewOpen)return;
+  if(closing||previewOpen||marking)return;
   closing=true;controls();
   if(preferences)await preferences;
   while(pending.size||flight){
@@ -340,7 +357,7 @@ async function startSingle(immersive){
     if(!e.repeat&&!closing&&current&&quick.key(e))e.preventDefault();
     return;
    }
-   if(key==='delete')return;
+   if(marking)return;
    if([' ','e','p','q'].includes(key)){
     e.preventDefault();
     if(!e.repeat&&!closing&&current)$(key==='q'?'singleNo':'singleYes').click();
@@ -381,6 +398,11 @@ async function startSingle(immersive){
   if(!dialog.open)return;
   if(queue.revision!==revision||(!quick&&!queue.ids.includes(first)))throw Error('图库已变化，请退出并刷新');
   if(!queue.ids.length)throw Error('当前筛选范围内没有待确认图片');
+  if(quick){
+   const list=await api('rejections');
+   if(!dialog.open)return;
+   for(const row of list.rows)if(row.valid)rejects.add(row.version);
+  }
   ids=queue.ids;
   quick?.setRoles(queue.roleTags);
   auto.checked=savedAuto=quick?true:queue.autoNext;

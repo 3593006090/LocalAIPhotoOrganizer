@@ -216,6 +216,11 @@ def build(db,folder,data,protected=None):
             projects.validate_scope(folder, config, protected(exclude=folder))
         if data.get("revision",plan["revision"])!=plan["revision"]:
             raise ValueError("图库已变化，请刷新后重新选择")
+        if action=="trash" and data.get("fromRejects"):
+            from . import rejections
+            valid={r["version"] for r in rejections.marks(db,folder,{})["rows"] if r["valid"]}
+            if not set(data["ids"])<=valid:
+                raise ValueError("待删除标记已变化，请重新选择")
         plan.update(forward(db,folder,data,action))
     elif action in ("finish","undo") and "batch" in data:
         batch=data["batch"]
@@ -236,6 +241,9 @@ def build(db,folder,data,protected=None):
     elif action in ("finish","undo","recheck"):
         plan["action"],item=reverse(db,action,data["id"])
         plan["items"]=[item]
+    elif action=="purge":
+        from . import rejections
+        plan["items"]=rejections.purge_items(db,folder,data.get("operations"))
     elif action=="delete_backups":
         info=projects.project_info(db)
         plan.update(backups=snapshots.deletion_plan(folder,data.get("names"),data.get("all",False),info and info["id"]))

@@ -1,5 +1,6 @@
 """Frozen, independent multi-label decisions for versioned schemes."""
 import json
+import re
 from hashlib import sha256
 from statistics import mean
 
@@ -13,6 +14,19 @@ def parts(text):
     return [text[i:i+14] for i in range(0,len(text),14)]
 
 
+def filename_hint(name):
+    """Only fixed, local hints. Never insert arbitrary filename text into prompts."""
+    text = (name or "").casefold()
+    hints = []
+    if re.search(r"screen[ _-]?shot|屏幕截图|截屏|截图", text):
+        hints.append("疑似屏幕截图")
+    elif re.match(r"^(img|pxl|dsc)[_ -]?(?:19|20)\d{2}[-_]?\d{2}[-_]?\d{2}", text):
+        hints.append("疑似相机照片")
+    if re.search(r"(?:^|[._ -])(?:trash(?:ed)?|recycle(?:d)?)(?:[._ -]|$)|回收站", text):
+        hints.append("疑似回收站来源")
+    return "、".join(hints)
+
+
 class Candidates:
     def __init__(self, scheme):
         self.model = scheme["model"]
@@ -20,7 +34,7 @@ class Candidates:
         self.names = [t["name"] for t in self.labels]
         self.custom = self.labels
         self.conditions = {t["name"]: [t.get("hint", ""), t.get("exclude", "")] for t in self.labels}
-        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-3"
+        self.pipeline = ENCODER+"+"+(download.LARGE if self.model=="qwen4" else VLM)+"/labels-4"
         self.key = sha256(schemes.dump([self.pipeline, self.model, self.conditions,
                                        [t["id"] for t in self.labels]]).encode()).hexdigest()
 
@@ -40,6 +54,9 @@ class Candidates:
         # Keep sensor, animation and Furry evidence. Multiple compatible labels
         # do not in themselves justify a second opinion.
         ev["reasons"] = [r for r in ev["reasons"] if "主类" not in r]
+        clue = filename_hint(row["name"] if "name" in row.keys() else "")
+        if clue:
+            ev["filenameHint"] = clue
         ev.update(tagKey=self.key, tagModel=self.model, votes={}, scheme=True)
         if self.model != "siglip":
             ev["needsTags"] = True
@@ -51,6 +68,9 @@ class Candidates:
                 positive = [x+.35 for x in positive]
             if name == "截图" and ev["aspect"] >= 1.75:
                 positive = [x+.1 for x in positive]
+            if (("屏幕截图" in clue and name.casefold() in ("截图","屏幕截图","手机截图","截屏","screenshot"))
+                    or ("相机照片" in clue and name.casefold() in ("照片","相机照片","手机摄影","摄影","photo"))):
+                positive = [x+.25 for x in positive]
             start=end+len(parts(negative))
             veto = [max(s[end:start]) for s in scores] if negative else []
             ok = min(positive) >= -8.5 and all(x > y for x,y in zip(positive, veto))
@@ -91,7 +111,7 @@ def result(ev, second):
         reasons = reasons + ["兽人判断冲突"]
     matches = [n for n,v in votes.items() if v["yes"]]
     extras = [n for n,v in builtin.items() if v[0]=="Y" and n not in votes]
-    return dict(matches=matches, extras=extras, low=bool(reasons or ev["disputed"]),
+    return dict(filenameHint=ev.get("filenameHint",""),matches=matches, extras=extras, low=bool(reasons or ev["disputed"]),
                 conflict=bool(ev["disputed"] or any("冲突" in r for r in reasons)),
                 votes=votes, reasons=reasons, builtin=builtin, second=second,
                 model=ev["tagModel"], description="可能包含"+"、".join(matches+extras)

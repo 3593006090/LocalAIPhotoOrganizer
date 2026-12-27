@@ -67,7 +67,16 @@ def batch_status(stage,count,total,started):
 
 def first_pass(db, task, retry, run, model, size, progress, total, workers,selection,force):
     source=repo.images(db,task,retry,cached=not force,tag_key=selection.key,scope_run=getattr(selection,"run",None))
-    items=((row,None if force else row["cached_evidence"] or row["old_evidence"]) for row in source)
+    from . import candidates
+    def cached(row):
+        if force:
+            return None
+        prev = row["cached_evidence"] or row["old_evidence"]
+        if prev and isinstance(selection,candidates.Candidates):
+            if json.loads(prev).get("filenameHint","") != candidates.filename_hint(row["name"]):
+                return None
+        return prev
+    items=((row,cached(row)) for row in source)
     count=0
     started=monotonic()
     with closing(prefetch.batches(items,size,workers)) as groups:
@@ -152,7 +161,7 @@ def review_batch(db,run,model,batch,selection,window):
     if len(still)<len(batch):
         reasons.add("动图独立处理")
     if window.limit>1 and (window.cooldown or not getattr(model,"group_disabled",False)):
-        tags=[i for i in still if batch[i][2].get("needsTags")]
+        tags=[i for i in still if batch[i][2].get("needsTags") and not batch[i][2].get("filenameHint")]
         choices=window.collect(tags,lambda part:model.predict_tag_batch(
             [batch[i][1] for i in part],selection.names),reasons)
         if callable(getattr(model,"predict_group",None)):
@@ -165,7 +174,14 @@ def review_batch(db,run,model,batch,selection,window):
             if evidence["reasons"]:
                 second=grouped[i] if i in grouped else model.predict(images,vl="boundary" if boundary else True)
             if evidence.get("needsTags"):
-                chosen=choices[i] if i in choices else model.predict_tags(images,selection.names)
+                if evidence.get("filenameHint"):
+                    model.filename_hint = evidence["filenameHint"]
+                    try:
+                        chosen=model.predict_tags(images,selection.names)
+                    finally:
+                        model.filename_hint = ""
+                else:
+                    chosen=choices[i] if i in choices else model.predict_tags(images,selection.names)
                 selection.refine(evidence,chosen)
         except Exception as exc:
             failure(db,run,row,exc,"review" if isinstance(exc,ValueError) and not evidence.get("scheme") else "failed")

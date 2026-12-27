@@ -97,6 +97,12 @@ class Inference(Library):
         entry = schemes.change(self.db, preset())
         self.plan = schemes.freeze(self.db,entry["id"])
 
+    def test_filename_evidence(self):
+        self.assertEqual(candidates.filename_hint("Screenshot_20261201.png"),"疑似屏幕截图")
+        self.assertEqual(candidates.filename_hint("IMG_20261201_112201.jpg"),"疑似相机照片")
+        self.assertEqual(candidates.filename_hint(".trashed-123-Screenshot_test.png"),"疑似屏幕截图、疑似回收站来源")
+        self.assertEqual(candidates.filename_hint("IMG_abcd.jpg"),"")
+
     def test_run_model_override(self):
         args=dict(task=1,scheme=self.plan["id"],tagModel="qwen")
         preview=jobs.preview_ai(self.db,args)
@@ -238,6 +244,31 @@ class Confirm(Prepared):
 
 class CrossPage(Prepared):
     count=103
+
+    def test_pixels_and_cross_page_mark(self):
+        from organizer.web.queries import library
+        from organizer.organize import rejections
+        with self.db:
+            self.db.execute("UPDATE versions SET width=100,height=100")
+            self.db.execute("UPDATE versions SET width=3000,height=4000 WHERE id=1")
+            self.db.execute("UPDATE versions SET width=4000,height=3000 WHERE id=2")
+            self.db.execute("UPDATE versions SET width=NULL WHERE id=3")
+        f=dict(board=True,pageSize=10,pixels=dict(edge="long",op="lt",value=101))
+        result=library(self.db,f)
+        self.assertEqual(result["total"],100)
+        self.assertEqual(result["items"][0]["width"],100)
+        data=dict(action="batch",filter=f,all=True,revision=result["revision"])
+        preview=rejections.marks(self.db,self.folder,dict(data,preview=True))
+        self.assertEqual(preview["count"],100)
+        rejections.marks(self.db,self.folder,dict(data,digest=preview["digest"]))
+        self.assertEqual(self.save(allFiltered=True,filter=f,preview=True)["count"],0)
+        f["pixels"].update(op="ge",value=4000)
+        self.assertEqual(library(self.db,f)["total"],2)
+        self.assertEqual(self.save(allFiltered=True,filter=f,preview=True)["count"],2)
+        f["pixels"].update(edge="short")
+        self.assertEqual(library(self.db,f)["total"],0)
+        with self.assertRaises(ValueError):
+            rejections.marks(self.db,self.folder,dict(data,digest=preview["digest"]))
 
     def test_cross(self):
         db=self.db

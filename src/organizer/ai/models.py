@@ -207,6 +207,8 @@ class Models:
                 return parse_batch(texts,lambda text:tagging.parse_selection(text,names,numbered))
             if isinstance(vl,tuple):
                 prompt=tagging.question(vl,getattr(self,"conditions",None))
+                if getattr(self,"filename_hint",""):
+                    prompt+="\n文件名弱线索："+self.filename_hint+"。以画面为准，不要只凭来源打标签，回收站来源不代表内容应删除。"
                 for attempt in range(2):
                     text,=self.generate([(frames,False)],device,prompt,limit=192)
                     try:
