@@ -320,6 +320,43 @@ class Move(Prepared):
         result=self.auth.preview(self.db,self.folder,dict(action=action,**opts))
         return executor.execute(self.db,self.folder,self.auth.consume(self.db,self.folder,result["token"]))
 
+    def publish_failure(self):
+        with self.db:
+            self.db.execute("INSERT INTO ai_runs VALUES(2,1,?,'done',NULL,NULL)",(schemes.dump(dict(scheme=self.plan)),))
+            schemes.publish(self.db,2,3,self.plan,dict(matches=[],error="识别失败"))
+        return Path(review.item(self.db,3)["path"])
+
+    def test_failed_archive(self):
+        src=self.publish_failure()
+        dst=self.out/"识别失败"/src.name
+        original=src.read_bytes()
+        result=self.run_plan("move",filter=dict(board=True),total=3)
+        self.assertEqual(dst.read_bytes(),original)
+        self.assertTrue(src.exists())
+        self.run_plan("finish",batch=result["batch"])
+        self.assertFalse(src.exists())
+        self.assertEqual(board.info(self.db,3)["state"],"failed")
+        self.run_plan("undo",batch=result["batch"])
+        self.assertEqual(src.read_bytes(),original)
+
+    def test_failed_archive_copy(self):
+        src=self.publish_failure()
+        dst=self.out/"识别失败"/src.name
+        dst.parent.mkdir()
+        dst.write_bytes(b"existing")
+        self.run_plan("copy",filter=dict(board=True,folder="failed"),total=1)
+        self.assertEqual(dst.read_bytes(),b"existing")
+        self.assertEqual(dst.with_name(src.stem+"_2.png").read_bytes(),src.read_bytes())
+
+    def test_failed_archive_retry(self):
+        src=self.publish_failure()
+        result=self.run_plan("move",ids=[3])
+        with self.db:
+            self.db.execute("UPDATE decisions SET state='pending' WHERE version=3")
+        with self.assertRaises(ValueError):
+            self.run_plan("finish",batch=result["batch"])
+        self.assertTrue(src.exists())
+
     def test_bad_staged_bytes_never_published(self):
         source = self.src/"000.png"
         original = source.read_bytes()

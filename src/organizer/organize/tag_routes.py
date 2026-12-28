@@ -6,17 +6,20 @@ from ..web import review
 from .winfiles import safe
 
 
-def confirmed(db,version):
+def archive_route(db,version):
     row=db.execute("""SELECT d.destination path,d.stamp,d.target id,n.name,d.run
         FROM decisions d JOIN names n ON n.id=d.target
         JOIN manual_tags m ON m.tag=d.target AND m.version=d.version AND m.present=1
         WHERE d.version=? AND d.state='confirmed'
-        AND EXISTS (SELECT 1 FROM json_each(d.selected) WHERE value=n.name)""",(version,)).fetchone()
+        AND EXISTS (SELECT 1 FROM json_each(d.selected) WHERE value=n.name)
+        UNION ALL
+        SELECT '识别失败',stamp,NULL,'识别失败',run FROM decisions
+        WHERE version=? AND state='failed'""",(version,version)).fetchone()
     return dict(row) if row else None
 
 
 def validate(db,row,route,dst):
-    expected=confirmed(db,row["version"])
+    expected=archive_route(db,row["version"])
     if not expected or row["status"] not in ("pending","confirmed") or not route or any(
             route.get(k)!=v for k,v in expected.items()):
         raise ValueError("归档标签或确认目标已变化，请撤回副本后重新整理")

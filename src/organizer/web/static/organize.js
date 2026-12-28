@@ -22,7 +22,7 @@ function archiveOptions(d){
  if(selected.size)scope.add(new Option('已勾选的 '+selected.size+' 张','selected'));
  scope.add(new Option('全部筛选结果 · '+state.total+' 张（跨页）','all'));
  options(mode,{move:'移动 · 默认两次确认',copy:'复制 · 保留来源'});
- d.append(el('h3','预览已确认结果'),el('p','根目录 · '+state.config.target),scope,mode,
+ d.append(el('h3','预览已确认结果和识别失败项'),el('p','范围内识别失败的图片会一起整理到「识别失败」文件夹。'),el('p','根目录 · '+state.config.target),scope,mode,
   button('预览整理',()=>{
    const range=scope.value==='all'?{filter:{...filter},total:state.total}:{ids:[...selected]};
    return previewAction(mode.value,{...range,revision:state.revision});
@@ -68,6 +68,8 @@ async function showPreview(action,extra,back){
  if(plan.mode&&kind!=='trash'){
   d.append(el('p','结果根目录 · '+plan.target));
   const images=new Set(plan.items.map(i=>i.version)).size;
+  const failed=plan.items.filter(i=>i.route?.id===null).length;
+  if(failed)d.append(el('strong','其中 '+failed+' 张将归入「识别失败」，请在整理后手动筛选。'));
   d.append(el('strong','范围 '+plan.total+' 张 · 处理 '+images+' 张 · 生成 '+plan.items.length+' 个文件 · '+(plan.size/1048576).toFixed(2)+' MiB'));
   for(const [reason,files] of Object.entries(plan.skipped))section(d,'跳过 '+files.length+' 张 · '+reason).append(el('pre',files.join('\n')));
   const grouped=new Map();
@@ -81,7 +83,7 @@ async function showPreview(action,extra,back){
  if(plan.items)paged(d,plan.items,(box,i)=>{
   if(permanent){box.append(el('pre',i.src));return}
   const remove=(i.step||kind)==='undo_copy';
-  const label=i.route?'标签 · '+i.route.name+'\n':'';
+  const label=i.route?(i.route.id===null?'归档目录 · ':'标签 · ')+i.route.name+'\n':'';
   box.append(el('pre',label+(i.renamed?'重名已编号\n':'')+(remove?'移除副本：':'来源：')+i.src+'\n'+(remove?'保留原图：':'目标：')+i.dst+'\n大小：'+i.src_sig[1]+' 字节'));
  });
  const accept=button('确认执行',async()=>{

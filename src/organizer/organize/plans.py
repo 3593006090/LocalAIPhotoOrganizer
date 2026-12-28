@@ -96,7 +96,7 @@ def forward(db,folder,data,action):
                  WHERE version=? AND state IN ('ready','registered','writing')""",(version,))):
             reason="已有未结束的操作"
         if not trash:
-            rule=tag_routes.confirmed(db,version)
+            rule=tag_routes.archive_route(db,version)
             if not rule:
                 reason=reason or "未确认有效归档目标"
         if reason:

@@ -107,6 +107,7 @@ function boardDetail(parent,row){
   bar.append(button('确认标签和目标',()=>boardSave([entry]),'primary'),
     button('跳过',()=>boardSave([{...entry,action:'skip'}])));
  }else if(b.state==='failed'){
+  parent.append(el('p','归档目录 · 识别失败。可直接在「文件整理」中复制或移动。'));
   parent.append(button('前往 AI 识别重试失败项',()=>aiPanel(b.run)));
  }else parent.append(button(b.state==='skipped'?'重新打开':'重新审核',()=>boardSave([{...entry,action:'reopen'}])));
 }
