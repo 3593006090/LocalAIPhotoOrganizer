@@ -326,6 +326,15 @@ class Move(Prepared):
             schemes.publish(self.db,2,3,self.plan,dict(matches=[],error="识别失败"))
         return Path(review.item(self.db,3)["path"])
 
+    def test_marked_archive(self):
+        from organizer.organize import rejections
+        batch=dict(action="batch",ids=[1],revision=self.scalar("SELECT revision FROM review_settings"))
+        preview=rejections.marks(self.db,self.folder,dict(batch,preview=True))
+        rejections.marks(self.db,self.folder,dict(batch,digest=preview["digest"]))
+        plan=plans.forward(self.db,self.folder,dict(ids=[1,2]),"move")
+        self.assertEqual([item["version"] for item in plan["items"]],[2])
+        self.assertIn("已加入待删除组",plan["skipped"])
+
     def test_failed_archive(self):
         src=self.publish_failure()
         dst=self.out/"识别失败"/src.name

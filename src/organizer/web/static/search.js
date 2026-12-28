@@ -76,10 +76,11 @@ $('modal').addEventListener('close',releaseDuplicatePhotos);
 function duplicatesPanel(group=0,offset=0){
  return perform('加载重复图片',()=>showDuplicates(group,offset));
 }
+let keepRule="pixels";
 async function showDuplicates(group,offset){
- const r=await api('duplicates/list',{group,offset}),d=modal('重复图片检查');
+ const r=await api('duplicates/list',{group,offset,rule:keepRule}),d=modal('重复图片检查');
  releaseDuplicatePhotos();
- d.append(el('p','完全重复按 SHA-256 判断。视觉近似只供对照，请手动核实。不会自动删除图片。'),
+ d.append(el('p','建索引后先去重，再清理待删除组，最后启动 AI 识别。完全重复按 SHA-256 判断，视觉近似需逐组核实。'),
  button(r.checked?'重新检查':'开始检查',startDuplicates,'primary'));
  if(!r.checked)return;
  d.append(button('导出 HTML',()=>downloadDuplicates('html')),button('导出 CSV',()=>downloadDuplicates('csv')),
@@ -94,10 +95,33 @@ async function showDuplicates(group,offset){
  prev.disabled=!r.number;next.disabled=r.number+1>=r.exact+r.near;
  controls.append(prev,el('b',r.kind+' · 第 '+(r.number+1)+' / '+(r.exact+r.near)+' 组 · '+r.count+' 张'),next);
  d.append(controls);
+ const rule=el('select');
+ options(rule,{pixels:'分辨率最高，同分取最大文件',size:'文件最大',old:'时间最早',new:'时间最新'});
+ rule.value=keepRule;
+ rule.onchange=()=>{keepRule=rule.value;duplicatesPanel(r.number,offset)};
+ const choose=(keep,allExact=false)=>{
+  const msg=allExact?'按「'+rule.selectedOptions[0].text+'」为所有未处理的完全重复组各留一张':
+   '保留「'+keep.name+'」，将本组其余 '+(r.count-1)+' 张加入待删除组';
+  if(!confirm(msg+'？\n仅标记其余图片，AI 识别和归档会跳过这些图片。不会移动或删除文件。'))return;
+  return perform('核对去重文件',async()=>{
+   const result=await api('duplicates/choose',{token:r.token,group:r.number,keep:keep?.version,rule:keepRule,allExact});
+   await refresh();
+   await showDuplicates(allExact?r.exact:r.number+1,0);
+   $('body').prepend(el('p','已加入待删除组 '+result.count+' 张，请在 AI 识别前核对并清理。'));
+  });
+ };
+ d.append(el('label','推荐保留规则　'),rule,el('small','时间优先使用拍摄时间，缺失时使用文件时间。条件相同保留组内第一张。'));
+ if(r.exact)d.append(button('批量择优 · 仅完全重复组',()=>choose(null,true)));
+ if(r.processed)d.append(el('p','本组含已标记图片，请在待删除组核对或重新检测。'));
+
  const grid=el('div',null,'comparison');d.append(grid);
  for(const item of r.items){
   const card=el('article');
-  card.append(photo(item.version),el('h3',item.name),
+  if(!r.processed){
+   const recommended=item.version===r.keep;
+   card.append(button(recommended?'★ 推荐保留这张':'保留这张',()=>choose(item),recommended?'primary':''));
+  }
+  card.append(photo(item.version),el('h3',item.name),el('small',item.source+' · '+item.when),
    el('p',item.method+' · '+(item.method==='参照图'?'本组首图':'相似度 '+item.score.toFixed(3))),
    el('small',item.width+' × '+item.height+' · '+item.size.toLocaleString()+' 字节'),
    el('small','原路径：'+item.original_path));

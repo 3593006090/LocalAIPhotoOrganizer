@@ -71,6 +71,10 @@ def near_groups(db,unique,progress):
 
 def detect(db,progress=lambda _:None):
     where=" FROM library WHERE status IN ('pending','confirmed')"
+    from ..organize.rejections import marked_ids
+    skip=marked_ids(db)
+    if skip:
+        where+=" AND version NOT IN ("+",".join(map(str,skip))+")"
     total=db.execute("SELECT count(*)"+where).fetchone()[0]
     batches=defaultdict(list)
     failures=[]
@@ -80,7 +84,13 @@ def detect(db,progress=lambda _:None):
         if i%10==0 or last is None or monotonic()-last>=0.6:
             last=monotonic()
             progress(f"正在核对文件内容和图片特征 {i+1}/{total} · {row['name']}")
-        record={key:row[key] for key in ("version","name","original_path","path","width","height","size","sha256")}
+        record={key:row[key] for key in ("version","name","original_path","path","width","height","size","sha256","capture_time","ctime_ns","mtime_ns","identity")}
+        from datetime import datetime
+        from .dates import date_info
+        day,source=date_info(row["capture_time"],row["ctime_ns"],row["mtime_ns"])
+        record["when"]=(day+" "+row["capture_time"][11:19] if source=="拍摄时间" else
+                        datetime.fromtimestamp((row["ctime_ns"] or row["mtime_ns"] or 0)/1e9).isoformat(" "))
+        record["source"]=source
         digest=row["sha256"]
         try:
             if digest in batches:
@@ -95,4 +105,69 @@ def detect(db,progress=lambda _:None):
     exact=[{"kind":"完全重复","items":items} for items in batches.values() if len(items)>1]
     progress(f"已检查 {total} 张，找到 {len(exact)} 组完全重复图片 · 接下来比对相似图片")
     near=near_groups(db,unique,progress)
-    return dict(groups=exact+near,exact=len(exact),near=len(near),total=total,errors=failures)
+    import secrets
+    return dict(token=secrets.token_hex(16),groups=exact+near,exact=len(exact),near=len(near),total=total,errors=failures)
+
+
+def best(items,rule):
+    def quality(i):
+        return (i["width"] or 0)*(i["height"] or 0),i["size"]
+    if rule in ("old","new"):
+        return (min if rule=="old" else max)(items,key=lambda i:i["when"])
+    if rule=="size":
+        return max(items,key=lambda i:(i["size"],quality(i)))
+    if rule!="pixels":
+        raise ValueError("未知保留规则")
+    return max(items,key=quality)
+
+
+def choose(db,folder,result,data):
+    from pathlib import Path
+    from .. import projects,storage
+    from ..organize import rejections as reject,winfiles
+    from ..web import review
+    if not result or result["token"]!=data.get("token"):
+        raise ValueError("检测结果已更新，请重新打开")
+    state=reject.queue(folder)
+    records=state["marks"]
+    links=state.setdefault("keepers",{})
+    protected={v["version"] for v in links.values()}
+    groups=result["groups"]
+    batch=data.get("allExact") is True
+    if not batch:
+        n=data.get("group")
+        if type(n)!=int or not 0<=n<len(groups):
+            raise ValueError("无效分组")
+        groups=[groups[n]]
+    count=0
+    for group in groups:
+        items=group["items"]
+        if batch and group["kind"]!="完全重复":
+            continue
+        if any(str(i["version"]) in records for i in items):
+            if batch:
+                continue
+            raise ValueError("本组已有待删除图片，请重新检查")
+        keep=best(items,data["rule"])["version"] if batch else data.get("keep")
+        if keep not in [i["version"] for i in items]:
+            raise ValueError("请选择本组的一张保留图")
+        if any(i["version"] in protected and i["version"]!=keep for i in items):
+            raise ValueError("本组包含其他组的保留图，请先清理待删除副本")
+        for i in items:
+            row=review.item(db,i["version"])
+            if row["status"] not in ("pending","confirmed") or reject.entry(row)!=reject.entry(i):
+                raise ValueError("文件信息已变化，请重新检测")
+            with winfiles.locked(Path(row["path"]),reject.entry(row)["signature"],row["sha256"]):
+                pass
+            if i["version"]==keep:
+                keeper=reject.entry(row)
+        for i in items:
+            if i["version"]!=keep:
+                key=str(i["version"])
+                records[key]=reject.entry(i)
+                links[key]=keeper
+                count+=1
+    if not count:
+        raise ValueError("没有尚未处理的完全重复组")
+    projects.write_state(storage.internal_file(folder,"lpo-rejections.json"),state)
+    return dict(count=count)

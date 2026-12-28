@@ -83,6 +83,10 @@ def forward(db,folder,data,action):
             raise ValueError("请选择本页 1 至 100 张图片")
     mode="once" if action=="move" and data.get("once") is True else "twice" if action=="move" else action
     items,skipped,reserved=[],{},set()
+    from . import rejections
+    marked=rejections.marked_ids(db)
+    if trash:
+        rejections.check_keepers(db,folder,set(ids))
     usage=0
     for version in ids:
         row=review.item(db,version)
@@ -96,6 +100,8 @@ def forward(db,folder,data,action):
                  WHERE version=? AND state IN ('ready','registered','writing')""",(version,))):
             reason="已有未结束的操作"
         if not trash:
+            if version in marked:
+                reason="已加入待删除组"
             rule=tag_routes.archive_route(db,version)
             if not rule:
                 reason=reason or "未确认有效归档目标"
@@ -262,6 +268,10 @@ def build(db,folder,data,protected=None):
         plan.update(current=snapshots.stats(db))
     else:
         raise ValueError("未知操作")
+    if action=="finish":
+        from . import rejections
+        if rejections.marked_ids(db).intersection(i["version"] for i in plan["items"] if i.get("route")):
+            raise ValueError("移动批次包含待删除图片，请先撤回副本或解除标记")
     if protected:
         for item in plan.get("items", []):
             projects.validate_scope(folder, {"roots":[item["src"], item["dst"]]}, protected(exclude=folder))

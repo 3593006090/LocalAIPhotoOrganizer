@@ -470,6 +470,9 @@ class Handler(BaseHTTPRequestHandler):
             state.duplicate_result=None
         if self.path=="/duplicates/start":
             return state.check_duplicates()
+        if self.path=="/duplicates/choose":
+            from ..search import duplicates
+            return duplicates.choose(db,state.folder,state.duplicate_result,data)
         if self.path=="/duplicates/list":
             result=state.duplicate_result
             if not result:
@@ -478,7 +481,13 @@ class Handler(BaseHTTPRequestHandler):
             group=result["groups"][number] if result["groups"] else None
             entries=group["items"] if group else []
             offset=max(0,int(data.get("offset",0)))
-            return dict(checked=True,total=result["total"],exact=result["exact"],near=result["near"],
+            from ..search import duplicates
+            from ..organize.rejections import marked_ids
+            marked=marked_ids(db)
+            pick=duplicates.best(entries,data.get("rule","pixels")) if entries else None
+            return dict(token=result["token"],keep=pick["version"] if pick else None,
+                        processed=any(i["version"] in marked for i in entries),
+                        checked=True,total=result["total"],exact=result["exact"],near=result["near"],
                         errors=len(result["errors"]),examples=result["errors"][:10],number=number,
                         kind=group["kind"] if group else None,count=len(entries),items=entries[offset:offset+12])
         if self.path=="/duplicates/export":

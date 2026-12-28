@@ -91,6 +91,27 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(ids,[self.ids["copy.jpg"],self.ids["scaled.jpg"]])
         self.assertEqual(ids,[i["version"] for i in items])
 
+    def test_pre_ai_cleanup(self):
+        from organizer.ai import candidates
+        from organizer.organize import rejections
+        result=duplicates.detect(self.db)
+        before=candidates.scope(self.db,1)
+        choice=dict(token=result["token"],allExact=True,rule="old")
+        self.assertEqual(duplicates.choose(self.db,self.folder,result,choice)["count"],1)
+        rows=rejections.marks(self.db,self.folder,{})["rows"]
+        self.assertEqual(set(before)-set(candidates.scope(self.db,1)),{rows[0]["version"]})
+        self.assertEqual(duplicates.detect(self.db)["exact"],0)
+        with self.assertRaises(ValueError):
+            duplicates.choose(self.db,self.folder,result,choice)
+        rejections.marks(self.db,self.folder,dict(action="remove",items=rows))
+        self.assertEqual(candidates.scope(self.db,1),before)
+        keep=result["groups"][1]["items"][0]
+        duplicates.choose(self.db,self.folder,result,dict(token=result["token"],group=1,keep=keep["version"]))
+        self.assertNotIn(keep["version"],rejections.marked_ids(self.db))
+        Path(keep["path"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            rejections.check_keepers(self.db,self.folder,rejections.marked_ids(self.db))
+
     def test_exact_and_near(self):
         def hashes():
             return {p.name:hashlib.sha256(p.read_bytes()).digest() for p in self.src.iterdir()}

@@ -18,9 +18,37 @@ def pending(db,row):
     return row["status"] in ("pending","confirmed") and (not decision or decision[0]=="pending")
 
 
+def queue(folder):
+    path=storage.internal_file(folder,"lpo-rejections.json")
+    return json.loads(path.read_text(encoding="utf8")) if path.exists() else {"marks":{}}
+
+
+def marked_ids(db):
+    file=db.execute("PRAGMA database_list").fetchone()[2]
+    return {int(k) for k in queue(Path(file).parent)["marks"]} if file else set()
+
+
+def check_keepers(db,folder,ids):
+    state=queue(folder)
+    links=state.get("keepers",{})
+    checked=set()
+    for v in ids:
+        keeper=links.get(str(v))
+        if not keeper or keeper["version"] in checked:
+            continue
+        k=keeper["version"]
+        row=review.item(db,k)
+        if k in ids or str(k) in state["marks"] or entry(row)!=keeper:
+            raise ValueError("保留图已变化或也在待删除组，请重新核对")
+        with winfiles.locked(Path(row["path"]),keeper["signature"],keeper["sha256"]):
+            pass
+        checked.add(k)
+
+
 def marks(db,folder,data):
     path = storage.internal_file(folder,"lpo-rejections.json")
-    records = json.loads(path.read_text(encoding="utf8"))["marks"] if path.exists() else {}
+    state=queue(folder)
+    records=state["marks"]
     action = data.get("action","list")
     if action == "count":
         # Only inspect the current page for badges, even for a large queue.
@@ -63,7 +91,10 @@ def marks(db,folder,data):
     elif action != "list":
         raise ValueError("未知标记操作")
     if action != "list":
-        projects.write_state(path,dict(marks=records))
+        links={k:v for k,v in state.get("keepers",{}).items() if k in records}
+        if any(str(v["version"]) in records for v in links.values()):
+            raise ValueError("保留图仍有关联待删除副本，请先处理副本")
+        projects.write_state(path,dict(marks=records,keepers=links))
         return dict(ok=True)
     rows = []
     for record in records.values():

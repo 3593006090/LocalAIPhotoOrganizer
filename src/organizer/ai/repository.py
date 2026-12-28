@@ -49,7 +49,10 @@ def visible(db):
     version=db.execute("PRAGMA user_version").fetchone()[0]
     if version<4:
         return _VISIBLE if version>=3 else ""
-    return _VISIBLE+" AND NOT "+IN_TRASH
+    from ..organize.rejections import marked_ids
+    ids=marked_ids(db)
+    skip=" AND f.version NOT IN ("+",".join(map(str,ids))+")" if ids else ""
+    return _VISIBLE+" AND NOT "+IN_TRASH+skip
 
 
 def indexed_tasks(db,selection=None):
