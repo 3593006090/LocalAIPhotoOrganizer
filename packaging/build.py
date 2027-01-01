@@ -71,7 +71,7 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "LPO-2.4.1-win-x64.exe"
+        exe = "LPO-2.5.0-win-x64.exe"
         icon = ROOT / "packaging/lpo.ico"
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
