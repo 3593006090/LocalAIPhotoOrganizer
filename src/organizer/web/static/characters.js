@@ -197,3 +197,91 @@ function ocMembers(group,back,chosen=new Set(),page=0){
  }
 }
 $('characters').onclick=openCharacters;
+
+$('subjects').onclick=()=>{
+ const root=el('section',null,'subject-search');
+ modal('找同一角色 · 实验').append(root);
+ const refs=Object.fromEntries([...selected].map(v=>[v,[0,0,1,1]]));
+ const scope=structuredClone(filter),votes=[];
+ let token,page=0,serial=0;
+ const status=el('p'),controls=el('div'),grid=el('div',null,'subject-grid');
+ root.append(status,controls,grid);
+ const request=(action,extra={})=>api('subjects',{action,token,...extra});
+ function run(fn){
+  const ticket=++serial;
+  controls.inert=grid.inert=true;
+  fn().catch(e=>status.textContent=e.message).finally(()=>{
+   if(ticket===serial)controls.inert=grid.inert=false;
+  });
+ }
+ function edit(){
+  status.textContent='勾选 1–12 张插画作参考。拖动框选目标，或输入左、上、右、下边界百分比。';
+  grid.replaceChildren();
+  for(const [id,box] of Object.entries(refs)){
+   const card=el('article'),img=photo(+id),stage=el('div',null,'subject-stage'),mark=el('i');
+   img.draggable=false;
+   stage.append(img,mark);card.append(stage);grid.append(card);
+   const inputs=['左','上','右','下'].map((label,i)=>{
+    const field=el('input');field.type='number';field.min=0;field.max=100;
+    field.setAttribute('aria-label',label);field.onchange=()=>{box[i]=+field.value/100;paint()};
+    card.append(field);return field;
+   });
+   function paint(){
+    inputs.forEach((f,i)=>f.value=Math.round(box[i]*100));
+    mark.style.inset=[box[1],1-box[2],1-box[3],box[0]].map(x=>x*100+'%').join(' ');
+   }
+   paint();
+   const point=e=>{
+    const b=stage.getBoundingClientRect();
+    return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(x=>Math.max(0,Math.min(1,x)));
+   };
+   stage.onpointerdown=e=>{
+    stage.setPointerCapture(e.pointerId);
+    const [x,y]=point(e);
+    stage.onpointermove=event=>{
+     const [r,b]=point(event);
+     box.splice(0,4,Math.min(x,r),Math.min(y,b),Math.max(x,r),Math.max(y,b));paint();
+    };
+    stage.onlostpointercapture=()=>stage.onpointermove=null;
+   };
+   card.append(button('整图',()=>{box.splice(0,4,0,0,1,1);paint()}));
+  }
+  controls.replaceChildren(button('预览当前筛选 · 所有页',()=>run(preview)));
+ }
+ async function preview(){
+  const p=await request('preview',{refs,filter:scope});
+  token=p.token;
+  status.textContent='请确认当前筛选均为插画 · 待分析 '+p.total+' 张 · 跳过异常 '+p.errors+' 张';
+  controls.replaceChildren(button('调整参考',edit));
+  grid.replaceChildren();
+  if(p.total)controls.append(button('指定为插画并查找',()=>run(async()=>{
+   let offset=0;
+   while(offset<p.total){
+    status.textContent='本地分析 '+offset+' / '+p.total+' · 关闭后停止';
+    const step=await request('step',{offset});
+    if(!root.isConnected||!$('modal').open){await request('cancel');return}
+    offset=step.offset;
+    root.dataset.errors=step.errors;
+   }
+   await render();
+  })));
+ }
+ async function render(){
+  const {results}=await request('rank',{votes});
+  const last=Math.max(0,Math.ceil(results.length/12)-1);
+  page=Math.min(page,last);
+  status.textContent='未保存 · 待核对 '+results.length+' 张 · 已确认 '+votes.filter(x=>x[2]==='yes').length+' 张 · 异常 '+root.dataset.errors;
+  controls.replaceChildren(button('撤销',()=>run(async()=>{votes.pop();await render()})));
+  if(page)controls.append(button('上一页',()=>run(async()=>{page--;await render()})));
+  if(page<last)controls.append(button('下一页',()=>run(async()=>{page++;await render()})));
+  grid.replaceChildren();
+  for(const [v,k] of results.slice(page*12,page*12+12)){
+   const card=el('article');
+   card.append(photo(v),el('p',['整图','左侧','右侧','中上','中下'][k]));
+   for(const [key,label] of Object.entries({yes:'是',no:'整图不是',region:'排除此框',skip:'跳过'}))
+    card.append(button(label,()=>run(async()=>{votes.push([v,k,key]);await render()})));
+   grid.append(card);
+  }
+ }
+ edit();
+};

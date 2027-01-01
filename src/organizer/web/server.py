@@ -468,6 +468,9 @@ class Handler(BaseHTTPRequestHandler):
             return {"path":str(path),"csv":str(csv) if csv.exists() else None}
         if self.path=="/ai/start":
             return state.start_ai(db,data)
+        if self.path=="/subjects":
+            from .subjects import handle
+            return handle(db,state,data)
         if self.path=="/oc/list":
             return characters.panel(db,data.get("mode","strict"))
         if self.path=="/oc/change":
