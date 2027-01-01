@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/pick":
             return self.send(200,{"path":self.pick()})
         with jobs_state.gate:
-            if self.server.models.status["busy"] and (self.path in ("/ai/start","/sample/analyze")
+            if self.server.models.status["busy"] and (self.path in ("/ai/start","/sample/analyze","/subjects","/people")
                     or self.path=="/list" and data.get("semantic")):
                 raise ValueError("模型文件正在更新，请稍后重试")
             if jobs_state.status["busy"]:

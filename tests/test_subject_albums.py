@@ -16,6 +16,15 @@ class Albums(unittest.TestCase):
                 return subjects.handle(db,state,dict(action=action,**kw))
             with storage.database(state.folder) as db:
                 review.views(db)
+                self.assertIsNone(subjects.cached_whole(db,1))
+                import numpy as np
+                from organizer.ai.models import ENCODER
+                db.execute("UPDATE features SET dimensions=768,vector=? WHERE version=1 AND encoder=?",
+                           (np.ones(768,dtype="<f4").tobytes(),ENCODER))
+                db.commit()
+                self.assertAlmostEqual(float(np.linalg.norm(subjects.cached_whole(db,1))),1,places=5)
+                self.assertEqual(subjects.typed_ids(db,range(1,7),dict(types={"1":"art"}),"art"),list(range(1,6)))
+                self.assertFalse(subjects.typed_ids(db,range(1,7),dict(types={"1":"art"}),"photo"))
                 p = call('preview',filter={},refs={'1':[0,0,1,1]})
                 with patch.object(review,'backup',side_effect=OSError):
                     with self.assertRaises(OSError):

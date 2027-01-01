@@ -5,7 +5,7 @@ import numpy as np
 from ..ai import frames
 from ..ai.models import ROOT
 from ..search.vectors import unit
-from .subjects import source
+from .subjects import source,typed_ids
 from .queries import library
 
 FILES = {
@@ -61,6 +61,7 @@ def handle(db,state,data):
         if scope.get('semantic') or scope.get('similar'):
             raise ValueError('请先退出语义或相似搜索')
         ids = library(db,dict(scope,reviewQueue=True,formatCounts=False))['ids']
+        ids = typed_ids(db,ids,data,"photo")
         if v not in ids:
             raise ValueError('请选择范围内一张照片')
         try:

@@ -198,9 +198,24 @@ function ocMembers(group,back,chosen=new Set(),page=0){
 }
 $('characters').onclick=openCharacters;
 
+function subjectTypes(){
+ const panel=el('details'),ai=el('input'),types={};
+ ai.type='checkbox';
+ const label=el('label','允许使用 AI 标签建议');label.prepend(ai);
+ panel.append(el('summary','按标签限定类型（可选，未映射时由本次手动指定）'),label);
+ for(const [id,title] of Object.entries(state.tags)){
+  const row=el('label',title),select=el('select');
+  options(select,{art:'插画',photo:'照片'},'不映射');
+  select.onchange=()=>{if(select.value)types[id]=select.value;else delete types[id]};
+  row.append(select);panel.append(row);
+ }
+ return {panel,value:()=>({types,allowAI:ai.checked})};
+}
 $('subjects').onclick=()=>{
+ const mapping=subjectTypes();
  const root=el('section',null,'subject-search');
  modal('找同一角色 · 实验').append(root);
+ let marks={};
  const refs=Object.fromEntries([...selected].map(v=>[v,[0,0,1,1]]));
  const scope=structuredClone(filter),votes=[];
  let token,page=0,serial=0,album='',albums={},legacy=[];
@@ -221,6 +236,7 @@ $('subjects').onclick=()=>{
  const status=el('p'),controls=el('div'),grid=el('div',null,'subject-grid');
  root.append(status,controls,grid);
  const request=(action,extra={})=>api('subjects',{action,token,...extra});
+ $('modal').addEventListener('close',()=>{if(token)request('cancel').catch(()=>{})},{once:true});
  function run(fn){
   const ticket=++serial;
   controls.inert=grid.inert=true;
@@ -258,18 +274,25 @@ $('subjects').onclick=()=>{
     };
     stage.onlostpointercapture=()=>stage.onpointermove=null;
    };
-   card.append(button('移除参考',()=>{delete refs[id];edit()}));
+   const parts=marks[id]??=[];
+   if(parts.length<3)card.append(button('标记当前框为特征',()=>{
+    parts.push([...box]);box.splice(0,4,0,0,1,1);edit();
+   }));
+   parts.forEach((part,i)=>card.append(button('编辑特征 '+(i+1),()=>{
+    box.splice(0,4,...part);parts.splice(i,1);edit();
+   })));
+   card.append(button('移除参考',()=>{delete refs[id];delete marks[id];edit()}));
    card.append(button('整图',()=>{box.splice(0,4,0,0,1,1);paint()}));
   }
   controls.replaceChildren(button('预览当前筛选 · 所有页',()=>run(preview)));
-  controls.append(choice);
+  controls.append(choice,mapping.panel);
   if(filter.subjectIds?.length)controls.append(button('清除相册筛选',()=>show([])));
   for(const [id,a] of Object.entries(albums)){
    const row=el('p',a.name+' · '+a.body.members.length+' 张 ');
    row.append(button('查看成员',()=>show([id])),button('继续查找',()=>{
     album=id;name.value=a.name;name.disabled=true;
     for(const id of Object.keys(refs))delete refs[id];
-    Object.assign(refs,a.body.refs);delete scope.subjectIds;edit();
+    Object.assign(refs,structuredClone(a.body.refs));marks=structuredClone(a.body.marks||{});delete scope.subjectIds;edit();
    }));
    if(a.undo)row.append(button('撤销上次追加',()=>run(async()=>{
     await request('undo',{album:id,revision:a.revision});$('subjects').click();
@@ -281,8 +304,9 @@ $('subjects').onclick=()=>{
   }));
  }
  async function preview(){
-  const p=await request('preview',{refs,filter:scope,detail:detail.checked,album,albumRevision:albums[album]?.revision});
+  const p=await request('preview',{...mapping.value(),refs,marks,filter:scope,detail:detail.checked,album,albumRevision:albums[album]?.revision});
   token=p.token;
+  if(!root.isConnected||!$('modal').open){await request('cancel');return}
   status.textContent='请确认当前筛选均为插画 · 待分析 '+p.total+' 张 · 跳过异常 '+p.errors+' 张';
   controls.replaceChildren(button('调整参考',edit));
   grid.replaceChildren();
@@ -292,7 +316,7 @@ $('subjects').onclick=()=>{
    while(offset<p.total){
     status.textContent='本地分析 '+offset+' / '+p.total+' · 关闭后停止';
     const step=await request('step',{offset});
-    if(!root.isConnected||!$('modal').open){await request('cancel');return}
+    if(!root.isConnected||!$('modal').open)return;
     offset=step.offset;
     root.dataset.errors=step.errors;
     root.dataset.mode=step.detail?"DINOv2 融合":detail.checked?"增强不可用，已退回 SigLIP":"SigLIP";
@@ -324,7 +348,7 @@ $('subjects').onclick=()=>{
 $('people').onclick=()=>{
  const panel=el('div',null,'subject-search'),status=el('p'),grid=el('div',null,'subject-grid');
  modal('照片人物 · 实验 · 默认关闭').append(panel);
- const [version]=selected,scope=structuredClone(filter);
+ const [version]=selected,scope=structuredClone(filter),mapping=subjectTypes();
  let key,closed=false;
  async function clear(){
   closed=true;
@@ -332,7 +356,7 @@ $('people').onclick=()=>{
   grid.replaceChildren();
  }
  $('modal').addEventListener('close',clear,{once:true});
- panel.append(status,grid);
+ panel.append(status,mapping.panel,grid);
  status.textContent='请仅勾选一张有权处理的照片。点脸后分析当前筛选全部页，请先确保范围均为授权照片。人脸特征仅用于本次本地检索，关闭后清除，不备份。';
  function display(v,boxes,choose){
   const stage=el('div',null,'subject-stage');stage.append(photo(v));grid.append(stage);
@@ -346,9 +370,9 @@ $('people').onclick=()=>{
  const enable=button('本工程本次启用并检测参考',async()=>{
   enable.disabled=true;
   try{
-   const r=await api('people',{action:'enable',version,filter:scope});key=r.token;
+   const r=await api('people',{...mapping.value(),action:'enable',version,filter:scope});key=r.token;
    if(closed)return clear();
-   enable.remove();
+   enable.remove();mapping.panel.remove();
    panel.insertBefore(button('关闭并清除本次人脸数据',()=>$('modal').close()),grid);
    status.textContent='点选目标脸 · 将分析 '+r.total+' 张照片';
    display(version,r.boxes,async face=>{
