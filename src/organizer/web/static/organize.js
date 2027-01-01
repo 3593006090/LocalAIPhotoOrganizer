@@ -22,7 +22,9 @@ function archiveOptions(d){
  if(selected.size)scope.add(new Option('已勾选的 '+selected.size+' 张','selected'));
  scope.add(new Option('全部筛选结果 · '+state.total+' 张（跨页）','all'));
  options(mode,{move:'移动 · 默认两次确认',copy:'复制 · 保留来源'});
- d.append(el('h3','预览已确认结果和识别失败项'),el('p','范围内识别失败的图片会一起整理到「识别失败」文件夹。'),el('p','根目录 · '+state.config.target),scope,mode,
+ const scopeLabel=el('label','整理范围'),modeLabel=el('label','整理方式');
+ scope.id=scopeLabel.htmlFor='archiveScope';mode.id=modeLabel.htmlFor='archiveMode';
+ d.append(el('h3','预览已确认结果和识别失败项'),el('p','范围内识别失败的图片会一起整理到「识别失败」文件夹。'),el('p','根目录 · '+state.config.target,'archive-path'),scopeLabel,scope,modeLabel,mode,
   button('预览整理',()=>{
    const range=scope.value==='all'?{filter:{...filter},total:state.total}:{ids:[...selected]};
    return previewAction(mode.value,{...range,revision:state.revision});

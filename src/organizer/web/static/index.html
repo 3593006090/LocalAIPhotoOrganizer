@@ -76,13 +76,14 @@
 </nav>
 <main id="gallery">
  <div class="line gallery-title">
-  <h1 id="title">全部图片</h1><span id="total"></span>
+  <div class="gallery-heading"><h1 id="title">全部图片</h1><span id="total"></span>
   <button id="reloadGallery" data-icon="refresh" aria-label="刷新图库" title="刷新图库"></button>
-  <div class="push"></div>
-  <button id="resetFilters">清除筛选</button>
-  <button id="singleStart" disabled>逐张审核</button>
+  </div>
+  <div class="review-actions" role="group" aria-label="审核操作">
   <button id="rejectList" data-icon="trash" class="write-action">待删除</button>
+  <button id="singleStart" data-icon="gallery" disabled>逐张审核</button>
   <button id="immersiveStart" data-icon="focus" disabled class="primary" title="连续判断当前筛选中的待确认图片">沉浸选图</button>
+  </div>
  </div>
  <form id="find">
   <div class="search-box" data-icon="search">
@@ -90,18 +91,22 @@
    <input id="search" aria-label="搜索图库" maxlength="120" placeholder="搜索文件名" type="search">
    <button type="submit">搜索</button>
   </div>
-  <button id="formats" type="button">文件格式</button>
-  <button id="resolution" type="button">分辨率</button>
-  <button id="sources" type="button">来源与拍摄信息</button>
+  <div class="filter-row" role="group" aria-label="图库筛选">
+  <button id="formats" data-icon="folder" type="button">文件格式</button>
+  <button id="resolution" data-icon="focus" type="button">分辨率</button>
+  <button id="sources" type="button" data-icon="filter" aria-label="来源与拍摄信息" title="来源与拍摄信息">来源<span>与拍摄信息</span></button>
   <button id="dates" data-icon="calendar" type="button">日期</button>
+  <button type="button" id="resetFilters" title="清除全部筛选">清除筛选</button>
+  </div>
  </form>
  <p id="queryInfo" hidden></p>
- <div class="line toolbar"><button id="select">全选本页</button>
+ <div class="line toolbar">
+  <div class="selection-tools"><button id="select">全选本页</button>
   <button id="filteredBatch" class="write-action">全选筛选结果</button>
   <select id="order" aria-label="显示顺序"><option value="folder">按目录分组</option><option value="date">按入库顺序</option></select>
-  <div class="push"></div>
-  <select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select>
-  <button id="prev" aria-label="上一页">‹</button><span id="page"></span><button id="next" aria-label="下一页">›</button>
+  </div>
+  <div class="pagination" role="group" aria-label="图库分页"><select id="pageSize" aria-label="每页图片数量"><option value="10">每页 10 张</option><option value="20" selected>每页 20 张</option><option value="40">每页 40 张</option><option value="100">每页 100 张</option></select>
+  <button id="prev" aria-label="上一页">‹</button><span id="page"></span><button id="next" aria-label="下一页">›</button></div>
  </div>
  <p id="guidance"></p>
  <button id="groupConfirm" hidden>跨页确认整组</button><datalist id="existingLabels"></datalist><section id="grid"></section><div id="empty" hidden></div>

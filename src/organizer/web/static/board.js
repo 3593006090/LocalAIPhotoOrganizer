@@ -159,7 +159,9 @@ $('formats').onclick=async()=>{
  const d=modal('文件格式'),chosen=new Set(filter.formats||[]);
  const all=chosen.delete('RAW');
  if(all)rawTypes.forEach(k=>chosen.add(k));
- const boxes=new Map();
+ const boxes=new Map(),raw=el('div',null,'format-grid'),ordinary=el('div',null,'format-grid');
+ const actions=el('div',null,'format-actions');
+ d.append(el('p','可多选。括号内为符合其他筛选条件的图片数。'),ordinary,raw);
  function sync(){
   const n=rawTypes.filter(k=>chosen.has(k)).length;
   for(const [k,b] of boxes)b.checked=k==='RAW'?n===rawTypes.length:chosen.has(k);
@@ -173,11 +175,14 @@ $('formats').onclick=async()=>{
    for(const key of k==='RAW'?rawTypes:[k])b.checked?chosen.add(key):chosen.delete(key);
    sync();
   };
-  label.append(b,' '+formatLabel(k)+' ('+(counts[k]||0)+')');d.append(label);
+  b.setAttribute('aria-label',formatLabel(k)+' ('+(counts[k]||0)+')');
+  label.append(b,el('span',formatLabel(k)),el('small','('+(counts[k]||0)+')'));
+  (k==='RAW'||rawTypes.includes(k)?raw:ordinary).append(label);
  }
  function apply(values){filter.formats=values;$('modal').close();reset()}
  sync();
- d.append(button('清除格式',()=>apply([])),button('应用',()=>{
+ d.append(actions);
+ actions.append(button('清除格式',()=>apply([])),button('应用',()=>{
   if(boxes.get('RAW').checked){rawTypes.forEach(k=>chosen.delete(k));chosen.add('RAW')}
   apply([...chosen]);
  },'primary'));

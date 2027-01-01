@@ -288,7 +288,9 @@ async function showAI(run){
  const example=el('p');help.append(example);
  profile.id='tagProfile';profile.setAttribute('aria-label','运行模式');
  options(profile,{standard:'标准',light:'低占用'});
- d.append(el('b','已保存的分类方案'),pick,summary,el('h3','识别模型'),model,note,sample,el('h3','运行模式'),profile,
+ const schemeLabel=el('label','已保存的分类方案','ai-scheme-label');
+ schemeLabel.htmlFor=pick.id;
+ d.append(schemeLabel,pick,summary,el('h3','识别模型'),model,note,sample,el('h3','运行模式'),profile,
   tagOption('forceTags','强制重新识别（仅本次）',false),el('h3','选择索引 · 跳过已确认图片'),tasks);
  function drawTasks(){
   const s=info.list.find(x=>x.id==pick.value);

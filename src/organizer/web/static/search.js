@@ -4,6 +4,7 @@ function updateSearchInfo(){
  const notes=[];
  if(filter.source)notes.push('来源 · '+Object.values(filter.source).flat().map(x=>x===true?'仅拍摄时间':x).join(' / '));
  $('sources').classList.toggle('primary',!!filter.source);
+ $('dates').classList.toggle('primary',!!(filter.fromDate||filter.toDate));
  $('formats').classList.toggle('primary',!!filter.formats?.length);
  if(filter.formats?.length)notes.push(filter.formats.map(formatLabel).join(' / '));
  if(filter.pixels)notes.push(pixelText());
@@ -13,6 +14,9 @@ function updateSearchInfo(){
  if(filter.semantic||filter.similar)notes.push('按相似度排序，仅包含已分析的图片。分数不代表概率。');
  if(filter.fromDate||filter.toDate)notes.push((filter.fromDate||'不限')+' 至 '+(filter.toDate||'不限'));
  if((filter.semantic||filter.similar)&&!state.total)notes.push('请检查筛选条件或先运行“AI 打标签”。');
+ for(const key of ['dates','sources','formats','resolution']){
+  $(key).setAttribute('aria-pressed',String($(key).classList.contains('primary')));
+ }
  $('queryInfo').textContent=notes.join('　');$('queryInfo').hidden=!notes.length;
 }
 async function searchNow(){
@@ -49,10 +53,12 @@ function similarTo(row){
 $('dates').onclick=()=>{
  const d=modal('按日期筛选'),start=el('input'),end=el('input');
  start.type=end.type='date';start.value=filter.fromDate||'';end.value=filter.toDate||'';
- const strict=el('input'),label=el('label','仅拍摄时间');
+ const strict=el('input'),label=el('label','仅拍摄时间','date-strict');
+ const from=el('label','开始日期（含）'),to=el('label','结束日期（含）');
+ start.id=from.htmlFor='dateStart';end.id=to.htmlFor='dateEnd';
  strict.type='checkbox';strict.checked=!!filter.source?.strict;label.prepend(strict);
  d.append(el('p','默认优先使用拍摄日期，缺失时使用文件创建或修改日期。每张图都会标明日期来源。'),label,
- el('label','开始日期（含）'),start,el('label','结束日期（含）'),end,
+ from,start,to,end,
  button('应用日期',()=>{
   if(start.value&&end.value&&start.value>end.value)return alert('开始日期不能晚于结束日期');
   if(strict.checked)filter.source={...filter.source,strict:true};

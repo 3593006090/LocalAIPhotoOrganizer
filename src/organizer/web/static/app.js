@@ -593,7 +593,7 @@ async function reports(){
   d.append(el('h3',title));
   if(!items.length)d.append(el('p','暂无记录'));
   for(const row of items){
-   const more=section(d,'#'+row.id+' · '+row.started+' UTC · '+row.total+' 项 · '+row.errors+' 条异常');
+   const more=section(d,'#'+row.id+' · '+(row.started?row.started+' UTC':'时间未知')+' · '+row.total+' 项 · '+row.errors+' 条异常');
    more.ontoggle=async()=>{
     if(!more.open||more.children.length>1)return;
     const loading=el('p','正在加载报告…');
