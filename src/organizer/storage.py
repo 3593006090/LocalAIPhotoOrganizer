@@ -99,7 +99,7 @@ def cancel(db, task):
     return report(db,task)
 
 
-def save(db, task, path, key, signature, digest, result, old):
+def save(db, task, path, key, signature, digest, result, old, *, verified_move=False):
     meta, fields, warning = result
     if old:
         image = old["image"]
@@ -110,7 +110,8 @@ def save(db, task, path, key, signature, digest, result, old):
     fmt, width, height, frames, preview = meta
     # The identity matcher has already ruled out ambiguous moves. Keep all
     # version-bound decisions and features when only the location changed.
-    if old and old["sha256"]==digest and (old["identity"],old["ctime_ns"])==(signature[0],signature[3]):
+    if (old and old["sha256"]==digest and old["identity"]==signature[0]
+            and (verified_move or old["ctime_ns"]==signature[3])):
         version=old["version"]
     else:
         version = db.execute("""INSERT INTO versions(image,task,sha256,format,width,height,frames,preview)

@@ -73,7 +73,7 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers,selec
             return None
         prev = row["cached_evidence"] or row["old_evidence"]
         if prev and isinstance(selection,candidates.Candidates):
-            if json.loads(prev).get("filenameHint","") != candidates.filename_hint(row["name"]):
+            if json.loads(prev).get("sourceKey") != selection.source_key(row):
                 return None
         return prev
     items=((row,cached(row)) for row in source)
@@ -175,6 +175,9 @@ def review_batch(db,run,model,batch,selection,window):
                 second=grouped[i] if i in grouped else model.predict(images,vl="boundary" if boundary else True)
             if evidence.get("needsTags"):
                 if evidence.get("filenameHint"):
+                    if evidence.get("mode")=="assist" and selection.model!="siglip":
+                        raw = model.predict_tags(images,selection.names)
+                        evidence["visualVotes"] = {n:dict(yes=n in raw,score=None) for n in selection.names}
                     model.filename_hint = evidence["filenameHint"]
                     try:
                         chosen=model.predict_tags(images,selection.names)
@@ -233,7 +236,7 @@ def second_pass(db,task,retry,run,model,size,progress,show_steps,workers,selecti
 
 
 def execute(db, task, model, batch_size=4, progress=print, retry=None, total=None, low_usage=False,
-            *,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None):
+            *,tag_model="siglip",use_custom=True,force=False,omit=(),scheme=None,resume=None,scope_ids=None):
     repo.select_task(db,task)
     from . import candidates
     if resume:
@@ -245,6 +248,11 @@ def execute(db, task, model, batch_size=4, progress=print, retry=None, total=Non
         selection=candidates.Candidates(scheme)
         model.conditions=selection.conditions
         versions=candidates.scope(db,task,retry,resume)
+        if scope_ids is not None:
+            allowed=set(scope_ids)
+            versions=[v for v in versions if v in allowed]
+            if versions!=scope_ids:
+                raise ValueError("筛选范围变化，请重新预览")
         if not versions:
             raise ValueError("没有待识别的图片")
     else:

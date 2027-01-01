@@ -56,7 +56,7 @@ def parse(text):
     return [labels[parts[0]],furry[parts[1]]]
 
 
-def suggest(frame_scores, row, low_detail=False):
+def suggest(frame_scores, row, low_detail=False, *, legacy=True):
     scores = list(map(mean, zip(*frame_scores, strict=True)))
     classes = dict(zip(CLASSES,scores))
     ranked = sorted(classes,key=classes.get,reverse=True)
@@ -65,11 +65,11 @@ def suggest(frame_scores, row, low_detail=False):
         reasons.append("存在无细节画面")
     device = bool(row["model"] or row["make"])
     aspect = max(row["width"],row["height"])/max(1,min(row["width"],row["height"]))
-    if device and row["capture_time"]:
+    if legacy and device and row["capture_time"]:
         classes["01"] += 0.35
         if ranked[0] != "01":
             reasons.append("设备与视觉证据冲突")
-    if aspect >= 1.75:
+    if legacy and aspect >= 1.75:
         classes["02"] += 0.1
     peak = max(classes.values())
     close = [k for k in CLASSES if peak-classes[k] <= 0.5]

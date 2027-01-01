@@ -293,6 +293,20 @@ async function showAI(run){
  function drawTasks(){
   const s=info.list.find(x=>x.id==pick.value);
   summary.replaceChildren(el('b','版本 '+s.revision+' · '+s.labels.length+' 个候选标签'));
+  const assist=section(summary,'来源辅助 · '+({legacy:'现有逻辑',display:'仅展示来源',assist:'新辅助规则'}[info.sourceMode]));
+  const mode=el('select'),roles=new Map();
+  options(mode,{legacy:'现有逻辑',display:'仅展示来源',assist:'新辅助规则（实验）'});
+  mode.value=info.sourceMode;
+  assist.append(mode,el('p','模式对当前工程生效。为本方案明确指定画面角色，未绑定的标签不做来源加分。'));
+  for(const t of s.labels){
+   const role=sourcePick(t.name,[...sourceVisual.slice(0,5),'活动线索'],info.bindings[s.id]?.[info.tagIds[t.name]],'不绑定');
+   roles.set(t.name,role);assist.append(el('label',t.name),role);
+  }
+  assist.append(button('保存辅助设置',async()=>{
+   await saveSource(state.revision,{action:'mode',scheme:s.id,mode:mode.value,
+     roles:Object.fromEntries([...roles].map(([name,role])=>[name,role.value]))});
+   await aiPanel();
+  },'write-action'));
   const needed=model.value==='qwen4'?'qwen4':'qwen';
   const missing=(info.missing||[]).filter(key=>key==='siglip'||key===needed);
   const unavailable=missing.length>0||(needed==='qwen4'&&!info.largeReady);
@@ -316,6 +330,8 @@ async function showAI(run){
   }
   if(!info.tasks.length)tasks.append(el('p','暂无待识别图片。请先建立索引，或选中已确认图片重审。'));
   if(info.tasks.length&&!unavailable){
+   tasks.append(button('仅识别当前筛选',()=>analyzeTask('all',null,
+    {filter:{...filter},scheme:s.id,tagModel:model.value,lowUsage:profile.value==='light',force:$('forceTags').checked}),'write-action'));
    const total=info.tasks.reduce((n,t)=>n+t.total,0);
    tasks.append(button('识别全部索引 · '+total+' 张',()=>analyzeTask('all',null,
     {scheme:s.id,tagModel:model.value,lowUsage:profile.value==='light',force:$('forceTags').checked}),'primary write-action'));
@@ -350,7 +366,7 @@ function analyzeTask(task,retry=null,settings={}){
 }
 async function previewRecognition(task,retry,settings,stage){
  const request={task,retry,...settings},plan=await api('ai/preview',request),s=plan.scheme;
- if(!confirm((task==='all'?'全部索引 · '+plan.batches.length+' 批':'索引 #'+task)+' · '+plan.roots.join('、')+'\n'+s.name+' v'+s.revision+' · '+plan.count+' 张 · '+tagModels[s.model]+
+ if(!confirm((task==='all'?(plan.scopeDigest?'仅当前筛选 · ':'全部索引 · ' )+plan.batches.length+' 批':'索引 #'+task)+' · '+plan.roots.join('、')+'\n'+s.name+' v'+s.revision+' · '+plan.count+' 张 · '+tagModels[s.model]+
   (plan.lowUsage?' · 低占用':' · 标准')+(plan.force?' · 强制重算':'')+'\n'+s.labels.map(t=>t.name+' → '+(t.path||'仅搜索')).join('\n')+
   '\n排除条件可能失效。仅生成建议，保留人工记录，不移动文件。开始识别？'))return;
  stage('启动 AI 识别');

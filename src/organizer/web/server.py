@@ -335,6 +335,11 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("action")=="staged":
                 return dict(rows=rejections.staged(db))
             return rejections.marks(db,state.folder,data)
+        if self.path in ("/sources","/sources/save"):
+            from . import source_panel
+            if self.path=="/sources":
+                return source_panel.panel(db,data)
+            return source_panel.save(db,state.folder,data)
         if self.path=="/board":
             from . import board
             continuing=self.context.review_session==(data.get("session"),data.get("revision"))
@@ -425,7 +430,10 @@ class Handler(BaseHTTPRequestHandler):
             last=db.execute("""SELECT json_extract(config,'$.scheme.id'),json_extract(config,'$.scheme.model')
                                FROM ai_runs WHERE json_extract(config,'$.scheme.id') IS NOT NULL
                                AND json_extract(config,'$.history') IS NULL ORDER BY id DESC LIMIT 1""").fetchone()
-            info=dict(list=entries,last=last and last[0])
+            from ..sources import preferences
+            prefs=preferences(db)
+            info=dict(list=entries,last=last and last[0],sourceMode=prefs.get("mode","legacy"),
+                      bindings=prefs.get("bindings",{}),tagIds={n:t for t,n in review.catalog(db).items()})
             if data.get("edit"):
                 from . import sampling
                 return dict(info,reservedNames=[s["name"] for s in saved],
@@ -436,7 +444,7 @@ class Handler(BaseHTTPRequestHandler):
             if active:
                 catalog={v:k for k,v in review.catalog(db).items()}
                 if all(t["name"] in catalog for t in active["labels"]):
-                    selection=candidates.Candidates(dict(active,model=last[1],labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
+                    selection=candidates.Candidates(dict(active,model=last[1],sourceMode=info["sourceMode"],roles=info["bindings"].get(str(active["id"]),{}),labels=[dict(t,id=catalog[t["name"]]) for t in active["labels"]]))
             tasks=repository.indexed_tasks(db,selection)
             from ..ai.management import inventory
             missing = [m["key"] for m in inventory() if not m["complete"]] if self.context.info else []

@@ -22,7 +22,7 @@ function editor(node,row,draft,change){
  const paint=()=>{
   node.replaceChildren(el('h3',b.scheme?b.scheme.name+' · v'+b.scheme.revision:'手动标注'),
     el('p',phases[b.state]+' · 建议 '+(b.recommended||'待补选')+(b.destination?' · 已确认 '+b.destination:'')));
-  if(ev.filenameHint)node.append(el('small','文件名线索 · '+ev.filenameHint+'（请以画面为准）'));
+  if(ev.filenameHint)node.append(el('small',(ev.sourceMode==='assist'?'来源线索 · ':'文件名线索 · ')+ev.filenameHint+'（请以画面为准）'));
   if(ev.history)node.append(el('p','历史分类 · '+ev.history+'，请核对映射'));
   if(ev.low||ev.conflict)node.append(el('b',(ev.conflict?'证据冲突':'低把握')+' · '+(ev.reasons||[]).join('、'),'risk'));
   if(ev.error)node.append(el('p',ev.error,'risk'));

@@ -40,7 +40,7 @@ def select_task(db, task):
     return json.loads(record["plan"])
 
 
-_SOURCES=""" FROM files f JOIN versions v ON f.version=v.id JOIN exif e ON e.version=v.id """
+_SOURCES=""" FROM files f JOIN versions v ON f.version=v.id LEFT JOIN exif e ON e.version=v.id """
 _VISIBLE=""" AND NOT EXISTS(SELECT 1 FROM excluded_images x WHERE x.image=f.image)
              AND NOT EXISTS(SELECT 1 FROM review_state h WHERE h.version=f.version AND h.ignored_task=f.last_task)"""
 
@@ -96,7 +96,7 @@ def images(db,task,retry=None,*,cached=False,second_run=None,tag_key="",scope_ru
     if scope_run:
         where+=" AND f.version IN (SELECT version FROM ai_items WHERE run=? AND state IN ('queued','second'))"
         params.append(scope_run)
-    fields="SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time"
+    fields="SELECT f.*,v.format,v.width,v.height,v.preview,e.make,e.model,e.capture_time,e.lens,e.offset,e.status AS exif_status"
     source=_SOURCES
     if cached:
         fields+=",p.evidence AS cached_evidence,p.second IS NOT NULL AS reviewed"

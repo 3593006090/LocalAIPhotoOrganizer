@@ -4,7 +4,7 @@ let projectPage=null, projectFrozen=false, projectChanged=false, projectPolling=
 let projectSwitch=null, acceptedDrafts=false, schemeDraft=null, singleDraft=null;
 let projectWrites=0;
 const projectRequest=route=>route.startsWith('projects/');
-const projectMutations=new Set(['board','edit','review/tags','review/options','schemes/save',
+const projectMutations=new Set(['sources/save','board','edit','review/tags','review/options','schemes/save',
  'schemes/cleanup','schemes/import','organize/confirm','start','ai/start','cancel','oc/change',
  'power/apply','rejections','sample/analyze','sample/history/save','sample/history/delete','duplicates/start','report/write','organize/register-legacy']);
 function projectHeaders(){

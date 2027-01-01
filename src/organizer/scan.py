@@ -164,6 +164,52 @@ def enumerate_files(db, task, roots, excluded,progress=None):
             storage.error(db, task, folder, "enumeration", exc)
 
 
+def swapped_file(db, task, old, path, sig, digest, scope):
+    """NTFS tunneling can preserve creation times by name across a two-way swap."""
+    identity, size, modified, born = sig
+    if identity.endswith(":0"):
+        return None
+    rows = db.execute("""SELECT * FROM files WHERE identity=? AND sha256=?
+                         AND size=? AND mtime_ns=? LIMIT 2""",
+                      (identity,digest,size,modified)).fetchall()
+    if len(rows)!=1 or path.stat().st_nlink!=1:
+        return None
+    candidate = rows[0]
+    previous = Path(candidate["path"])
+    if previous==path or not scope(previous) or previous.parent!=path.parent:
+        return None
+    if old:
+        if candidate["state"]!="online" or old["ctime_ns"]!=born or old["identity"]==identity:
+            return None
+        peer = old
+    else:
+        # The first half has already moved and displaced this row in this task.
+        if candidate["state"]!="missing" or candidate["last_task"]!=task:
+            return None
+        peer = db.execute("""SELECT f.* FROM files f JOIN path_history h ON f.image=h.image
+            WHERE f.path=? AND f.state='online' AND h.task=? AND h.event='moved' AND h.path=f.path
+            AND EXISTS(SELECT 1 FROM path_history WHERE task=h.task AND image=?
+                       AND event='displaced' AND path=f.path)""",
+            (str(previous),task,candidate["image"])).fetchone()
+        if not peer:
+            return None
+    try:
+        other = local(previous)
+        before = signature(other)
+        if (before[:3]!=(peer["identity"],peer["size"],peer["mtime_ns"]) or
+                before[0].endswith(":0") or other.stat().st_nlink!=1 or
+                before[3]!=(candidate["ctime_ns"] if old else peer["ctime_ns"])):
+            return None
+        with other.open("rb") as stream:
+            if hashlib.file_digest(stream,"sha256").hexdigest()!=peer["sha256"]:
+                return None
+        if signature(other)!=before or signature(path)!=sig:
+            return None
+    except (OSError,ValueError):
+        return None
+    return candidate
+
+
 def process(db, task, item, pool, deep, scope):
     path = local(item["path"])
     sig = signature(path)
@@ -199,9 +245,13 @@ def process(db, task, item, pool, deep, scope):
     if signature(path) != sig or local(path) != path:
         raise OSError("读取期间发生变化")
     chosen, event = index.match_file(db, old, path, sig, digest, scope, local)
+    if chosen is None:
+        chosen = swapped_file(db,task,old,path,sig,digest,scope)
+        if chosen:
+            event = "moved"
     if old and chosen != old:
         index.retire(db, task, old, "displaced")
-    status = storage.save(db,task,path,item["key"],sig,digest,result,chosen)
+    status = storage.save(db,task,path,item["key"],sig,digest,result,chosen,verified_move=event=="moved")
     if db.execute("PRAGMA user_version").fetchone()[0]>=3:
         # A vacated path may now belong to another file. Retain exclusions by image ID.
         db.execute("""UPDATE excluded_images SET key='image:'||image WHERE key=?

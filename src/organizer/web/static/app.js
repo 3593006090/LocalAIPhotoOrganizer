@@ -327,7 +327,7 @@ async function refresh(){
 function clearFilters(){
  clearTimeout(searchTimer);
  pane('gallery');
- Object.assign(filter,{pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
+ Object.assign(filter,{source:null,pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}
@@ -384,6 +384,7 @@ async function show(id){
  el('p',row.dateSource+' · '+(row.day||'未知')),similar);
  d.append(metadata);
  boardDetail(d,row);
+ sourceDetail(d,row);
  const heading=el('div',null,'tag-heading');
  heading.append(el('h3','当前标签'),button('＋ 自定义标签',()=>customTags([id]),'quick-tags'));
  d.append(heading);

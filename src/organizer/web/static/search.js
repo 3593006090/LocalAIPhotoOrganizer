@@ -2,6 +2,8 @@
 let referenceName='';
 function updateSearchInfo(){
  const notes=[];
+ if(filter.source)notes.push('来源 · '+Object.values(filter.source).flat().map(x=>x===true?'仅拍摄时间':x).join(' / '));
+ $('sources').classList.toggle('primary',!!filter.source);
  if(filter.pixels)notes.push(pixelText());
  $('resolution').classList.toggle('primary',!!filter.pixels);
  if(filter.semantic)notes.push('中文找图 · '+filter.semantic);
@@ -45,10 +47,14 @@ function similarTo(row){
 $('dates').onclick=()=>{
  const d=modal('按日期筛选'),start=el('input'),end=el('input');
  start.type=end.type='date';start.value=filter.fromDate||'';end.value=filter.toDate||'';
- d.append(el('p','优先使用拍摄日期，缺失时使用文件创建或修改日期。每张图都会标明日期来源。'),
+ const strict=el('input'),label=el('label','仅拍摄时间');
+ strict.type='checkbox';strict.checked=!!filter.source?.strict;label.prepend(strict);
+ d.append(el('p','默认优先使用拍摄日期，缺失时使用文件创建或修改日期。每张图都会标明日期来源。'),label,
  el('label','开始日期（含）'),start,el('label','结束日期（含）'),end,
  button('应用日期',()=>{
   if(start.value&&end.value&&start.value>end.value)return alert('开始日期不能晚于结束日期');
+  if(strict.checked)filter.source={...filter.source,strict:true};
+  else if(filter.source){delete filter.source.strict;if(!Object.keys(filter.source).length)filter.source=null}
   filter.fromDate=start.value;filter.toDate=end.value;$('modal').close();reset();
  },'primary'),button('取消日期限制',()=>{filter.fromDate=filter.toDate='';$('modal').close();reset()}));
 };
@@ -133,3 +139,127 @@ async function showDuplicates(group,offset){
  if(offset+12<r.count)d.append(button('下一页',()=>duplicatesPanel(group,offset+12)));
 }
 $('duplicates').onclick=()=>duplicatesPanel();
+
+const sourceDevices=['手机','独立相机','其他','未知'];
+const sourceVisual=['实拍','截图','插画','聊天界面','应用界面','混合','未确定'];
+function sourcePick(label,items,value,first){
+ const input=el('select');input.setAttribute('aria-label',label);
+ options(input,Object.fromEntries(items.map(x=>[x,x])),first);
+ input.value=value||'';return input;
+}
+async function saveSource(revision,change){
+ await api('sources/save',{revision,...change});
+ $('modal').close();await refresh();toast('已保存到当前工程');
+}
+function sourceDetail(d,row){
+ if(!row.source)return;
+ d.append(el('p',row.sourceText));
+ const box=section(d,'来源判断与单图纠正'),m=row.source.manual;
+ const dev=sourcePick('单图设备',sourceDevices,m.device,'沿用设备判断');
+ const vis=sourcePick('单图画面',sourceVisual,m.visual,'沿用画面判断');
+ const evidence=row.board.evidence;
+ if(evidence.adjustments)for(const [name,delta] of Object.entries(evidence.adjustments)){
+  box.append(el('p',name+' · 来源修正 +'+delta+'（分数未经校准）'));
+ }
+ box.append(el('p','选择沿用可撤回纠正，不会改变归档目标。'),dev,vis,
+  button('保存单图纠正',()=>saveSource(state.revision,{action:'manual',version:row.version,device:dev.value,visual:vis.value}),'write-action'));
+ if(['未读取','读取异常'].includes(row.source.meta))box.append(button('重新读取拍摄信息',
+  ()=>saveSource(state.revision,{action:'reread',version:row.version}),'write-action'));
+ if(evidence.visualVotes)for(const [name,v] of Object.entries(evidence.visualVotes)){
+  box.append(el('p',name+' · 原始画面 '+(v.yes?'匹配':'未匹配')+(v.score==null?'':' · '+v.score.toFixed(2))+
+    ((evidence.assistedVotes?.[name]||evidence.votes[name])?.yes!==v.yes?' · 建议变化，需复核':'')));
+ }
+}
+function previewEvent(ids,revision){
+ if(!ids.length)return toast('没有可加入活动的图片');
+ const d=modal('确认活动 · '+ids.length+' 张'),name=el('input'),grid=el('div'),chosen=new Set(ids);
+ name.placeholder='活动标签名称';
+ let offset=0;
+ function draw(){
+  grid.replaceChildren();
+  for(const id of ids.slice(offset,offset+30)){
+   const item=el('label'),check=el('input'),img=photo(id);
+   check.type='checkbox';check.checked=chosen.has(id);
+   check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id)};
+   img.style.cssText='width:112px;height:84px;object-fit:contain';
+   item.style.display='inline-flex';item.append(check,img);grid.append(item);
+  }
+  grid.append(el('p',(offset+1)+' – '+Math.min(ids.length,offset+30)+' / '+ids.length));
+  if(offset)grid.append(button('上一页',()=>{offset-=30;draw()}));
+  if(offset+30<ids.length)grid.append(button('下一页',()=>{offset+=30;draw()}));
+ }
+ draw();
+ d.append(el('p','默认勾选全部页。只添加人工标签，保留主题和目标。'),name,grid,
+  button('添加活动标签',()=>{
+   if(name.value.trim()&&chosen.size&&confirm('为 '+chosen.size+' 张添加「'+name.value+'」？'))
+    return saveSource(revision,{action:'event',name:name.value,ids:[...chosen]});
+  },'primary write-action'));
+}
+async function openSources(src=structuredClone(filter.source||{}),segments=null){
+ const query={...filter,source:src},r=await api('sources',{filter:query,segments});
+ const d=modal('来源与拍摄信息');
+ d.append(el('b','全部 '+r.total+' · 当前筛选 '+r.current+' · 可识别 '+r.eligible+' · 待删除排除 '+r.marked),
+  el('p','同组任选，跨组同时满足。同型号不能证明所有权。'),
+  button('应用来源筛选',()=>{filter.source=Object.keys(src).length?src:null;$('modal').close();reset()},'primary'),
+  button('清除来源条件',()=>{filter.source=null;$('modal').close();reset()}));
+ const titles={quick:'快捷筛选',meta:'元数据',capture_strength:'拍摄依据',device:'设备',model:'厂商与型号',lens:'镜头',visual:'画面',review:'需要复核',time_source:'时间',scene:'场景',event:'活动标签'};
+ for(const [k,title] of Object.entries(titles)){
+  const values={...r.counts[k]};
+  for(const x of src[k]||[])values[x]??=0;
+  if(!Object.keys(values).length)continue;
+  const box=k==='quick'?el('div',null,'source-options'):section(d,title+(src[k]?' · '+src[k].join(' / '):''));
+  if(k==='quick')d.append(box);else box.classList.add('source-options');
+  for(const [x,n] of Object.entries(values)){
+   const set=new Set(src[k]),on=set.has(x);
+   box.append(button(x+' · '+n,()=>{
+    if(on)set.delete(x);else set.add(x);
+    if(set.size)src[k]=[...set];else delete src[k];
+    return openSources(src);
+   },on?'primary':''));
+  }
+ }
+ const strict=el('input');strict.type='checkbox';strict.checked=!!src.strict;
+ strict.onchange=()=>{if(strict.checked)src.strict=true;else delete src.strict;openSources(src)};
+ const label=el('label','仅拍摄时间（同时约束日期筛选）');label.prepend(strict);d.append(label);
+ const event=section(d,'活动时间段与集中拍摄');
+ event.open=!!segments||!!src.start||!!src.end;
+ event.append(el('p','按设备当地钟表时间筛选，跨设备请核对时区。可先选型号。无时间图片请在图库勾选后补入。'));
+ const times=['start','end'].map((k,i)=>{
+  const input=el('input');input.type='datetime-local';input.step=1;input.value=src[k]||'';
+  event.append(el('label',i?'结束（含）':'开始（含）'),input);return input;
+ });
+ function range(){
+  ['start','end'].forEach((k,i)=>{if(times[i].value)src[k]=times[i].value;else delete src[k]});
+  return {...filter,source:src};
+ }
+ event.append(button('预览时间段',async()=>{
+  const f=range();if(!src.start||!src.end)return toast('请填写起止时间');
+  const result=await api('sources',{filter:f,preview:true});previewEvent(result.ids,result.revision);
+ }));
+ if(selected.size)event.append(button('手动补入所选图片',()=>previewEvent([...selected],r.revision)));
+ event.append(button('按此时间段筛选',()=>{
+  range();if(!src.start&&!src.end)return toast('请填写拍摄时间');
+  filter.source=src;$('modal').close();reset();
+ }));
+ const params={};
+ for(const [key,text,def] of [['gap','间隔（分钟）',30],['minimum','最少张数',5],['limit','最长（分钟）',240]]){
+  const input=el('input');input.type='number';input.value=segments?.[key]??def;params[key]=input;
+  event.append(el('label',text),input);
+ }
+ event.append(button('查找集中拍摄',()=>{range();openSources(src,Object.fromEntries(Object.entries(params).map(([k,v])=>[k,v.value])))}));
+ if(segments&&!r.groups.length)event.append(el('p','没有符合条件的分组'));
+ for(const g of r.groups)event.append(button([g.hint?'活动候选':'集中拍摄',g.model,g.zone||'时区未知',g.start,g.end,g.ids.length+' 张'].join(' · '),()=>previewEvent(g.ids,r.revision)));
+ if(r.groups.length>1)event.append(button('合并预览以上分组',()=>previewEvent(r.groups.flatMap(g=>g.ids),r.revision)));
+ if(Object.keys(r.models).length){
+  const box=section(d,'设备映射与常用设备'),model=el('select'),fav=el('input');
+  options(model,Object.fromEntries(Object.entries(r.models).map(([k,n])=>[k,k+' · '+n+' 张'])));
+  const dev=sourcePick('设备类型',sourceDevices,'','取消映射，沿用本地表');
+  fav.type='checkbox';model.onchange=()=>{dev.value=r.devices[model.value]||'';fav.checked=r.favorites.includes(model.value)};
+  model.onchange();const l=el('label','常用设备');l.prepend(fav);
+  box.append(model,dev,l,button('保存设备设置',()=>{
+   const count=r.models[model.value];
+   if(confirm('仅当前工程，影响 '+count+' 张，继续？'))return saveSource(r.revision,{action:'map',model:model.value,count,device:dev.value,favorite:fav.checked});
+  },'write-action'));
+ }
+}
+$('sources').onclick=()=>openSources();

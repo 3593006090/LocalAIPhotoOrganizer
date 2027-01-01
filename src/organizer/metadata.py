@@ -74,7 +74,12 @@ def read(path,full_heif=True):
             if fmt!="HEIF" or full_heif:
                 im.load()
             try:
-                fields = image_exif(im)
+                with warnings.catch_warnings(record=True) as notices:
+                    warnings.simplefilter("always", UserWarning)
+                    fields = image_exif(im)
+                if any("corrupt" in str(w.message).lower() or "truncated" in str(w.message).lower()
+                       for w in notices):
+                    warning = "EXIF 字段损坏"
             except Exception as exc:
                 warning = str(exc)
             if fmt == "GIF":

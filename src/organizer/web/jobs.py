@@ -31,7 +31,7 @@ def ai_tasks(db,data):
                 revision=revision,largeReady=ready,options=options,omitTags=omit)
 
 
-def preview_ai(db,data):
+def preview_ai(db,data,*,frozen=None):
     if os.environ.get("SHIGUANG_BASIC")=="1":
         raise ValueError("本地 AI 尚未安装完成，可先手动标注或退出后联网重新打开 EXE")
     if data.get("scheme") or data.get("resume") or data.get("retry"):
@@ -44,10 +44,34 @@ def preview_ai(db,data):
             rows = repository.indexed_tasks(db)
             if not rows:
                 raise ValueError("没有待识别的索引")
+            if "filter" in data:
+                from hashlib import sha256
+                from . import queries,source_panel
+                query = data["filter"]
+                if not isinstance(query,dict) or not any((query.get("source") or {}).values()) and not any(
+                        query.get(k) for k in ("q","status","category","tag","pixels","fromDate","toDate",
+                                              "folder","flag","scheme","semantic","similar")):
+                    raise ValueError("请先设置筛选条件")
+                ids = queries.library(db,dict(query,reviewQueue=True,board=True))["ids"]
+                batches = source_panel.eligible(db,ids)
+                if not batches:
+                    raise ValueError("当前筛选没有可识别图片")
+                single = dict(data,task=batches[0]["task"])
+                del single["filter"]
+                plan = preview_ai(db,single)
+                digest = sha256(schemes.dump([query,batches,db.execute("PRAGMA database_list").fetchone()[2]]).encode()).hexdigest()
+                if frozen is not None:
+                    frozen.extend(batches)
+                roots = [root for r in rows if any(b["task"]==r["task"] for b in batches) for root in r["roots"]]
+                return dict(plan,task="all",roots=roots,scopeDigest=digest,
+                            batches=[dict(task=b["task"],count=b["count"]) for b in batches],
+                            count=sum(b["count"] for b in batches))
             plan = preview_ai(db,dict(data,task=rows[0]["task"]))
             batches = [dict(task=r["task"],count=r["total"]) for r in rows]
             return dict(plan,task="all",batches=batches,count=sum(r["total"] for r in rows),
                         roots=[root for r in rows for root in r["roots"]])
+        if "filter" in data:
+            raise ValueError("请使用仅识别当前筛选入口")
         scope=repository.select_task(db,task)
         original=candidates.original(db,task,retry or resume) if retry or resume else {}
         if resume and db.execute("SELECT state FROM ai_runs WHERE id=?",(resume,)).fetchone()[0] not in ("interrupted","running"):
@@ -59,6 +83,10 @@ def preview_ai(db,data):
             if model not in schemes.MODELS:
                 raise ValueError("请选择有效的识别模型")
             scheme["model"]=model
+            from ..sources import preferences, RULES
+            prefs = preferences(db)
+            scheme.update(sourceMode=prefs.get("mode","legacy"),sourceRules=RULES,
+                          roles=prefs.get("bindings",{}).get(str(scheme["id"]),{}))
         if scheme["model"]=="qwen4" and not download.large_ready():
             raise ValueError("请先安装 4B 模型，或在 AI 识别中选择其他模型启动新任务")
         versions=candidates.scope(db,task,retry,resume)
@@ -208,9 +236,13 @@ class Jobs:
         return self.launch("索引","正在建立索引",self.run_index,config,active["id"] if active else None)
 
     def start_ai(self,db,data):
-        preview=preview_ai(db,data)
+        frozen=[]
+        preview=preview_ai(db,data,frozen=frozen)
         if data.get("plan")!=preview:
             raise ValueError("分析范围变化，请重新预览")
+        if frozen:
+            preview["batches"]=frozen
+            preview["scheme"]["scopeDigest"]=preview["scopeDigest"]
         self.activity.note("AI 打标签","正在备份当前索引和审核记录")
         backup(db,self.folder)
         with db:
@@ -218,7 +250,7 @@ class Jobs:
                 config=json_set(coalesce(config,'{}'),'$.tagModel',?,'$.useCustom',json(?),'$.omitTags',json(?))""",
                 (preview["tagModel"],json.dumps(preview["useCustom"]),json.dumps(preview["omitTags"])))
         self.duplicate_result=None
-        scope = "全部索引" if preview.get("batches") else f"索引 #{preview['task']}"
+        scope = "当前筛选" if frozen else "全部索引" if preview.get("batches") else f"索引 #{preview['task']}"
         return self.launch("AI 打标签",f"正在准备{scope} · 共 {preview['count']} 张",
                            self.run_ai,preview["task"],preview["retry"],preview["count"],preview["lowUsage"],
                            preview["tagModel"],preview["useCustom"],preview["force"],preview["omitTags"],preview.get("scheme"),preview.get("resume"),preview.get("batches"))
@@ -256,7 +288,7 @@ class Jobs:
                     model=models.Models(4608,cpu_threads=2) if low_usage else models.Models(6656)
                     report=engine.execute(db,task,model,batch_size=2 if low_usage else 16,
                                           progress=self.progress,retry=retry,total=batch["count"],low_usage=low_usage,
-                                          tag_model=tag_model,use_custom=use_custom,force=force,omit=omit,scheme=scheme,resume=resume)
+                                          tag_model=tag_model,use_custom=use_custom,force=force,omit=omit,scheme=scheme,resume=resume,**({"scope_ids":batch["versions"]} if "versions" in batch else {}))
                     problems += len(report["异常"])
                     counts=report["处理情况"]
                     self.activity.publish(f"已处理 {sum(counts.values())} 张 · 复用 {counts.get('cached',0)} 张 · "

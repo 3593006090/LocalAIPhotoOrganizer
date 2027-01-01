@@ -127,6 +127,19 @@ def library(db,data,stats=None,matches=None,features=None):
         total=len(filtered)
     else:
         total=db.execute("SELECT count(*) FROM "+source+clause,args).fetchone()[0]
+    if data.get("source"):
+        from .source_panel import select
+        if ranked is not None:
+            ids = [v for v,_ in ranked]
+        else:
+            ids = filtered if filtered is not None else [v for v, in db.execute(
+                "SELECT version FROM "+source+clause+" ORDER BY "+order,args)]
+        selected, _, found = select(db,list(ids),data["source"])
+        total = len(selected)
+        if ranked is not None:
+            ranked = [(v,s) for v,s in ranked if v in found]
+        else:
+            filtered = array("q",selected)
     if data.get("reviewQueue"):
         # Freeze just the order. Decisions can remove items from a live filter.
         if status=="hidden":
@@ -209,7 +222,10 @@ def detail(db,version):
     obj["board"]=info(db,version)
     obj["tags"]=review.tags(db,version)
     obj["aiTags"]=review.suggested_tags(db,version)
-    obj["exif"]=dict(db.execute("SELECT * FROM exif WHERE version=?",(version,)).fetchone())
+    from .. import sources
+    obj["exif"]=dict(db.execute("SELECT * FROM exif WHERE version=?",(version,)).fetchone() or {})
+    obj["source"]=next(sources.profiles(db,[version],sources.preferences(db)))[1]
+    obj["sourceText"]=sources.explanation(obj["source"])
     obj["day"],obj["dateSource"]=dates.date_info(obj["capture_time"],obj["ctime_ns"],obj["mtime_ns"])
     obj["searchable"]=bool(db.execute("SELECT 1 FROM features WHERE version=? AND encoder=?",
                                       (version,vectors.ENCODER)).fetchone())
