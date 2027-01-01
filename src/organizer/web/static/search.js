@@ -4,6 +4,8 @@ function updateSearchInfo(){
  const notes=[];
  if(filter.source)notes.push('来源 · '+Object.values(filter.source).flat().map(x=>x===true?'仅拍摄时间':x).join(' / '));
  $('sources').classList.toggle('primary',!!filter.source);
+ $('formats').classList.toggle('primary',!!filter.formats?.length);
+ if(filter.formats?.length)notes.push(filter.formats.map(formatLabel).join(' / '));
  if(filter.pixels)notes.push(pixelText());
  $('resolution').classList.toggle('primary',!!filter.pixels);
  if(filter.semantic)notes.push('中文找图 · '+filter.semantic);

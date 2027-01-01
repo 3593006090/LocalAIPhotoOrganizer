@@ -3,6 +3,7 @@ import json
 from array import array
 from collections import Counter
 from . import review,catalog
+from ..metadata import RAW
 from ..ai import frames,repository
 from ..organize import IN_TRASH
 from ..search import dates,vectors
@@ -30,7 +31,16 @@ def matching_versions(db,source,clause,args,cache,order="version DESC"):
     return cache[key]
 
 
-def library(db,data,stats=None,matches=None,features=None):
+RAW_TYPES = sorted(ext[1:].upper() for ext in RAW)
+FORMATS = {*RAW_TYPES, "RAW", "OTHER_RAW", "JPEG", "PNG", "WEBP", "GIF", "BMP", "MPO", "HEIF", "HEIC"}
+# Only registered constant suffixes participate in this SQL expression.
+FILE_TYPE = "CASE WHEN v.format='RAW' THEN CASE " + " ".join(
+    f"WHEN upper(f.name) LIKE '%.{kind}' THEN '{kind}'" for kind in RAW_TYPES
+) + " ELSE 'OTHER_RAW' END ELSE v.format END"
+FILE_TYPES = f"SELECT f.version, {FILE_TYPE} AS kind FROM files f JOIN versions v ON v.id=f.version"
+
+
+def library(db,data,stats=None,matches=None,features=None,*,counts_only=False):
     size=data.get("pageSize",20)
     if type(size)!=int or size not in (10,20,40,100):
         raise ValueError("每页可选 10、20、40 或 100 张")
@@ -58,6 +68,27 @@ def library(db,data,stats=None,matches=None,features=None):
         table="effective_tags" if group else "base_tags"
         conditions.append("version IN (SELECT version FROM "+table+" WHERE tag=?)")
         args.append(tag)
+    formats = data.get("formats", [])
+    if not isinstance(formats, list) or any(type(k) is not str or k not in FORMATS for k in formats):
+        raise ValueError("文件格式条件无效")
+    if data.get("formatCounts"):
+        # Use the same membership as the queue, including ranked and source filters.
+        scope = dict(data, formats=[], formatCounts=False, reviewQueue=True)
+        ids = library(db, scope, stats, matches, features, counts_only=True)["ids"]
+        # A single membership query avoids rescanning files for each 500-ID page.
+        counts = dict(db.execute(
+            f"SELECT kind,count(*) FROM ({FILE_TYPES}) "
+            "WHERE version IN (SELECT value FROM json_each(?)) GROUP BY kind",
+            (json.dumps(ids),)))
+        return dict(counts=counts, rawTypes=RAW_TYPES + ["OTHER_RAW"])
+    if formats:
+        kinds = set(formats)
+        if "RAW" in kinds:
+            kinds.remove("RAW")
+            kinds.update(RAW_TYPES + ["OTHER_RAW"])
+        marks = ",".join("?" for _ in kinds)
+        conditions.append(f"version IN (SELECT version FROM ({FILE_TYPES}) WHERE kind IN ({marks}))")
+        args.extend(sorted(kinds))
     pixels = data.get("pixels")
     if pixels:
         if not isinstance(pixels,dict):
@@ -113,7 +144,7 @@ def library(db,data,stats=None,matches=None,features=None):
                 matches.clear()
                 matches[key]=ranked
         total=len(ranked)
-    elif not pixels and not board and not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
+    elif not formats and not pixels and not board and not data.get("q") and not data.get("tag") and not data.get("fromDate") and not data.get("toDate") and not (status and data.get("category")):
         if data.get("category"):
             total=counts.get(data["category"],0)
         elif status=="hidden":
@@ -122,7 +153,7 @@ def library(db,data,stats=None,matches=None,features=None):
             total=statuses.get(status,0)
         else:
             total=visible
-    elif matches is not None or board:
+    elif matches is not None or board or formats:
         filtered=matching_versions(db,source,clause,args,matches if matches is not None else {},order)
         total=len(filtered)
     else:
@@ -142,7 +173,7 @@ def library(db,data,stats=None,matches=None,features=None):
             filtered = array("q",selected)
     if data.get("reviewQueue"):
         # Freeze just the order. Decisions can remove items from a live filter.
-        if status=="hidden":
+        if status=="hidden" and not counts_only:
             raise ValueError("请先恢复图片再审核")
         if ranked is not None:
             ids=[v for v,_ in ranked]
@@ -256,9 +287,9 @@ def thumb(db,version):
 
 
 def render_preview(row,payload,edge=448):
-    im=frames.decode(row,payload,first_only=True,edge=edge)[0]
     buf=io.BytesIO()
-    im.save(buf,"JPEG",quality=87,exif=b"")
+    with frames.decode(row,payload,first_only=True,edge=edge)[0] as im:
+        im.save(buf,"JPEG",quality=87,exif=b"")
     return buf.getvalue()
 
 

@@ -57,7 +57,9 @@ def preview(stream,edge=None):
                     im.thumbnail((edge,edge))
                 ImageOps.exif_transpose(im,in_place=True)
                 return im.convert("RGB")
-        except (OSError,ValueError,Image.DecompressionBombError,Image.DecompressionBombWarning):
+        except PermissionError:
+            raise
+        except (OSError,ValueError):
             continue
     if rgb_preview:
         stream.seek(0)

@@ -327,7 +327,7 @@ async function refresh(){
 function clearFilters(){
  clearTimeout(searchTimer);
  pane('gallery');
- Object.assign(filter,{source:null,pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
+ Object.assign(filter,{source:null,formats:[],pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}
@@ -380,8 +380,15 @@ async function show(id){
  const metadata=el('div',null,'metadata');
  const similar=button('查找相似图片',()=>similarTo(row),'similar');
  similar.prepend(icon('search'));
- metadata.append(el('p',row.format+' · '+row.width+' × '+row.height+' · '+reviewStatus(row)),
+ metadata.append(el('p',row.format+(row.preview==='dng-jpeg'?' · 仅预览尺寸':'')+' · '+row.width+' × '+row.height+' · '+reviewStatus(row)),
  el('p',row.dateSource+' · '+(row.day||'未知')),similar);
+ if(row.format==='RAW'&&preview){
+  const dimensions=()=>{
+   const {naturalWidth:w,naturalHeight:h}=preview;
+   if(w&&h)metadata.append(el('p','缩略图 '+w+' × '+h+(Math.max(w,h)<448?' · 预览分辨率有限':'')));
+  };
+  if(preview.naturalWidth)dimensions();else preview.addEventListener('load',dimensions,{once:true});
+ }
  d.append(metadata);
  boardDetail(d,row);
  sourceDetail(d,row);

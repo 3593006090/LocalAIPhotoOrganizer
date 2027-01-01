@@ -268,12 +268,25 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(storage.cancel(self.db,1)["state"],"cancelled")
         self.assertEqual(self.execute_scan()["counts"],{"new":1,"unchanged":1})
 
+    def test_bad_raw_does_not_block_batch(self):
+        (self.a/"empty.Cr3").write_bytes(b"")
+        (self.a/"broken.NeF").write_bytes(b"II*\0")
+        Image.new("RGB",(8,8),"red").save(self.a/"fake.ARW",format="JPEG")
+        Image.new("RGB",(8,8),"blue").save(self.a/"valid.jpg")
+        self.execute_scan()
+        self.assertEqual([r[0] for r in self.rows("SELECT name FROM files")],["valid.jpg"])
+        self.assertEqual(len(self.rows("SELECT * FROM errors")),3)
+
     def test_raw_fallback(self):
         from organizer.metadata import raw_preview
         from unittest.mock import Mock
         raw=Mock()
         raw.extract_thumb.side_effect=OSError("preview unavailable")
-        self.assertEqual(raw_preview(raw),"libraw")
+        import numpy as np
+        raw.postprocess.return_value=np.zeros((2,3,3),dtype=np.uint8)
+        image, method=raw_preview(raw)
+        image.close()
+        self.assertEqual(method,"libraw")
         raw.postprocess.assert_called_once_with(half_size=True)
 
     def test_preview(self):

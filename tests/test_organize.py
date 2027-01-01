@@ -373,6 +373,31 @@ class Safety(unittest.TestCase):
             self.preview("copy",ids=[1])
         self.assertEqual(list(self.dst.iterdir()),[])
 
+    def test_raw_original_and_independent_jpeg(self):
+        fixture=Path(__file__).resolve().parents[1]/"rawpy-main/test/RAW_CANON_5DMARK2_PREPROD.CR2"
+        original=fixture.read_bytes()
+        raw=self.src/"相机.01.Cr2"
+        raw.write_bytes(original)
+        jpg=raw.with_suffix(".jpg")
+        Image.new("RGB",(30,40),"orange").save(jpg)
+        companion=jpg.read_bytes()
+        scan.run(self.db,self.config,progress=lambda _:None)
+        version=self.db.execute("SELECT version FROM files WHERE name=?",(raw.name,)).fetchone()[0]
+        self.accept([version],"照片","01_照片")
+        dest=self.out.parent/raw.name
+        for action in ("copy","move"):
+            batch=self.act(action,ids=[version])["batch"]
+            if action=="move":
+                self.assertEqual(raw.read_bytes(),original)
+                self.act("finish",batch=batch)
+            self.assertEqual(dest.read_bytes(),original)
+            self.assertEqual(raw.exists(),action=="copy")
+            self.assertEqual(jpg.read_bytes(),companion)
+            self.act("undo",id=self.operation()["id"])
+            self.assertFalse(dest.exists())
+            self.assertEqual(raw.read_bytes(),original)
+            self.assertEqual(jpg.read_bytes(),companion)
+
     def test_copy_collision_and_undo(self):
         self.out.parent.mkdir()
         self.out.write_bytes(b"existing")

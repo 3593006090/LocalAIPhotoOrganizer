@@ -11,6 +11,9 @@ from . import frames, prefetch, repository as repo, tagging
 from .models import PIPELINE, BatchMemoryError
 
 
+RAW_DECODER = "jpeg-flip-libraw-1"
+
+
 def failure(db, run, row, exc, state="failed"):
     if isinstance(exc,sqlite3.Error):
         raise exc
@@ -40,6 +43,8 @@ def encode(db,run,model,batch,selection):
             scores,vectors=zip(*subset)
             flat=any(max(hi-lo for lo,hi in im.getextrema())<4 for im in images)
             evidence=selection.suggest(scores,row,flat)
+            if row["format"] == "RAW":
+                evidence["rawDecoder"] = RAW_DECODER
             vector=np.mean(vectors,axis=0)
             norm=np.linalg.norm(vector)
             if not np.isfinite(norm) or norm<=0:
@@ -72,6 +77,8 @@ def first_pass(db, task, retry, run, model, size, progress, total, workers,selec
         if force:
             return None
         prev = row["cached_evidence"] or row["old_evidence"]
+        if prev and row["format"] == "RAW" and json.loads(prev).get("rawDecoder") != RAW_DECODER:
+            return None
         if prev and isinstance(selection,candidates.Candidates):
             if json.loads(prev).get("sourceKey") != selection.source_key(row):
                 return None

@@ -153,6 +153,35 @@ function pixelText(){
  const p=filter.pixels;
  return p?(p.edge==='long'?'长边':'短边')+' '+({lt:'<',ge:'≥',gt:'>',le:'≤'})[p.op]+' '+p.value+' px':'';
 }
+function formatLabel(k){return ({RAW:'全部 RAW',OTHER_RAW:'其他 RAW'})[k]||k}
+$('formats').onclick=async()=>{
+ const {counts,rawTypes}=await api('list',{...filter,formatCounts:true});
+ const d=modal('文件格式'),chosen=new Set(filter.formats||[]);
+ const all=chosen.delete('RAW');
+ if(all)rawTypes.forEach(k=>chosen.add(k));
+ const boxes=new Map();
+ function sync(){
+  const n=rawTypes.filter(k=>chosen.has(k)).length;
+  for(const [k,b] of boxes)b.checked=k==='RAW'?n===rawTypes.length:chosen.has(k);
+  boxes.get('RAW').indeterminate=n>0&&n<rawTypes.length;
+ }
+ const keys=new Set(['RAW',...rawTypes,...Object.keys(counts),...chosen]);
+ counts.RAW=rawTypes.reduce((n,k)=>n+(counts[k]||0),0);
+ for(const k of keys){
+  const label=el('label'),b=el('input');b.type='checkbox';boxes.set(k,b);
+  b.onchange=()=>{
+   for(const key of k==='RAW'?rawTypes:[k])b.checked?chosen.add(key):chosen.delete(key);
+   sync();
+  };
+  label.append(b,' '+formatLabel(k)+' ('+(counts[k]||0)+')');d.append(label);
+ }
+ function apply(values){filter.formats=values;$('modal').close();reset()}
+ sync();
+ d.append(button('清除格式',()=>apply([])),button('应用',()=>{
+  if(boxes.get('RAW').checked){rawTypes.forEach(k=>chosen.delete(k));chosen.add('RAW')}
+  apply([...chosen]);
+ },'primary'));
+};
 $('resolution').onclick=()=>{
  const d=modal('按分辨率筛选'),edge=el('select'),op=el('select'),value=el('input');
  options(edge,{long:'长边',short:'短边'});options(op,{lt:'小于',le:'小于等于',ge:'大于等于',gt:'大于'});

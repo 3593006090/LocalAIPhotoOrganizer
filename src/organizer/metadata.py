@@ -5,7 +5,7 @@ import warnings
 import exifread
 import pillow_heif
 import rawpy
-from PIL import Image
+from PIL import Image, ImageOps
 
 from . import dng
 
@@ -21,7 +21,11 @@ def raw_exif(path):
               "EXIF DateTimeOriginal", "EXIF OffsetTimeOriginal"]
     values = [str(fields[k]) if k in fields else None for k in labels]
     if values[3]:
-        values[3] = int(fields[labels[3]].values[0])
+        try:
+            orientation = int(fields[labels[3]].values[0])
+            values[3] = orientation if 1 <= orientation <= 8 else None
+        except (IndexError, TypeError, ValueError, AttributeError):
+            values[3] = None
     return values
 
 
@@ -33,33 +37,69 @@ def image_exif(im):
             sub.get(36867, fields.get(36867)), sub.get(36881, fields.get(36881))]
 
 
+def check_size(width, height):
+    if width <= 0 or height <= 0:
+        raise ValueError("RAW 尺寸无效")
+    if Image.MAX_IMAGE_PIXELS and width * height > Image.MAX_IMAGE_PIXELS:
+        raise Image.DecompressionBombError("RAW 像素超过安全上限")
+
+
 def raw_preview(raw):
     try:
         thumb = raw.extract_thumb()
         if thumb.format == rawpy.ThumbFormat.JPEG:
-            with Image.open(io.BytesIO(thumb.data)) as im:
+            with Image.open(io.BytesIO(thumb.data), formats=["JPEG"]) as im:
+                check_size(*im.size)
                 im.load()
-            return "embedded-jpeg"
-    except (rawpy.LibRawError, OSError, ValueError):
+                orientation = im.getexif().get(274)
+                ImageOps.exif_transpose(im, in_place=True)
+                # LibRaw uses 3, 5, 6 for 180, CCW and CW. Portrait previews
+                # may already be physically rotated by the camera.
+                flip = raw.sizes.flip
+                turn = {3: Image.Transpose.ROTATE_180, 5: Image.Transpose.ROTATE_90,
+                        6: Image.Transpose.ROTATE_270}.get(flip)
+                if not orientation and turn is not None and (
+                        flip == 3 or (im.width > im.height) == (raw.sizes.width > raw.sizes.height)):
+                    return im.transpose(turn).convert("RGB"), "embedded-jpeg"
+                return im.convert("RGB"), "embedded-jpeg"
+    except PermissionError:
+        raise
+    except (rawpy.LibRawError, OSError, ValueError, SyntaxError):
         pass
-    raw.postprocess(half_size=True)
-    return "libraw"
+    pixels = raw.postprocess(half_size=True)
+    if pixels.ndim != 3 or pixels.shape[2] != 3 or pixels.dtype.name != "uint8":
+        raise ValueError("LibRaw RGB 输出无效")
+    check_size(pixels.shape[1], pixels.shape[0])
+    return Image.fromarray(pixels), "libraw"
+
+
+def decode_raw(source, is_dng):
+    try:
+        with rawpy.imread(source) as raw:
+            size = raw.sizes.width, raw.sizes.height
+            check_size(*size)
+            image, method = raw_preview(raw)
+            return image, method, size
+    except PermissionError:
+        raise
+    except (rawpy.LibRawError, OSError, ValueError) as exc:
+        if not is_dng:
+            raise ValueError("RAW 无法解码，可能损坏或当前版本不支持") from exc
+    if isinstance(source, str):
+        with open(source, "rb") as stream:
+            image = dng.preview(stream)
+    else:
+        source.seek(0)
+        image = dng.preview(source)
+    return image, "dng-jpeg", image.size
 
 
 def read(path,full_heif=True):
     frames, preview, warning = [], None, None
     if path.suffix.lower() in RAW:
         fmt = "RAW"
-        try:
-            with rawpy.imread(str(path)) as raw:
-                width, height = raw.sizes.width, raw.sizes.height
-                preview = raw_preview(raw)
-        except (rawpy.LibRawError, OSError, ValueError):
-            if path.suffix.lower() != ".dng":
-                raise
-            with path.open("rb") as stream, dng.preview(stream) as im:
-                width, height = im.size
-                preview = "dng-jpeg"
+        image, preview, (width, height) = decode_raw(str(path), path.suffix.lower() == ".dng")
+        image.close()
         try:
             fields = raw_exif(path)
         except Exception as exc:

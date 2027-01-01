@@ -4,10 +4,10 @@ import io
 from collections import OrderedDict
 from threading import Lock
 
-import rawpy
 from PIL import Image, ImageOps
 
-from .. import dng, scan
+from .. import scan
+from ..metadata import decode_raw
 
 # At most 64 RGB previews of 448 x 448 (under 37 MiB). Never store EXIF or full images.
 _heif_previews=OrderedDict()
@@ -78,21 +78,9 @@ def decode(row,payload,*,first_only=False,edge=448):
         except (ValueError,OSError) as exc:
             raise OSError(f"HEIC / HEIF 主图解码失败，请检查文件完整性与编码支持。{exc}") from exc
     if row["format"]=="RAW":
-        if row["preview"]=="dng-jpeg":
-            return [dng.preview(stream,edge)]
-        try:
-            with rawpy.imread(stream) as raw:
-                if row["preview"]=="embedded-jpeg":
-                    with Image.open(io.BytesIO(raw.extract_thumb().data)) as thumb:
-                        im=ImageOps.exif_transpose(thumb).convert("RGB")
-                else:
-                    im=Image.fromarray(raw.postprocess(half_size=True))
-                im.thumbnail((edge,edge))
-                return [im]
-        except (rawpy.LibRawError,OSError,ValueError):
-            if not row["path"].lower().endswith(".dng"):
-                raise
-            return [dng.preview(stream,edge)]
+        image, _, _ = decode_raw(stream, row["path"].lower().endswith(".dng"))
+        image.thumbnail((edge, edge))
+        return [image]
     with Image.open(stream) as im:
         if first_only and im.format=="JPEG":
             # Let Pillow request a scaled JPEG decode before loading or rotating pixels.

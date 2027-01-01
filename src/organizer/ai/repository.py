@@ -134,6 +134,9 @@ def save(db, run, version, evidence, vector=None, second=None):
         main,tags,description=None,{},output["description"]
     score=evidence["scores"].get(main)
     if vector is not None:
+        if evidence.get("rawDecoder"):
+            # Replace the vector in the same transaction as the new RAW prediction.
+            db.execute("DELETE FROM features WHERE version=? AND encoder=?", (version,ENCODER))
         db.execute("INSERT OR IGNORE INTO features VALUES(?,?,?,?)",
                    (version,ENCODER,len(vector),vector.astype("<f4").tobytes()))
     db.execute("""INSERT INTO ai_predictions VALUES(?,?,?,?,?,NULL,'pending',?,?,?)

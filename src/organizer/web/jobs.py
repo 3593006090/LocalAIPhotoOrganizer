@@ -49,7 +49,7 @@ def preview_ai(db,data,*,frozen=None):
                 from . import queries,source_panel
                 query = data["filter"]
                 if not isinstance(query,dict) or not any((query.get("source") or {}).values()) and not any(
-                        query.get(k) for k in ("q","status","category","tag","pixels","fromDate","toDate",
+                        query.get(k) for k in ("q","status","category","tag","formats","pixels","fromDate","toDate",
                                               "folder","flag","scheme","semantic","similar")):
                     raise ValueError("请先设置筛选条件")
                 ids = queries.library(db,dict(query,reviewQueue=True,board=True))["ids"]

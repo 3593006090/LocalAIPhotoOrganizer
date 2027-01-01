@@ -568,6 +568,13 @@ class Integration(unittest.TestCase):
         engine.execute(self.db,2,fake(),progress=lambda _:None)
         self.assertTrue(self.db.execute("SELECT 1 FROM image_tags WHERE version=?",
                                         (row["version"],)).fetchone())
+        version=row["version"]
+        with self.db:
+            self.db.execute("UPDATE ai_predictions SET evidence=json_remove(evidence,'$.rawDecoder') WHERE version=?", (version,))
+            self.db.execute("UPDATE features SET vector=zeroblob(length(vector)) WHERE version=?", (version,))
+        engine.execute(self.db,2,fake(),progress=lambda _:None)
+        self.assertTrue(self.db.execute("SELECT json_extract(evidence,'$.rawDecoder') FROM ai_predictions WHERE version=?", (version,)).fetchone()[0])
+        self.assertTrue(any(self.db.execute("SELECT vector FROM features WHERE version=?", (version,)).fetchone()[0]))
         self.assertEqual(path.read_bytes(),data)
 
     def test_raw_and_gif(self):

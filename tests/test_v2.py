@@ -266,6 +266,36 @@ class Confirm(Prepared):
         self.assertEqual(queries.library(self.db,dict(board=True,status="confirmed"))["total"],2)
 
 
+class FormatScope(Prepared):
+    count = 116
+
+    def test_format_scope(self):
+        from organizer.web.queries import library
+        from organizer.organize import rejections
+        db = self.db
+        with db:
+            db.execute("UPDATE versions SET format=CASE WHEN id<=110 THEN 'RAW' ELSE 'JPEG' END")
+            db.execute("UPDATE files SET name=name||CASE WHEN version<=101 THEN '.Cr3' WHEN version<=110 THEN '.ARW' ELSE '.jpg' END")
+        f = dict(board=True,pageSize=100,page=1,formats=["CR3","ARW"])
+        result = library(db,f)
+        self.assertEqual((result["total"],len(result["items"])),(110,10))
+        self.assertEqual(library(db,dict(f,formatCounts=True))["counts"],dict(CR3=101,ARW=9,JPEG=6))
+        self.assertEqual(library(db,dict(formats=["RAW","CR3"]))["total"],110)
+        self.assertEqual(library(db,dict(f,formats=["NEF"]))["total"],0)
+        with self.assertRaises(ValueError):
+            library(db,dict(formats=["unknown"]))
+        self.save(*(self.entry(i,target="插画") for i in (1,2,3)))
+        data=dict(action="batch",ids=[4,5],revision=library(db,f)["revision"])
+        plan=rejections.marks(db,self.folder,dict(data,preview=True))
+        rejections.marks(db,self.folder,dict(data,digest=plan["digest"]))
+        request=dict(task="all",filter=f,scheme=self.plan["id"])
+        request["plan"]=jobs.preview_ai(db,request)
+        self.assertEqual(request["plan"]["count"],105)
+        self.save(self.entry(6,target="插画"))
+        with self.assertRaisesRegex(ValueError,"重新预览"):
+            jobs.Jobs.start_ai(None,db,request)
+
+
 class CrossPage(Prepared):
     count=103
 
