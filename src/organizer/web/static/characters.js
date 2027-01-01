@@ -320,3 +320,53 @@ $('subjects').onclick=()=>{
  }
  run(async()=>{({albums,legacy}=await request('albums'));edit()});
 };
+
+$('people').onclick=()=>{
+ const panel=el('div',null,'subject-search'),status=el('p'),grid=el('div',null,'subject-grid');
+ modal('照片人物 · 实验 · 默认关闭').append(panel);
+ const [version]=selected,scope=structuredClone(filter);
+ let key,closed=false;
+ async function clear(){
+  closed=true;
+  if(key)await api('people',{action:'clear',token:key}).catch(()=>{});
+  grid.replaceChildren();
+ }
+ $('modal').addEventListener('close',clear,{once:true});
+ panel.append(status,grid);
+ status.textContent='请仅勾选一张有权处理的照片。点脸后分析当前筛选全部页，请先确保范围均为授权照片。人脸特征仅用于本次本地检索，关闭后清除，不备份。';
+ function display(v,boxes,choose){
+  const stage=el('div',null,'subject-stage');stage.append(photo(v));grid.append(stage);
+  boxes.forEach(([x,y,w,h],i)=>{
+   const mark=choose?button(String(i+1),()=>choose(i)):el('i');
+   Object.assign(mark.style,{position:'absolute',left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%',border:'3px solid #2684ff',background:'transparent',padding:0,minWidth:0,minHeight:0,margin:0});
+   stage.append(mark);
+  });
+ }
+ if(selected.size!==1)return;
+ const enable=button('本工程本次启用并检测参考',async()=>{
+  enable.disabled=true;
+  try{
+   const r=await api('people',{action:'enable',version,filter:scope});key=r.token;
+   if(closed)return clear();
+   enable.remove();
+   panel.insertBefore(button('关闭并清除本次人脸数据',()=>$('modal').close()),grid);
+   status.textContent='点选目标脸 · 将分析 '+r.total+' 张照片';
+   display(version,r.boxes,async face=>{
+    grid.replaceChildren();
+    let errors=0;
+    const hits=[];
+    try{
+     for(let offset=0;offset<r.total&&!closed;offset+=12){
+      status.textContent='正在本地分析 '+offset+' / '+r.total;
+      const batch=await api('people',{action:'match',token:key,face,offset});
+      hits.push(...batch.hits);errors+=batch.errors;
+     }
+     if(closed)return;
+     status.textContent='待核对 '+hits.length+' 张 · 异常 '+errors+' 张 · 不自动确认身份';
+     for(const [id,box] of hits.sort((a,b)=>b[2]-a[2]))display(id,[box]);
+    }catch(e){status.textContent=e.message}
+   });
+  }catch(e){status.textContent=e.message;enable.disabled=false}
+ });
+ panel.append(enable);
+};

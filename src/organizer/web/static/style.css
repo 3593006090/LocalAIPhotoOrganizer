@@ -910,3 +910,5 @@ header #workspace {background:white;border-color:var(--line)}
 .subject-stage i{position:absolute;border:3px solid #0b65ed;box-shadow:inset 0 0 0 1px white;pointer-events:none}
 .subject-grid input{width:24%;min-width:0;margin:8px 0}
 .subject-search button{margin:3px;white-space:normal}
+
+.subject-grid>.subject-stage{align-self:start;max-width:440px;touch-action:auto;cursor:auto}
