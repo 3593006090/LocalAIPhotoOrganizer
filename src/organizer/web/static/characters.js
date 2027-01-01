@@ -204,6 +204,8 @@ $('subjects').onclick=()=>{
  const refs=Object.fromEntries([...selected].map(v=>[v,[0,0,1,1]]));
  const scope=structuredClone(filter),votes=[];
  let token,page=0,serial=0,album='',albums={},legacy=[];
+ const detail=el('input');detail.type='checkbox';
+ const choice=el('label','探索跨画风 · DINOv2（可选，耗时较长）');choice.prepend(detail);
  const name=el('input');name.placeholder='相册名称';name.maxLength=60;
  function saveButton(){
   controls.append(name,button('保存参考及确认结果',()=>run(async()=>{
@@ -260,6 +262,7 @@ $('subjects').onclick=()=>{
    card.append(button('整图',()=>{box.splice(0,4,0,0,1,1);paint()}));
   }
   controls.replaceChildren(button('预览当前筛选 · 所有页',()=>run(preview)));
+  controls.append(choice);
   if(filter.subjectIds?.length)controls.append(button('清除相册筛选',()=>show([])));
   for(const [id,a] of Object.entries(albums)){
    const row=el('p',a.name+' · '+a.body.members.length+' 张 ');
@@ -278,7 +281,7 @@ $('subjects').onclick=()=>{
   }));
  }
  async function preview(){
-  const p=await request('preview',{refs,filter:scope,album,albumRevision:albums[album]?.revision});
+  const p=await request('preview',{refs,filter:scope,detail:detail.checked,album,albumRevision:albums[album]?.revision});
   token=p.token;
   status.textContent='请确认当前筛选均为插画 · 待分析 '+p.total+' 张 · 跳过异常 '+p.errors+' 张';
   controls.replaceChildren(button('调整参考',edit));
@@ -292,6 +295,7 @@ $('subjects').onclick=()=>{
     if(!root.isConnected||!$('modal').open){await request('cancel');return}
     offset=step.offset;
     root.dataset.errors=step.errors;
+    root.dataset.mode=step.detail?"DINOv2 融合":detail.checked?"增强不可用，已退回 SigLIP":"SigLIP";
    }
    await render();
   })));
@@ -300,7 +304,7 @@ $('subjects').onclick=()=>{
   const {results}=await request('rank',{votes});
   const last=Math.max(0,Math.ceil(results.length/12)-1);
   page=Math.min(page,last);
-  status.textContent='未保存 · 待核对 '+results.length+' 张 · 已确认 '+votes.filter(x=>x[2]==='yes').length+' 张 · 异常 '+root.dataset.errors;
+  status.textContent=root.dataset.mode+' · 未保存 · 待核对 '+results.length+' 张 · 已确认 '+votes.filter(x=>x[2]==='yes').length+' 张 · 异常 '+root.dataset.errors;
   controls.replaceChildren(button('撤销',()=>run(async()=>{votes.pop();await render()})));
   saveButton();
   if(page)controls.append(button('上一页',()=>run(async()=>{page--;await render()})));

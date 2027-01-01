@@ -17,6 +17,7 @@ if __name__ == '__main__':
             page.get_by_role('button',name=label,exact=True).first.click()
         click('找同一角色')
         page.get_by_label('左',exact=True).first.fill("10")
+        page.get_by_label("探索跨画风",exact=False).check()
         click("预览当前筛选 · 所有页")
         click("指定为插画并查找")
         panel = page.locator('.subject-search')

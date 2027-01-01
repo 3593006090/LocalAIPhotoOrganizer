@@ -61,7 +61,7 @@ def handle(db, state, data):
                 known.add(sha)
         frozen = freeze(rows,ids,'art',body["members"]+body["negative"])
         token = uuid4().hex
-        state.subject = dict(album=key,old=old,body=body,token=token,revision=revision,refs=refs,items=frozen,
+        state.subject = dict(detail=data.get("detail") is True,extra={},album=key,old=old,body=body,token=token,revision=revision,refs=refs,items=frozen,
                              vectors={},errors=errors,offset=0)
         return dict(token=token,total=len(frozen),errors=errors)
     q = getattr(state,'subject',None)
@@ -81,10 +81,24 @@ def handle(db, state, data):
                 q["encoder"] = Encoder()
             except Exception:
                 raise ValueError("无法加载本地 SigLIP，请检查权重与内存") from None
+        if q["detail"] and "model" not in q:
+            from ..subject_detail import Details
+            try:
+                q["model"] = Details(q["encoder"].device)
+            except Exception:
+                q["detail"] = False
         def encode(v, boxes):
             row = source(db,v)
             img = frames.decode(row,frames.snapshot(row),first_only=True,edge=896)[0]
-            vectors[v] = q["encoder"].encode([crop(img,b) for b in boxes])
+            regions = [crop(img,b) for b in boxes]
+            vectors[v] = q["encoder"].encode(regions)
+            if q["detail"]:
+                try:
+                    q["extra"][v] = q["model"].encode(regions)
+                except (RuntimeError,ValueError,MemoryError):
+                    q["detail"] = False
+                    q["extra"].clear()
+                    q.pop("model",None)
         for v,box in refs.items():
             if v not in vectors:
                 encode(v,[box])
@@ -97,8 +111,9 @@ def handle(db, state, data):
                 q["errors"] += 1
             q["offset"] += 1
         if q["offset"] == len(q["items"]):
+            q.pop("model",None)
             q.pop("encoder").engine.release()
-        return dict(offset=q["offset"],errors=q["errors"])
+        return dict(offset=q["offset"],errors=q["errors"],detail=q["detail"])
     if action == 'cancel':
         state.subject = None
         return {}
@@ -117,7 +132,15 @@ def handle(db, state, data):
             negative.append(vectors[v][k])
     pool = ((v,sha,k,x) for v,sha in q["items"] if v not in hidden
             for k,x in enumerate(vectors.get(v,())))
-    return dict(results=rank(pool,positive,negative,denied))
+    enhance = None
+    if q["detail"]:
+        from ..subject_detail import fusion, unit
+        extra = q["extra"]
+        points = [(v,0) for v in refs]+[(v,k) for v,k,d in data["votes"] if d=="yes"]
+        anchors = [(unit(vectors[v][k]),extra[v][k]) for v,k in points]
+        def enhance(v,k,vec):
+            return max(fusion(float(vec@x),extra[v][k],b) for x,b in anchors)
+    return dict(results=rank(pool,positive,negative,denied,enhance=enhance))
 
 
 def albums(db):

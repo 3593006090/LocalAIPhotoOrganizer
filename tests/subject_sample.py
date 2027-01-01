@@ -31,6 +31,11 @@ def main(root):
             vectors = encoder.encode([crop(image,WINDOWS[k]) for k in indices])
             rows.extend((i,i,k,v) for k,v in zip(indices,vectors))
         print('encode',len(images),len(indices),time.perf_counter()-start)
+    from organizer.subject_detail import Details, correspondence, fusion
+    details = Details(encoder.device)
+    start = time.perf_counter()
+    extra = [details.encode([crop(im,b) for b in WINDOWS]) for im in images]
+    print("detail seconds",time.perf_counter()-start)
     base = rows[:len(images)]
     first = set()
     for pool, refs in [(base,base[:1]),(base,base[:3]),(rows,base[:3]),(rows,base[:3]+rows[48:52])]:
@@ -39,6 +44,29 @@ def main(root):
         ids = {v for v,k,s in result}
         first = first or ids
         print('ms',1000*(time.perf_counter()-start),'overlap',len(first & ids),'local',sum(k>0 for v,k,s in result))
+
+    from organizer.search.vectors import unit
+    for mode in ('detail','fusion','simulated'):
+        start = time.perf_counter()
+        best = {}
+        for v,sha,k,x in rows:
+            if v<3:
+                continue
+            a = extra[v][k]
+            scores = []
+            for i in range(3):
+                b = extra[i][0]
+                cosine = float(unit(x)@unit(base[i][-1]))
+                scores.append(cosine*.75+.25*correspondence(a,b) if mode=='detail'
+                              else fusion(cosine,a,b))
+            value = max(scores)
+            if mode=='simulated':
+                value -= .25*max(0,float(unit(x)@unit(base[3][-1])))
+                if v==3:
+                    continue
+            best[v] = max(best.get(v,(-1,0)),(value,k))
+        top = sorted(best,key=best.get,reverse=True)[:10]
+        print(mode,1000*(time.perf_counter()-start),len(first.intersection(top)),sum(best[v][1]>0 for v in top))
 
 
 if __name__ == '__main__':

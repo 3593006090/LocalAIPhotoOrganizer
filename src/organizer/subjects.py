@@ -10,7 +10,7 @@ def freeze(rows, selected, kind, excluded=()):
                                if online and media == kind and kind and v in allowed))
 
 
-def rank(rows, refs, negative=(), denied=(), block=512):
+def rank(rows, refs, negative=(), denied=(), block=512, enhance=None):
     """Maximum positive cosine per work, penalized by nearest explicit counterexample."""
     positives = [unit(x) for x in refs]
     if not positives:
@@ -32,6 +32,8 @@ def rank(rows, refs, negative=(), denied=(), block=512):
             continue
         matrix = np.stack([row[-1] for row in valid])
         scores = (matrix @ np.stack(positives).T).max(axis=1)
+        if enhance:
+            scores = np.array([enhance(v,k,vec) for v,_,k,vec in valid])
         if negatives:
             scores -= .25 * np.maximum(0, (matrix @ np.stack(negatives).T).max(axis=1))
         for (v, sha, region, _), score in zip(valid, scores):
