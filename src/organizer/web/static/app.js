@@ -327,7 +327,7 @@ async function refresh(){
 function clearFilters(){
  clearTimeout(searchTimer);
  pane('gallery');
- Object.assign(filter,{source:null,formats:[],pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
+ Object.assign(filter,{subjectIds:[],source:null,formats:[],pixels:null,folder:'',scheme:'',flag:'',status:'',category:'',q:'',tag:'',semantic:'',similar:0,fromDate:'',toDate:''});
  $('search').value='';$('mode').value='name';$('search').placeholder='搜索文件名';return reset();
 }
 function confidence(v){return v==null?'未校准':(v*100).toFixed(1)+'%'}

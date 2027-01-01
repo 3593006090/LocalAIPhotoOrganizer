@@ -203,7 +203,19 @@ $('subjects').onclick=()=>{
  modal('找同一角色 · 实验').append(root);
  const refs=Object.fromEntries([...selected].map(v=>[v,[0,0,1,1]]));
  const scope=structuredClone(filter),votes=[];
- let token,page=0,serial=0;
+ let token,page=0,serial=0,album='',albums={},legacy=[];
+ const name=el('input');name.placeholder='相册名称';name.maxLength=60;
+ function saveButton(){
+  controls.append(name,button('保存参考及确认结果',()=>run(async()=>{
+   const r=await request('save',{name:name.value,votes});
+   status.textContent='已保存 · 参考和明确确认的图片已加入相册';
+   controls.replaceChildren(button('查看相册',()=>show([r.id])));
+   grid.replaceChildren();
+  })));
+ }
+ function show(ids){
+  $('modal').close();filter.subjectIds=ids;reset();
+ }
  const status=el('p'),controls=el('div'),grid=el('div',null,'subject-grid');
  root.append(status,controls,grid);
  const request=(action,extra={})=>api('subjects',{action,token,...extra});
@@ -244,16 +256,34 @@ $('subjects').onclick=()=>{
     };
     stage.onlostpointercapture=()=>stage.onpointermove=null;
    };
+   card.append(button('移除参考',()=>{delete refs[id];edit()}));
    card.append(button('整图',()=>{box.splice(0,4,0,0,1,1);paint()}));
   }
   controls.replaceChildren(button('预览当前筛选 · 所有页',()=>run(preview)));
+  if(filter.subjectIds?.length)controls.append(button('清除相册筛选',()=>show([])));
+  for(const [id,a] of Object.entries(albums)){
+   const row=el('p',a.name+' · '+a.body.members.length+' 张 ');
+   row.append(button('查看成员',()=>show([id])),button('继续查找',()=>{
+    album=id;name.value=a.name;name.disabled=true;
+    for(const id of Object.keys(refs))delete refs[id];
+    Object.assign(refs,a.body.refs);delete scope.subjectIds;edit();
+   }));
+   if(a.undo)row.append(button('撤销上次追加',()=>run(async()=>{
+    await request('undo',{album:id,revision:a.revision});$('subjects').click();
+   })));
+   controls.append(row);
+  }
+  for(const group of legacy)controls.append(button('导入星标 · '+group.name,()=>{
+   for(const v of group.references)refs[v]=[0,0,1,1];edit();
+  }));
  }
  async function preview(){
-  const p=await request('preview',{refs,filter:scope});
+  const p=await request('preview',{refs,filter:scope,album,albumRevision:albums[album]?.revision});
   token=p.token;
   status.textContent='请确认当前筛选均为插画 · 待分析 '+p.total+' 张 · 跳过异常 '+p.errors+' 张';
   controls.replaceChildren(button('调整参考',edit));
   grid.replaceChildren();
+  if(!p.total)saveButton();
   if(p.total)controls.append(button('指定为插画并查找',()=>run(async()=>{
    let offset=0;
    while(offset<p.total){
@@ -272,6 +302,7 @@ $('subjects').onclick=()=>{
   page=Math.min(page,last);
   status.textContent='未保存 · 待核对 '+results.length+' 张 · 已确认 '+votes.filter(x=>x[2]==='yes').length+' 张 · 异常 '+root.dataset.errors;
   controls.replaceChildren(button('撤销',()=>run(async()=>{votes.pop();await render()})));
+  saveButton();
   if(page)controls.append(button('上一页',()=>run(async()=>{page--;await render()})));
   if(page<last)controls.append(button('下一页',()=>run(async()=>{page++;await render()})));
   grid.replaceChildren();
@@ -283,5 +314,5 @@ $('subjects').onclick=()=>{
    grid.append(card);
   }
  }
- edit();
+ run(async()=>{({albums,legacy}=await request('albums'));edit()});
 };

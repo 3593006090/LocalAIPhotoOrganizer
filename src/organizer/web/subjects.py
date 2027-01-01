@@ -1,4 +1,5 @@
 """One disposable illustration query per project context."""
+import json
 from uuid import uuid4
 from . import queries
 from ..ai import frames
@@ -15,7 +16,25 @@ def source(db, v):
 def handle(db, state, data):
     action = data["action"]
     revision = db.execute("SELECT revision FROM review_settings").fetchone()[0]
+    if action == "albums":
+        from ..oc.service import memberships
+        return dict(albums=albums(db),legacy=[g for g in memberships(db).values()
+                    if g["confirmed"] and g["references"]])
+    if action == "undo":
+        from .review import backup
+        backup(db,state.folder)
+        with db:
+            if not db.execute("""UPDATE subject_albums SET body=previous,previous=NULL,revision=revision+1
+                    WHERE id=? AND revision=? AND previous IS NOT NULL""",
+                    (data["album"],data["revision"])).rowcount:
+                raise ValueError("没有可撤销的修改")
+        return {}
     if action == "preview":
+        key = data.get("album") or uuid4().hex
+        old = albums(db).get(key)
+        if data.get("album") and (not old or old["revision"] != data["albumRevision"]):
+            raise ValueError("请重开相册")
+        body = old["body"] if old else dict(refs={},members=[],negative=[],regions=[])
         scope = data["filter"]
         if scope.get("semantic") or scope.get("similar"):
             raise ValueError("请先退出语义或相似搜索")
@@ -40,9 +59,9 @@ def handle(db, state, data):
             if sha not in known:
                 rows.append((v,sha,'art',True))
                 known.add(sha)
-        frozen = freeze(rows,ids,'art')
+        frozen = freeze(rows,ids,'art',body["members"]+body["negative"])
         token = uuid4().hex
-        state.subject = dict(token=token,revision=revision,refs=refs,items=frozen,
+        state.subject = dict(album=key,old=old,body=body,token=token,revision=revision,refs=refs,items=frozen,
                              vectors={},errors=errors,offset=0)
         return dict(token=token,total=len(frozen),errors=errors)
     q = getattr(state,'subject',None)
@@ -50,6 +69,8 @@ def handle(db, state, data):
         raise ValueError("范围已过期，请重新预览")
     vectors = q["vectors"]
     refs = q["refs"]
+    if action == "save":
+        return q.get("saved") or save(db,state,q,data)
     if action == "step":
         if data["offset"] != q["offset"]:
             raise ValueError("批次已变化")
@@ -84,7 +105,7 @@ def handle(db, state, data):
     if action != "rank" or q["offset"] != len(q["items"]):
         raise ValueError("请先分析")
     positive = [vectors[v][0] for v in refs]
-    negative, denied, hidden = [], set(), set()
+    negative, denied, hidden = [], set(map(tuple,q["body"]["regions"])), set()
     for v,k,decision in data["votes"]:
         if decision == "region":
             denied.add((v,k))
@@ -97,3 +118,51 @@ def handle(db, state, data):
     pool = ((v,sha,k,x) for v,sha in q["items"] if v not in hidden
             for k,x in enumerate(vectors.get(v,())))
     return dict(results=rank(pool,positive,negative,denied))
+
+
+def albums(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='subject_albums'").fetchone():
+        return {}
+    return {i:dict(name=n,revision=r,body=json.loads(b),undo=bool(p))
+            for i,n,r,b,p in db.execute("SELECT * FROM subject_albums")}
+
+
+def save(db,state,q,data):
+    from .review import backup
+    name = data["name"].strip()
+    if not 1 <= len(name) <= 60:
+        raise ValueError("请填写 1–60 字角色名")
+    current = albums(db)
+    key = q["album"]
+    if any(i != key and a["name"] == name for i,a in current.items()):
+        raise ValueError("相册名称已存在")
+    old = current.get(key)
+    if old != q["old"]:
+        raise ValueError("相册已变更，请重开")
+    body = json.loads(json.dumps(q["body"]))
+    body["refs"] = q["refs"]
+    body["members"] = sorted(set(body["members"]).union(q["refs"]))
+    for v,k,decision in data["votes"]:
+        if v in q["refs"] or v not in q["vectors"] or not 0 <= k < len(WINDOWS):
+            raise ValueError("候选已变化")
+        if decision in ("yes","no"):
+            body["members" if decision=="yes" else "negative"].append(v)
+        elif decision == "region":
+            body["regions"].append([v,k])
+    for v in set(q["refs"]).union(v for v,k,d in data["votes"] if d!="skip"):
+        frames.verify(source(db,v))
+    backup(db,state.folder)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS subject_albums(
+          id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,revision INTEGER NOT NULL,
+          body TEXT NOT NULL,previous TEXT)""")
+        if old:
+            if not db.execute("""UPDATE subject_albums SET previous=body,body=?,revision=revision+1
+                              WHERE id=? AND revision=?""",
+                              (json.dumps(body),key,old["revision"])).rowcount:
+                raise ValueError("相册已变更")
+        else:
+            db.execute("INSERT INTO subject_albums VALUES(?,?,1,?,NULL)",(key,name,json.dumps(body)))
+    q["saved"] = dict(id=key)
+    return q["saved"]

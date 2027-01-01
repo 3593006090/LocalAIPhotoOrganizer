@@ -55,6 +55,13 @@ def library(db,data,stats=None,matches=None,features=None,*,counts_only=False):
         args.append(status)
     else:
         conditions.append("status IN ('pending','confirmed')")
+    if data.get("subjectIds"):
+        from .subjects import albums
+        groups = albums(db)
+        members = {v for key in data["subjectIds"] if key in groups
+                   for v in groups[key]["body"]["members"]}
+        conditions.append("version IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(sorted(members)))
     if data.get("category"):
         conditions.append("coalesce(category,'00')=?")
         args.append(data["category"])

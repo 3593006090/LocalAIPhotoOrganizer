@@ -30,5 +30,12 @@ if __name__ == '__main__':
             assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
             if width==1366:
                 page.screenshot(path=str(ROOT/'subject-demo.png'))
+        panel.get_by_placeholder('相册名称').fill('演示')
+        click('保存参考及确认结果')
+        expect(panel).to_contain_text('已保存')
+        click('查看相册')
+        expect(page.locator('.card')).to_have_count(1)
+        click('找同一角色')
+        expect(page.locator('.subject-search')).to_contain_text('演示')
         browser.close()
         server.shutdown()
