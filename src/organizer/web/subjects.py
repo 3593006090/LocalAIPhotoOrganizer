@@ -4,7 +4,7 @@ from uuid import uuid4
 from . import queries
 from ..ai import frames
 from ..subject_encoder import Encoder, WINDOWS, crop
-from ..subjects import rank, freeze
+from ..subjects import rank, freeze, agreement
 
 
 def source(db, v):
@@ -184,7 +184,7 @@ def handle(db, state, data):
             hidden.add(v)
         if decision == "yes":
             positive.append(vectors[v][k])
-        elif decision in ("no","region"):
+        elif decision == "no":
             negative.append(vectors[v][k])
     pool = ((v,sha,k,x) for v,sha in q["items"] if v not in hidden
             for k,x in enumerate(vectors.get(v,())))
@@ -195,7 +195,7 @@ def handle(db, state, data):
         points = [(v,0) for v in refs]+[(v,k) for v,k,d in data["votes"] if d=="yes"]
         anchors = [(unit(vectors[v][k]),extra[v][k]) for v,k in points]
         def enhance(v,k,vec):
-            return max(fusion(float(vec@x),extra[v][k],b) for x,b in anchors)
+            return agreement([fusion(float(vec@x),extra[v][k],b) for x,b in anchors])
     if any(q["marks"].values()):
         from ..search.vectors import unit
         import numpy as np
@@ -203,7 +203,7 @@ def handle(db, state, data):
         originals = np.stack([unit(z) for z in positive])
         base = enhance
         def marked(v,k,vec):
-            score = base(v,k,vec) if base else float((originals@vec).max())
+            score = base(v,k,vec) if base else float(agreement(originals@vec))
             return .85*score+.15*float((parts@vec).max())
         enhance = marked
     return dict(results=rank(pool,positive,negative,denied,enhance=enhance))

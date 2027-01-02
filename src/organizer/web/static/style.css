@@ -912,3 +912,32 @@ header #workspace {background:white;border-color:var(--line)}
 .subject-search button{margin:3px;white-space:normal}
 
 .subject-grid>.subject-stage{align-self:start;max-width:440px;touch-action:auto;cursor:auto}
+
+#modal:has(.oc-switch){width:min(1170px,96vw)}
+.oc-switch,.oc-actions,.oc-saved:not(:empty):not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.oc-switch{margin:0 0 20px;padding:6px;background:var(--surface);border-radius:22px}
+.oc-switch button{min-height:36px;border:none;background:transparent;color:#444746;gap:8px;padding:0 20px}
+.oc-switch button[aria-pressed=true]{background:#c2e7ff;color:#001d35;font-weight:600}
+.oc-switch span{margin-inline:auto 14px;color:#526276;font-size:13px}
+.oc-saved:not(:empty){margin-bottom:16px;padding:12px;background:#eef6ff;border-radius:18px}
+.oc-saved strong{margin:0 8px}
+.subject-search>p:first-child{background:#edf4ff;color:#234670;border-radius:16px;padding:16px 20px;line-height:1.65}
+.oc-actions>input{max-width:260px}
+.oc-actions>p,.subject-search details{flex-basis:100%;margin:4px 0}
+.subject-search summary{cursor:pointer;padding:10px;color:#385575}
+.subject-search details label{display:inline-flex;align-items:center;gap:8px;margin:6px}
+.oc-actions>label{display:flex;align-items:center;gap:8px;font-size:14px}
+.oc-actions>input+button,.subject-grid article:has(.oc-match)>button:first-of-type{background:#0b57d0;color:white}
+.subject-grid article:has(.oc-match){display:grid;grid-template-columns:1fr 1fr;gap:6px;background:white;border:1px solid #dce3ee;padding:10px;box-shadow:0 2px 5px #2035480a}
+.oc-match{grid-column:1/-1;position:relative;background:#eef2f8;display:grid;place-items:center;height:206px;border-radius:14px}
+.oc-match>div{position:relative;max-width:100%}
+.oc-match img{width:auto;max-height:206px;max-width:100%}
+.oc-match i{position:absolute;border:2px solid #fff;box-shadow:inset 0 0 0 2px #0b57d0;border-radius:10px}
+.oc-match small{position:absolute;top:8px;left:8px;background:#13233acf;color:#fff;border-radius:14px;padding:4px 10px}
+.subject-search .oc-face-preview{max-width:360px;max-height:320px;object-fit:contain}
+@media(max-width:620px){
+ .oc-switch{gap:2px;border-radius:16px}
+ .oc-switch button{padding:4px;flex:1;font-size:12px;white-space:nowrap}
+ .oc-switch .icon,.oc-switch span{display:none}
+ .oc-actions>input{max-width:100%}
+}

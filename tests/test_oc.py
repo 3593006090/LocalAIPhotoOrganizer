@@ -14,12 +14,14 @@ from organizer.web import review,queries
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def seed(base):
+def seed(base, artwork=None):
     src=base/"pictures"
     src.mkdir()
     folder=base/"state"
     for i in range(6):
         im=Image.new("RGB",(100,100),[(64,120,200),(61,130,200),(70,123,197),(201,94,64),(202,90,75),(40,44,60)][i])
+        if artwork:
+            im = artwork(i)
         im.save(src/f"item{i}.png")
     with storage.database(folder) as db:
         review.upgrade(db,folder)

@@ -42,7 +42,10 @@ class Faces:
                 aligned = self.encoder.alignCrop(pixels,face)
                 if cv2.Laplacian(aligned,cv2.CV_64F).var()<25:
                     continue
-                result.append(([x/w,y/h,a/w,b/h],unit(self.encoder.feature(aligned).flatten())))
+                # Fuse mirror views only after alignment, never mix two faces in a group shot.
+                original = unit(self.encoder.feature(aligned).flatten())
+                flipped = unit(self.encoder.feature(cv2.flip(aligned,1)).flatten())
+                result.append(([x/w,y/h,a/w,b/h],unit(original+flipped)))
         return result
 
 

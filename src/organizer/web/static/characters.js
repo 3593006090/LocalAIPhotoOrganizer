@@ -4,6 +4,37 @@ function ocBox(title){
  releaseDuplicatePhotos();
  return modal(title);
 }
+function ocWorkspace(active){
+ const body=ocBox('OC 角色分组'),bar=el('div',null,'oc-switch');
+ bar.setAttribute('role','group');bar.setAttribute('aria-label','分组工具');
+ for(const [id,label,symbol,open] of [
+  ['library','分组管理','grid',openCharacters],
+  ['art','找同一角色','spark',openIllustrations],
+  ['photo','找同一人物','person',openPeople]
+ ]){
+  const tab=button(label,()=>{
+   if(id===active)return;
+   const current=body.querySelector('.subject-search');
+   if(current?.dataset.dirty&&!confirm('切换后将丢弃未保存的核对结果，继续吗？'))return;
+   current?.dispatchEvent(new Event('leave'));
+   open();
+  });
+  tab.setAttribute('aria-pressed',id===active);
+  tab.prepend(icon(symbol));bar.append(tab);
+ }
+ bar.append(el('span','图库已选 '+selected.size+' 张'));
+ body.append(bar);
+ return body;
+}
+function onLeave(panel,cleanup){
+ function leave(){
+  $('modal').removeEventListener('close',leave);
+  panel.removeEventListener('leave',leave);
+  cleanup();
+ }
+ panel.addEventListener('leave',leave);
+ $('modal').addEventListener('close',leave);
+}
 function openCharacters(){
  return perform('加载角色分组',loadCharacters);
 }
@@ -15,7 +46,7 @@ async function loadCharacters(){
  ocList();
 }
 function ocList(view='all',query='',count=12){
- const data=ocData,d=ocBox('OC 角色分组');
+ const data=ocData,d=ocWorkspace('library');
  const shell=el('div',null,'oc-shell'),rail=el('nav'),panel=el('div',null,'oc-panel');
  rail.setAttribute('aria-label','角色库');
  shell.append(rail,panel);d.append(shell);
@@ -60,8 +91,20 @@ function ocList(view='all',query='',count=12){
  const results=el('div');
  panel.append(tools,el('p','Furry 图片 '+data.total+' 张 · 候选 '+candidates.length+' 组 · 已保存 '+groups.length+' 组','oc-summary'));
  if(data.unavailable)panel.append(el('p',data.unavailable+' 张缺少可用特征，已跳过。请先运行 AI 识别。'));
- panel.append(results);
+ const savedAlbums=el('section',null,'oc-saved');
+ panel.append(savedAlbums,results);
+ api('subjects',{action:'albums'}).then(({albums})=>{
+  if(!panel.isConnected)return;
+  for(const [id,a] of Object.entries(albums)){
+   const item=button(a.name+' · '+a.body.members.length+' 张',()=>{
+    $('modal').close();filter.subjectIds=[id];reset();
+   });
+   item.prepend(icon('gallery'));savedAlbums.append(item);
+  }
+  if(savedAlbums.childElementCount)savedAlbums.prepend(el('strong','插画相册'));
+ }).catch(()=>{savedAlbums.textContent='插画相册暂时不可用'});
  function render(){
+  savedAlbums.hidden=!['all','saved'].includes(view)||!!search.value;
   results.replaceChildren();
   for(const [key,tab] of tabs)tab.setAttribute('aria-pressed',key===view);
   const term=search.value.trim().toLowerCase();
@@ -211,10 +254,10 @@ function subjectTypes(){
  }
  return {panel,value:()=>({types,allowAI:ai.checked})};
 }
-$('subjects').onclick=()=>{
+function openIllustrations(){
  const mapping=subjectTypes();
  const root=el('section',null,'subject-search');
- modal('找同一角色 · 实验').append(root);
+ ocWorkspace('art').append(root);
  let marks={};
  const refs=Object.fromEntries([...selected].map(v=>[v,[0,0,1,1]]));
  const scope=structuredClone(filter),votes=[];
@@ -225,6 +268,7 @@ $('subjects').onclick=()=>{
  function saveButton(){
   controls.append(name,button('保存参考及确认结果',()=>run(async()=>{
    const r=await request('save',{name:name.value,votes});
+   delete root.dataset.dirty;
    status.textContent='已保存 · 参考和明确确认的图片已加入相册';
    controls.replaceChildren(button('查看相册',()=>show([r.id])));
    grid.replaceChildren();
@@ -234,9 +278,9 @@ $('subjects').onclick=()=>{
   $('modal').close();filter.subjectIds=ids;reset();
  }
  const status=el('p'),controls=el('div'),grid=el('div',null,'subject-grid');
- root.append(status,controls,grid);
+ controls.className='oc-actions';root.append(status,controls,grid);
  const request=(action,extra={})=>api('subjects',{action,token,...extra});
- $('modal').addEventListener('close',()=>{if(token)request('cancel').catch(()=>{})},{once:true});
+ onLeave(root,()=>{if(token)request('cancel').catch(()=>{})});
  function run(fn){
   const ticket=++serial;
   controls.inert=grid.inert=true;
@@ -285,6 +329,11 @@ $('subjects').onclick=()=>{
    card.append(button('整图',()=>{box.splice(0,4,0,0,1,1);paint()}));
   }
   controls.replaceChildren(button('预览当前筛选 · 所有页',()=>run(preview)));
+  controls.firstChild.classList.add('primary');
+  if(!Object.keys(refs).length){
+   controls.replaceChildren(button('回图库选参考图',()=>$('modal').close(),'primary'));
+   status.textContent='先在图库勾选 1–12 张插画，也可以从下方相册继续查找。';
+  }
   controls.append(choice,mapping.panel);
   if(filter.subjectIds?.length)controls.append(button('清除相册筛选',()=>show([])));
   for(const [id,a] of Object.entries(albums)){
@@ -295,7 +344,7 @@ $('subjects').onclick=()=>{
     Object.assign(refs,structuredClone(a.body.refs));marks=structuredClone(a.body.marks||{});delete scope.subjectIds;edit();
    }));
    if(a.undo)row.append(button('撤销上次追加',()=>run(async()=>{
-    await request('undo',{album:id,revision:a.revision});$('subjects').click();
+    await request('undo',{album:id,revision:a.revision});openIllustrations();
    })));
    controls.append(row);
   }
@@ -328,6 +377,7 @@ $('subjects').onclick=()=>{
   const {results}=await request('rank',{votes});
   const last=Math.max(0,Math.ceil(results.length/12)-1);
   page=Math.min(page,last);
+  if(votes.length)root.dataset.dirty='1';else delete root.dataset.dirty;
   status.textContent=root.dataset.mode+' · 未保存 · 待核对 '+results.length+' 张 · 已确认 '+votes.filter(x=>x[2]==='yes').length+' 张 · 异常 '+root.dataset.errors;
   controls.replaceChildren(button('撤销',()=>run(async()=>{votes.pop();await render()})));
   saveButton();
@@ -336,7 +386,15 @@ $('subjects').onclick=()=>{
   grid.replaceChildren();
   for(const [v,k] of results.slice(page*12,page*12+12)){
    const card=el('article');
-   card.append(photo(v),el('p',['整图','左侧','右侧','中上','中下'][k]));
+   const cover=el('div',null,'oc-match'),frame=el('div');
+   frame.append(photo(v));
+   if(k){
+    const outline=el('i');
+    outline.style.inset=['','0 40% 0 0','0 0 0 40%','0 20% 40%','40% 20% 0'][k];
+    frame.append(outline);
+   }
+   cover.append(frame,el('small',['整图','左侧','右侧','中上','中下'][k]));
+   card.append(cover);
    for(const [key,label] of Object.entries({yes:'是',no:'整图不是',region:'排除此框',skip:'跳过'}))
     card.append(button(label,()=>run(async()=>{votes.push([v,k,key]);await render()})));
    grid.append(card);
@@ -345,9 +403,9 @@ $('subjects').onclick=()=>{
  run(async()=>{({albums,legacy}=await request('albums'));edit()});
 };
 
-$('people').onclick=()=>{
+function openPeople(){
  const panel=el('div',null,'subject-search'),status=el('p'),grid=el('div',null,'subject-grid');
- modal('照片人物 · 实验 · 默认关闭').append(panel);
+ ocWorkspace('photo').append(panel);
  const [version]=selected,scope=structuredClone(filter),mapping=subjectTypes();
  let key,closed=false;
  async function clear(){
@@ -355,7 +413,7 @@ $('people').onclick=()=>{
   if(key)await api('people',{action:'clear',token:key}).catch(()=>{});
   grid.replaceChildren();
  }
- $('modal').addEventListener('close',clear,{once:true});
+ onLeave(panel,clear);
  panel.append(status,mapping.panel,grid);
  status.textContent='请仅勾选一张有权处理的照片。点脸后分析当前筛选全部页，请先确保范围均为授权照片。人脸特征仅用于本次本地检索，关闭后清除，不备份。';
  function display(v,boxes,choose){
@@ -366,13 +424,16 @@ $('people').onclick=()=>{
    stage.append(mark);
   });
  }
- if(selected.size!==1)return;
+ if(selected.size!==1){
+  panel.append(button('回图库选择一张照片',()=>$('modal').close(),'primary'));return;
+ }
+ const preview=photo(version);preview.className='oc-face-preview';grid.append(preview);
  const enable=button('本工程本次启用并检测参考',async()=>{
   enable.disabled=true;
   try{
    const r=await api('people',{...mapping.value(),action:'enable',version,filter:scope});key=r.token;
    if(closed)return clear();
-   enable.remove();mapping.panel.remove();
+   enable.remove();mapping.panel.remove();grid.replaceChildren();
    panel.insertBefore(button('关闭并清除本次人脸数据',()=>$('modal').close()),grid);
    status.textContent='点选目标脸 · 将分析 '+r.total+' 张照片';
    display(version,r.boxes,async face=>{
@@ -392,5 +453,5 @@ $('people').onclick=()=>{
    });
   }catch(e){status.textContent=e.message;enable.disabled=false}
  });
- panel.append(enable);
+ enable.classList.add('primary');panel.insertBefore(enable,grid);
 };

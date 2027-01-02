@@ -44,3 +44,20 @@ class People(unittest.TestCase):
         model = people.Faces()
         self.assertEqual(model.detect(Image.new("RGB",(320,320))),[])
         self.assertEqual(model.encoder.feature(np.zeros((112,112,3),np.uint8)).size,128)
+
+    def test_mirror_after_alignment(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest('optional OpenCV')
+        from unittest.mock import Mock
+        model = people.Faces.__new__(people.Faces)
+        model.detector = Mock()
+        model.detector.detect.return_value = (None,[[20,20,85,85]])
+        model.encoder = Mock()
+        aligned = np.random.default_rng(2).integers(0,256,(112,112,3),dtype=np.uint8)
+        model.encoder.alignCrop.return_value = aligned
+        model.encoder.feature.side_effect = [np.array([1,0]),np.array([0,1])]
+        hits = model.detect(Image.new('RGB',(128,128)))
+        np.testing.assert_array_equal(model.encoder.feature.call_args.args[0],aligned[:,::-1])
+        np.testing.assert_allclose(hits[0][1],[2**-.5]*2,rtol=1e-6)

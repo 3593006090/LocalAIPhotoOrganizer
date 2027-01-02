@@ -10,11 +10,22 @@ def freeze(rows, selected, kind, excluded=()):
                                if online and media == kind and kind and v in allowed))
 
 
+def agreement(scores):
+    """Keep a strong single view competitive, reward support from another view."""
+    scores = np.asarray(scores)
+    if scores.shape[-1] == 1:
+        return scores[...,0]
+    top = np.partition(scores,-2,axis=-1)[...,-2:]
+    # Cap the adjustment when a deliberate side/back view looks very different.
+    return top[...,1] - .16*np.minimum(.45,top[...,1]-top[...,0])
+
+
 def rank(rows, refs, negative=(), denied=(), block=512, enhance=None):
-    """Maximum positive cosine per work, penalized by nearest explicit counterexample."""
+    """Multi-view cosine per work, penalized by nearest explicit counterexample."""
     positives = [unit(x) for x in refs]
     if not positives:
         return []
+    anchors = np.stack(positives)
     negatives = [unit(x) for x in negative]
     best = {}
     for batch in batched(rows, block):
@@ -31,7 +42,7 @@ def rank(rows, refs, negative=(), denied=(), block=512, enhance=None):
         if not valid:
             continue
         matrix = np.stack([row[-1] for row in valid])
-        scores = (matrix @ np.stack(positives).T).max(axis=1)
+        scores = agreement(matrix @ anchors.T)
         if enhance:
             scores = np.array([enhance(v,k,vec) for v,_,k,vec in valid])
         if negatives:

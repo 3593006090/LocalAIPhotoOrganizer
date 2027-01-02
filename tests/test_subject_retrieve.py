@@ -14,3 +14,13 @@ class Retrieval(unittest.TestCase):
         self.assertEqual(result, rank(rows, refs))
         self.assertFalse(rank([], refs))
         self.assertFalse(rank(rows, []))
+
+    def test_two_styles_beat_single_reference_distractor(self):
+        from math import cos,sin
+        def angle(t):
+            return [cos(t),sin(t)]
+        refs = [angle(-.32),angle(.32)]
+        rows = [(1,'shared style',0,angle(-.52)),(2,'both views',0,angle(0))]
+        self.assertEqual(rank(rows,refs[:1])[0][0],1)
+        self.assertEqual(rank(rows,refs)[0][0],2)
+        self.assertEqual(rank(rows,refs[::-1],block=1)[0][0],2)
