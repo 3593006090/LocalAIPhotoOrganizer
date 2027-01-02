@@ -265,6 +265,114 @@ function openIllustrations(){
  const detail=el('input');detail.type='checkbox';
  const choice=el('label','探索跨画风 · DINOv2（可选，耗时较长）');choice.prepend(detail);
  const name=el('input');name.placeholder='相册名称';name.maxLength=60;
+ const draftBoxes=new Map();
+ const chosenAlbums=new Set(),deep=el('input');
+ deep.type='checkbox';
+ const deepLabel=el('label','补查 3×3 重叠窗口（较慢）');deepLabel.prepend(deep);
+ const active=()=>root.isConnected&&$('modal').open;
+ let expected,requestId;
+ async function assisted(){
+  const albumIds=[...chosenAlbums];
+  if(!albumIds.length)throw Error('先勾选要一起查找的相册');
+  expected=Object.fromEntries(albumIds.map(k=>[k,albums[k].revision]));
+  const p=await request('preview',{mode:'assisted',albumIds,revisions:expected,
+   ...mapping.value(),art:true,filter:scope,grid:deep.checked});
+  token=p.token;
+  if(!active()){await request('cancel');return}
+  status.textContent='所有页 · 可用 '+p.usable+' 张 · 需编码 '+p.todo+' 张（含训练） · 重复 '+p.duplicates+
+   ' · 跳过 '+p.errors+' · 合绘需补框 '+p.needs+' · 冲突隔离 '+p.conflicts;
+  grid.replaceChildren();
+  controls.replaceChildren(button('调整选择',edit));
+  if(p.usable)controls.append(button('分析所选相册',()=>run(async()=>{
+   let offset=0;
+   while(offset<p.total&&active()){
+    const step=await request('step',{offset});
+    offset=step.offset;root.dataset.errors=step.errors;
+    status.textContent='本地分析 '+offset+' / '+p.total;
+   }
+   if(active())await reviewBatch();
+  })));
+ }
+ async function reviewBatch(){
+  const {results,notes}=await request('rank',{votes});
+  if(!active())return;
+  if(votes.length)root.dataset.dirty='1';else delete root.dataset.dirty;
+  page=Math.min(page,Math.max(0,Math.ceil(results.length/12)-1));
+  status.textContent='实验 · 未保存 · 待核对 '+results.length+' 张 · 决定 '+votes.length+' 条 · 异常 '+root.dataset.errors+
+   ' · '+Object.entries(notes).map(([k,n])=>albums[k].name+'：'+(n||'独立岭排序')).join(' / ');
+  controls.replaceChildren(button('撤销决定',()=>run(async()=>{
+   const previous=votes.pop();requestId=null;
+   try{await reviewBatch()}catch(e){if(previous)votes.push(previous);throw e}
+  })),button('保存整批',()=>run(async()=>{
+   requestId??=crypto.randomUUID();
+   await request('save',{requestId,expected,votes});
+   if(!active())return;
+   delete root.dataset.dirty;grid.replaceChildren();
+   status.textContent='已保存整批 · 可从任一受影响相册撤销整批';
+   controls.replaceChildren(button('返回相册',openIllustrations));
+  })));
+  controls.append(button('取消批次',()=>run(async()=>{
+   if(votes.length&&!confirm('取消后丢弃本批未保存决定，继续吗？'))return;
+   await request('cancel');
+   if(active())openIllustrations();
+  })));
+  for(const delta of [-1,1])if(page+delta>=0&&(page+delta)*12<results.length)
+   controls.append(button(delta<0?'上一页':'下一页',()=>run(async()=>{page+=delta;await reviewBatch()})));
+  grid.replaceChildren();
+  for(const {version,hits,label} of results.slice(page*12,page*12+12)){
+   const card=el('article',null,'batch-card'),stage=el('div',null,'subject-stage'),img=photo(version);
+   img.draggable=false;stage.append(img);grid.append(card);
+   card.append(el('strong',label),stage,button('查看大图',()=>run(async()=>{
+    const blob=await api('thumb',{version,large:true});
+    if(!active())return;
+    const dialog=el('dialog',null,'oc-large'),large=el('img');
+    large.src=URL.createObjectURL(blob);
+    dialog.append(large,button('关闭预览',()=>dialog.close()));
+    dialog.onclose=()=>{URL.revokeObjectURL(large.src);dialog.remove()};document.body.append(dialog);dialog.showModal();
+   })));
+   for(const v of votes.filter(v=>v.version===version))
+    card.append(el('p',albums[v.album].name+' · '+({yes:'已确认',no:'整图不是',skip:'跳过',unsure:'不确定',region:'已排除局部'})[v.decision]));
+   for(const [index,{album,box,reason,position}] of hits.entries()){
+    const draftKey=album+'-'+version;
+    if(draftBoxes.has(draftKey))box.splice(0,4,...draftBoxes.get(draftKey));
+    const outline=el('i'),line=el('section'),color=['#075ec8','#a63263','#236043'][index%3];
+    outline.style.borderColor=color;stage.append(outline);card.append(line);
+    const paint=()=>outline.style.inset=[box[1],1-box[2],1-box[3],box[0]].map(x=>x*100+'%').join(' ');
+    paint();
+    function activate(){
+     stage.querySelectorAll('i').forEach(o=>o.style.opacity=o===outline?1:.35);
+     line.parentElement.querySelectorAll('section').forEach(s=>s.classList.toggle('editing',s===line));
+     stage.onpointerdown=e=>{
+      stage.setPointerCapture(e.pointerId);
+      const bounds=stage.getBoundingClientRect();
+      const point=e=>[(e.clientX-bounds.left)/bounds.width,(e.clientY-bounds.top)/bounds.height].map(n=>Math.max(0,Math.min(1,n)));
+      const [x,y]=point(e);
+      stage.onpointermove=event=>{
+       const [r,b]=point(event);
+       box.splice(0,4,Math.min(x,r),Math.min(y,b),Math.max(x,r),Math.max(y,b));
+       draftBoxes.set(draftKey,box);
+       fields.forEach((f,i)=>f.value=Math.round(box[i]*100));paint();
+      };
+      stage.onlostpointercapture=()=>stage.onpointermove=null;
+     };
+    }
+    const title=button(albums[album].name+' · 改框',activate);
+    title.style.color=color;line.append(title,el('small',reason+' #'+position),el('br'));
+    const fields=['左','上','右','下'].map((side,i)=>{
+     const f=el('input');f.type='number';f.min=0;f.max=100;f.value=Math.round(box[i]*100);
+     f.setAttribute('aria-label',albums[album].name+side);
+     f.onfocus=activate;f.onchange=()=>{box[i]=+f.value/100;draftBoxes.set(draftKey,box);paint()};line.append(f);return f;
+    });
+    if(!index)activate();
+    for(const [decision,text] of Object.entries({yes:'是',no:'整图不是',region:'排除此框',skip:'跳过',unsure:'不确定'}))
+     line.append(button(text,()=>run(async()=>{
+      draftBoxes.delete(draftKey);
+      requestId=null;votes.push({album,version,decision,box:[...box]});
+      try{await reviewBatch()}catch(e){votes.pop();throw e}
+     })));
+   }
+  }
+ }
  function saveButton(){
   controls.append(name,button('保存参考及确认结果',()=>run(async()=>{
    const r=await request('save',{name:name.value,votes});
@@ -334,16 +442,24 @@ function openIllustrations(){
    controls.replaceChildren(button('回图库选参考图',()=>$('modal').close(),'primary'));
    status.textContent='先在图库勾选 1–12 张插画，也可以从下方相册继续查找。';
   }
-  controls.append(choice,mapping.panel);
+  const advanced=el('details');
+  advanced.append(el('summary','高级设置'),choice,deepLabel);
+  controls.append(advanced,mapping.panel);
+  if(Object.keys(albums).length)controls.append(button('指定为插画并预览所选相册（实验）',()=>run(assisted)));
   if(filter.subjectIds?.length)controls.append(button('清除相册筛选',()=>show([])));
   for(const [id,a] of Object.entries(albums)){
    const row=el('p',a.name+' · '+a.body.members.length+' 张 ');
+   const pick=el('input');pick.type='checkbox';pick.checked=chosenAlbums.has(id);
+   pick.setAttribute('aria-label','一起查找 '+a.name);
+   pick.onchange=()=>pick.checked?chosenAlbums.add(id):chosenAlbums.delete(id);
+   row.prepend(pick);
    row.append(button('查看成员',()=>show([id])),button('继续查找',()=>{
     album=id;name.value=a.name;name.disabled=true;
     for(const id of Object.keys(refs))delete refs[id];
     Object.assign(refs,structuredClone(a.body.refs));marks=structuredClone(a.body.marks||{});delete scope.subjectIds;edit();
    }));
    if(a.undo)row.append(button('撤销上次追加',()=>run(async()=>{
+    if(!confirm('若为批次保存，将撤销同批全部相册的修改。继续吗？'))return;
     await request('undo',{album:id,revision:a.revision});openIllustrations();
    })));
    controls.append(row);

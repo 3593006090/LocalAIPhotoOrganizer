@@ -34,6 +34,11 @@ def portrait(i):
     d.arc((200,247,242,288),5,180,fill=ink,width=5)
     d.rounded_rectangle((90,322,310,365),18,fill=['#e06a62','#23968d','#ef8057','#407eca','#ed9572','#407eca'][i])
     d.ellipse((179,342,221,384),fill='#ffcf56')
+    if i==3:
+        pair=Image.new("RGB",(800,400))
+        pair.paste(portrait(0))
+        pair.paste(portrait(1),(400,0))
+        return pair
     return im
 
 
@@ -59,6 +64,7 @@ if __name__ == '__main__':
         page.get_by_label('左',exact=True).first.fill("10")
         click("标记当前框为特征")
         expect(page.get_by_text("编辑特征 1",exact=True)).to_be_visible()
+        page.get_by_text("高级设置",exact=True).last.click()
         page.get_by_label("探索跨画风",exact=False).check()
         click("预览当前筛选 · 所有页")
         click("指定为插画并查找")
@@ -89,6 +95,67 @@ if __name__ == '__main__':
         expect(page.locator('.subject-search')).to_contain_text('演示')
         page.locator('.subject-search').get_by_text('继续查找',exact=True).click()
         expect(page.locator('.subject-stage')).to_have_count(1)
+        click('清除相册筛选')
+        expect(page.locator('.card')).to_have_count(6)
+        page.locator('.card input[type=checkbox]').nth(1).check()
+        click('OC 角色分组')
+        click('找同一角色')
+        page.get_by_label('右',exact=True).first.fill('60')
+        click("预览当前筛选 · 所有页")
+        click("指定为插画并查找")
+        panel.get_by_placeholder('相册名称').fill('乙',timeout=90000)
+        click('保存参考及确认结果')
+        expect(panel).to_contain_text('已保存')
+        page.keyboard.press('Escape')
+        click('OC 角色分组')
+        click('找同一角色')
+        for name in ('演示','乙'):
+            page.get_by_label('一起查找 '+name).check()
+        click('指定为插画并预览所选相册（实验）')
+        click('分析所选相册')
+        expect(panel).to_contain_text('决定 0',timeout=90000)
+        expect(panel.locator('.batch-card').first.locator('section')).to_have_count(2)
+        for width in [390,900,1366,1920]:
+            page.set_viewport_size(dict(width=width,height=900))
+            assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            if width in (390,1366):
+                page.screenshot(path=str(ROOT/f'batch-{width}.png'))
+        click('查看大图')
+        click('关闭预览')
+        click('排除此框')
+        expect(panel).to_contain_text('决定 1')
+        page.once('dialog',lambda dlg:dlg.dismiss())
+        click('找同一人物')
+        expect(panel).to_contain_text('决定 1')
+        click('撤销决定')
+        expect(panel).to_contain_text('决定 0')
+        card=panel.locator('.batch-card').filter(has=page.locator('img')).first
+        for candidate in panel.locator('.batch-card').all():
+            if candidate.locator('img').evaluate('img=>img.naturalWidth>img.naturalHeight'):
+                card=candidate
+                break
+        assert card.locator('img').evaluate('img=>img.naturalWidth>img.naturalHeight')
+        expect(card.locator('section')).to_have_count(2)
+        card.scroll_into_view_if_needed()
+        card.locator('input').first.fill('0')
+        card.locator('input').nth(2).fill('50')
+        card.locator('input').nth(4).fill('50')
+        card.locator('input').nth(6).fill('100')
+        card.locator('input').nth(6).press('Tab')
+        page.screenshot(path=str(ROOT/'batch-pair.png'))
+        card.get_by_text('是',exact=True).first.click()
+        expect(panel).to_contain_text('决定 1')
+        card=panel.locator('.batch-card').filter(has_text='已确认').first
+        card.locator('input').first.fill('50')
+        card.locator('input').nth(2).fill('100')
+        card.get_by_text('是',exact=True).first.click()
+        expect(panel).to_contain_text('决定 2')
+        click('保存整批')
+        click('返回相册')
+        expect(panel.locator('.oc-actions>p').filter(has_text='2 张')).to_have_count(2)
+        page.once('dialog',lambda dlg:dlg.accept())
+        click('撤销上次追加')
+        expect(panel.locator('.oc-actions>p').filter(has_text='1 张')).to_have_count(2)
         click('找同一人物')
         expect(page.locator('.subject-search')).to_contain_text('人脸特征仅用于本次本地检索')
         page.keyboard.press('Escape')

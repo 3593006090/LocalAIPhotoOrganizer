@@ -941,3 +941,9 @@ header #workspace {background:white;border-color:var(--line)}
  .oc-switch .icon,.oc-switch span{display:none}
  .oc-actions>input{max-width:100%}
 }
+.batch-card section{border-left:3px solid transparent;padding:6px;overflow-wrap:anywhere}
+.batch-card section.editing{border-color:#075ec8;background:#eaf2ff}
+.batch-card button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin:2px}
+.subject-search details>label{display:block}
+.subject-search .batch-card section input[type=number]{width:24%;min-width:0;padding:4px}
+.batch-card section small{display:block}
