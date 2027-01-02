@@ -33,3 +33,51 @@ class Learning(unittest.TestCase):
         scored = aggregate_regions(score_blocks(a,[(1,0,[1,4,1]),(1,1,[1,0,1]),(2,0,[0]*3)]))
         self.assertEqual(scored[0][:2],(1,1))
         self.assertEqual(len(scored),1)
+
+    def test_batch(self):
+        from test_oc import ROOT, seed
+        from organizer.web import subjects, review
+        from organizer import storage
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import sqlite3, tempfile
+        from contextlib import closing
+        import numpy as np
+        with tempfile.TemporaryDirectory(dir=ROOT) as d:
+            state = SimpleNamespace(folder=seed(Path(d)))
+            def call(action, **kw):
+                return subjects.handle(db,state,dict(action=action,**kw))
+            with storage.database(state.folder) as db, patch('organizer.web.subjects.Encoder') as enc:
+                enc.return_value.encode.side_effect=lambda imgs:np.ones((len(imgs),3))
+                review.views(db)
+                for i in (1,2):
+                    t=call('preview',filter={},refs={str(i):[0,0,1,1]})['token']
+                    call('save',token=t,name=str(i),votes=[])
+                ids=list(subjects.albums(db))
+                rev=dict.fromkeys(ids,1)
+                args=dict(filter={},mode='assisted',albumIds=ids,revisions=rev)
+                with self.assertRaises(ValueError):
+                    call('preview',**args)
+                t=call('preview',**args,art=True)['token']
+                call('step',token=t,offset=0)
+                votes=[dict(album=k,version=3,decision='yes',box=[i/2,0,(i+1)/2,1])
+                       for i,k in enumerate(ids)]
+                call('rank',token=t,votes=votes)
+                save=dict(token=t,votes=votes,requestId='batch',expected=rev)
+                db.execute(f"""CREATE TEMP TRIGGER fail BEFORE UPDATE ON subject_albums
+                    WHEN OLD.id='{ids[1]}' BEGIN SELECT RAISE(ABORT,'rollback'); END""")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    call('save',**save)
+                self.assertEqual(subjects.albums(db)[ids[0]]['revision'],1)
+                db.execute('DROP TRIGGER fail')
+                result=call('save',**save)
+                self.assertEqual(result,call('save',**save))
+                with self.assertRaises(ValueError):
+                    call('save',**dict(save,votes=[]))
+                snap=review.backup(db,state.folder)
+                with closing(sqlite3.connect(snap)) as restored:
+                    self.assertTrue(all(3 in a['body']['members'] for a in subjects.albums(restored).values()))
+                    self.assertEqual(restored.execute('SELECT count(*) FROM subject_batches').fetchone()[0],1)
+                call('undo',album=ids[0],revision=2)
+                self.assertTrue(all(3 not in a['body']['members'] for a in subjects.albums(db).values()))

@@ -43,6 +43,12 @@ def typed_ids(db, ids, data, kind):
 def handle(db, state, data):
     action = data["action"]
     revision = db.execute("SELECT revision FROM review_settings").fetchone()[0]
+    from . import assisted
+    if action == "save" and "requestId" in data:
+        if result := assisted.replay(db,data):
+            return result
+    if action == "preview" and data.get("mode")=="assisted":
+        return assisted.preview(db,state,data,revision)
     if action == "albums":
         from ..oc.service import memberships
         return dict(albums=albums(db),legacy=[g for g in memberships(db).values()
@@ -51,6 +57,9 @@ def handle(db, state, data):
         from .review import backup
         backup(db,state.folder)
         with db:
+            db.execute('BEGIN IMMEDIATE')
+            if assisted.undo(db,data):
+                return {}
             if not db.execute("""UPDATE subject_albums SET body=previous,previous=NULL,revision=revision+1
                     WHERE id=? AND revision=? AND previous IS NOT NULL""",
                     (data["album"],data["revision"])).rowcount:
@@ -109,6 +118,8 @@ def handle(db, state, data):
     q = getattr(state,'subject',None)
     if not q or data["token"] != q["token"] or revision != q["revision"]:
         raise ValueError("范围已过期，请重新预览")
+    if q.get("assisted"):
+        return assisted.handle(db,state,q,data)
     if action == "cancel":
         state.subject = None
         return {}
