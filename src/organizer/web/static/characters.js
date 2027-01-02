@@ -358,10 +358,13 @@ function openIllustrations(){
     }
     const title=button(albums[album].name+' · 改框',activate);
     title.style.color=color;line.append(title,el('small',reason+' #'+position),el('br'));
+    const coordinates=el('div',null,'batch-coordinates');
+    line.append(coordinates);
     const fields=['左','上','右','下'].map((side,i)=>{
      const f=el('input');f.type='number';f.min=0;f.max=100;f.value=Math.round(box[i]*100);
      f.setAttribute('aria-label',albums[album].name+side);
-     f.onfocus=activate;f.onchange=()=>{box[i]=+f.value/100;draftBoxes.set(draftKey,box);paint()};line.append(f);return f;
+     f.onfocus=activate;f.onchange=()=>{box[i]=+f.value/100;draftBoxes.set(draftKey,box);paint()};
+     const label=el('label',side+' %');label.append(f);coordinates.append(label);return f;
     });
     if(!index)activate();
     for(const [decision,text] of Object.entries({yes:'是',no:'整图不是',region:'排除此框',skip:'跳过',unsure:'不确定'}))

@@ -54,6 +54,9 @@ class Learning(unittest.TestCase):
                 for i in (1,2):
                     t=call('preview',filter={},refs={str(i):[0,0,1,1]})['token']
                     call('save',token=t,name=str(i),votes=[])
+                def protected():
+                    return [line for line in db.iterdump() if 'subject_' not in line]
+                baseline=protected()
                 ids=list(subjects.albums(db))
                 rev=dict.fromkeys(ids,1)
                 args=dict(filter={},mode='assisted',albumIds=ids,revisions=rev)
@@ -63,7 +66,13 @@ class Learning(unittest.TestCase):
                 call('step',token=t,offset=0)
                 votes=[dict(album=k,version=3,decision='yes',box=[i/2,0,(i+1)/2,1])
                        for i,k in enumerate(ids)]
+                for invalid in [dict(version=99),dict(album='other'),dict(decision='maybe'),
+                                dict(box=[.7,0,.3,1]),dict(box=[0,0,1,2])]:
+                    with self.assertRaises(ValueError):
+                        call('rank',token=t,votes=[dict(votes[0],**invalid)])
                 call('rank',token=t,votes=votes)
+                with self.assertRaises(ValueError):
+                    call('save',token=t,votes=votes[:1],expected=rev,requestId='partial')
                 save=dict(token=t,votes=votes,requestId='batch',expected=rev)
                 db.execute(f"""CREATE TEMP TRIGGER fail BEFORE UPDATE ON subject_albums
                     WHEN OLD.id='{ids[1]}' BEGIN SELECT RAISE(ABORT,'rollback'); END""")
@@ -79,5 +88,35 @@ class Learning(unittest.TestCase):
                 with closing(sqlite3.connect(snap)) as restored:
                     self.assertTrue(all(3 in a['body']['members'] for a in subjects.albums(restored).values()))
                     self.assertEqual(restored.execute('SELECT count(*) FROM subject_batches').fetchone()[0],1)
+                self.assertEqual(protected(),baseline)
                 call('undo',album=ids[0],revision=2)
+                self.assertEqual(protected(),baseline)
+                args['revisions']=dict.fromkeys(ids,3)
+                again=call('preview',**args,art=True)
+                self.assertEqual(again['todo'],0)
+                with self.assertRaises(ValueError):
+                    call('rank',token=t,votes=[])
+                call('cancel',token=again['token'])
+                with self.assertRaises(ValueError):
+                    call('step',token=again['token'],offset=0)
                 self.assertTrue(all(3 not in a['body']['members'] for a in subjects.albums(db).values()))
+
+    def test_review_import(self):
+        from subject_benchmark import checked_labels, fixture
+        from organizer.web.assisted import digest
+        import hashlib,json
+        manifest=dict(albums=['A','B'],items={'17':'a'*64})
+        expected=hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        row=dict(id='17',source='human',albums=['A','B'],manifest=expected,decision='onlyA')
+        def check(mapping={'17':9},sha='a'*64,**kw):
+            return checked_labels(manifest,expected,mapping,{9:sha},[dict(row,**kw)])
+        self.assertEqual(check(),{9:{'A':1,'B':-1}})
+        self.assertEqual(check(decision='both'),{9:{'A':1,'B':1}})
+        self.assertEqual(check(decision='neither'),{9:{'A':-1,'B':-1}})
+        self.assertFalse(check(decision='unsure'))
+        for bad in [dict(mapping={}),dict(sha='b'*64),dict(source='model'),
+                    dict(albums=['A']),dict(manifest=digest(manifest))]:
+            with self.assertRaises(ValueError):
+                check(**bad)
+        _,_,split=fixture()
+        self.assertEqual(len(set().union(*split.values())),sum(map(len,split.values())))

@@ -945,5 +945,7 @@ header #workspace {background:white;border-color:var(--line)}
 .batch-card section.editing{border-color:#075ec8;background:#eaf2ff}
 .batch-card button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin:2px}
 .subject-search details>label{display:block}
-.subject-search .batch-card section input[type=number]{width:24%;min-width:0;padding:4px}
+.batch-card .batch-coordinates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;font-size:12px;margin:6px 0}
+.subject-search .batch-card .batch-coordinates input[type=number]{width:100%;min-width:0;margin:2px 0;padding:3px;appearance:textfield}
+.batch-coordinates input::-webkit-inner-spin-button{appearance:none}
 .batch-card section small{display:block}
