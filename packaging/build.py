@@ -53,6 +53,8 @@ def payload(archive, work, wheels):
                  "使用说明.md", "第一次使用请看这里.html"):
         archive.write(ROOT / name, name)
     archive.write(ROOT / "docs/图文教程.md", "docs/图文教程.md")
+    for name in ("batch-pair.png", "docs/角色检索实测.md"):
+        archive.write(ROOT / name, name)
     for figure in ("01-index", "02-plan", "03-ai", "04-board", "05-copy", "06-oc"):
         name = f"docs/tutorial/{figure}.png"
         archive.write(ROOT / name, name)
@@ -71,7 +73,7 @@ def main():
         work = Path(tmp)
         with zipfile.ZipFile(work / "app.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             payload(archive, work, args.wheels)
-        exe = "LPO-2.5.0-win-x64.exe"
+        exe = "LPO-2.6.0-win-x64.exe"
         icon = ROOT / "packaging/lpo.ico"
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/optimize+", "/codepage:65001",
                         "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
